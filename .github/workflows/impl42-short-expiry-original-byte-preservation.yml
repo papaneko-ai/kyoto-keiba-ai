@@ -1,0 +1,69 @@
+name: Impl42 preserve exact short-expiry source archive ZIPs
+on:
+  push:
+    branches: ['fix/impl42-short-expiry-original-byte-preservation-20261129']
+    paths: ['.github/workflows/impl42-short-expiry-original-byte-preservation.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  preserve:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      KYOTO_WEEKEND_HTTP_APPROVED: 'NO'
+      KYOTO_POSTRACE_HTTP_APPROVED: 'NO'
+    steps:
+      - name: Download and independently verify existing GitHub artifact ZIP bytes only
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib,io,json,os,pathlib,subprocess,zipfile,stat
+          repo='papaneko-ai/kyoto-keiba-ai'
+          assert os.environ['GITHUB_REPOSITORY']==repo
+          records=json.loads('[{"artifact_id":15238844724,"run_id":46087080554,"name":"kyoto-pc-46087080554-20261128","bytes":14896,"sha256":"2147f40c48944322fe6044f21aeba20645a7bb6a63d49fc413a13231f70ac9ad","expires_at":"2026-12-28T00:17:43Z"},{"artifact_id":15239148415,"run_id":46087080554,"name":"kyoto-sp-46087080554-20261128","bytes":18134,"sha256":"a9d2d7b0257c960a9ae337524a305e4d2fd2a95835921d7c93e8711d3fb7b870","expires_at":"2026-12-28T00:17:59Z"},{"artifact_id":15241108112,"run_id":46092343351,"name":"kyoto-pc-46092343351-20261128","bytes":14893,"sha256":"c685e324bad80421a826d5b5d625561bb5752eb01ebc0c3875349329a6baca73","expires_at":"2026-12-28T01:17:48Z"},{"artifact_id":15241577342,"run_id":46092343351,"name":"kyoto-sp-46092343351-20261128","bytes":18120,"sha256":"3fbb0aa3b0def453049031d1db34edaf9fe6064019e1efab332f4a2688d1400c","expires_at":"2026-12-28T01:18:04Z"},{"artifact_id":15242718695,"run_id":46096495437,"name":"kyoto-pc-46096495437-20261128","bytes":14899,"sha256":"799812fbe0bd9f7fea163d0eaefc05da664a54d40840a295a7342ce621a1d6c7","expires_at":"2026-12-28T02:07:46Z"},{"artifact_id":15242638796,"run_id":46096495437,"name":"kyoto-sp-46096495437-20261128","bytes":18161,"sha256":"16bc1bc4205e472910ceceae3e454dc4b5f53e3b9e8dfc0baa8bc1f3a7c0ded3","expires_at":"2026-12-28T02:08:00Z"},{"artifact_id":15245445260,"run_id":46100155324,"name":"kyoto-pc-46100155324-20261128","bytes":2377,"sha256":"6bf9aae7b39c4699b1efadba7b9751a872960d5a8e0c1f5115c78311a5803fcb","expires_at":"2026-12-28T02:52:50Z"},{"artifact_id":15244383829,"run_id":46100155324,"name":"kyoto-sp-46100155324-20261128","bytes":18153,"sha256":"b09d2154fd51e02477a5382273cc21fed635da937772be914e5b7d0a8b082c50","expires_at":"2026-12-28T02:53:06Z"},{"artifact_id":15253709702,"run_id":46122141318,"name":"kyoto-pc-46122141318-20261128","bytes":382,"sha256":"9405d8f7ade316d0ea82862a0945c413434419ae41d5c66c4b162a56ff8717cf","expires_at":"2026-12-28T07:38:42Z"},{"artifact_id":15253984013,"run_id":46122141318,"name":"kyoto-sp-46122141318-20261128","bytes":382,"sha256":"4cb1f3409dc58c0af1287831e742c8cac62d5879c181438395b8d5f5861b2363","expires_at":"2026-12-28T07:38:54Z"},{"artifact_id":15256631432,"run_id":46127895288,"name":"kyoto-pc-46127895288-20261128","bytes":382,"sha256":"168f8852ea7ede226019338603f0dfe2a259c2fda876538f2a69142f6403dbc8","expires_at":"2026-12-28T08:53:45Z"},{"artifact_id":15255914813,"run_id":46127895288,"name":"kyoto-sp-46127895288-20261128","bytes":382,"sha256":"42352d9b6b7fe9feeabca9ba9c6da2fd812b03009f7b3444f2b74045588f39cd","expires_at":"2026-12-28T08:53:54Z"},{"artifact_id":15262696841,"run_id":46142732553,"name":"kyoto-handoff-46142732553-20261128","bytes":6787,"sha256":"61589b87277368225b9c1f2a1ec7f27c908285f5e856339c9f057a1b32eed1a4","expires_at":"2026-12-28T12:03:16Z"}]')
+          assert len(records)==13 and sum(r['bytes'] for r in records)==127948
+          out=pathlib.Path('verified_bundle');tmp=pathlib.Path('staging')
+          tmp.mkdir(); evidence=[]
+          for r in records:
+              aid=r['artifact_id'];rid=r['run_id']
+              idx=json.loads(subprocess.check_output(['gh','api',f'repos/{repo}/actions/runs/{rid}/artifacts?per_page=100'],timeout=10))
+              assert idx['total_count']==len(idx['artifacts'])
+              matches=[a for a in idx['artifacts'] if a['id']==aid and a['name']==r['name']]
+              assert len(matches)==1
+              a=matches[0]
+              assert a['expired'] is False and a['digest']=='sha256:'+r['sha256'] and a['size_in_bytes']==r['bytes'] and a['expires_at']==r['expires_at']
+              raw=subprocess.check_output(['gh','api',f'repos/{repo}/actions/artifacts/{aid}/zip'],timeout=25)
+              assert len(raw)==r['bytes'] and hashlib.sha256(raw).hexdigest()==r['sha256'], f'archive_byte_mismatch:{aid}'
+              with zipfile.ZipFile(io.BytesIO(raw)) as z:
+                  infos=z.infolist()
+                  assert 0<len(infos)<=1000 and len({x.filename for x in infos})==len(infos)
+                  assert sum(x.file_size for x in infos)<=100_000_000
+                  assert all(not x.filename.startswith('/') and '..' not in x.filename.split('/') and not stat.S_ISLNK(x.external_attr>>16) for x in infos)
+                  assert z.testzip() is None
+              name=f'{aid}.zip'
+              (tmp/name).write_bytes(raw)
+              evidence.append({**r,'file':name,'zip_crc_verified':True,'exact_bytes_verified':True})
+          assert len(evidence)==13
+          for r in evidence:
+              data=(tmp/r['file']).read_bytes()
+              assert len(data)==r['bytes'] and hashlib.sha256(data).hexdigest()==r['sha256']
+          receipt={'schema':'kyoto_short_expiry_exact_zip_preservation.v1','repo':repo,'backup_run_id':os.environ['GITHUB_RUN_ID'],'original_inventory_blob':'74d148dac1cdc98bfddad5d7a32b23a6efa9d112','archive_count':13,'original_bytes':127948,'records':evidence,'source_http':0,'independent_storage_verified':False,'scope':'Exact original ZIP copies on the same GitHub Actions platform; not an independent storage destination or content certification.'}
+          (tmp/'receipt.json').write_text(json.dumps(receipt,indent=2,sort_keys=True)+'\n')
+          tmp.rename(out)
+          print('IMPL42_EXACT_ZIP_COPY=PASS; ORIGINALS=13; ORIGINAL_BYTES=127948; SOURCE_HTTP=0; INDEPENDENT_STORAGE=FALSE')
+          PY
+      - name: Preserve verified existing archives without source requests
+        id: preserve
+        uses: actions/upload-artifact@v4
+        with:
+          name: kyoto-impl42-short-expiry-exact-zips-${{ github.run_id }}
+          path: verified_bundle/
+          retention-days: 90
+          if-no-files-found: error
+      - name: Report copy artifact identity
+        run: |
+          echo 'BACKUP_ARTIFACT_ID=${{ steps.preserve.outputs.artifact-id }}'
+          echo 'BACKUP_ARTIFACT_DIGEST=${{ steps.preserve.outputs.artifact-digest }}'
