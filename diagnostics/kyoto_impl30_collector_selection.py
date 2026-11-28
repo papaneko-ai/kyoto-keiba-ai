@@ -94,6 +94,18 @@ POSTRACE_REFUND_RECEIPT={
     "verification_scope":"Actual official two-page refund and publication agreement; explicit finality and settlement not certified",
 }
 
+# Producer-only connection to the previously validated SP original parser.
+# Independent closure continues to use its separately verified exact reader.
+POSTRACE_SP_INPUT_RECEIPT={
+    "source":"5820e864abf04f754c5d9046337b9f0aca9aa017",
+    "parent_runtime_source":POSTRACE_REFUND_RECEIPT["source"],
+    "independent_reader_source":POSTRACE_REFUND_RECEIPT["source"],
+    "validated_sp_parser_source":DEPLOYED_RECEIPT["override"],
+    "targeted_proof_run":46169636071,
+    "targeted_proof_job":141054892305,
+    "verification_scope":"Authenticated synthetic SP prereace card through new producer entry, invalid key and blocked conflict rejection; no actual Sunday original or live acquisition certification",
+}
+
 def choose_deployed(day,baseline,override,verified,*,repo):
     selected,reason=choose(day,baseline,override,verified)
     receipt=DEPLOYED_RECEIPT

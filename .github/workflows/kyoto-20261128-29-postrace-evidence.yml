@@ -32,7 +32,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: '37a10cec5a2923c0debf608854e2212ae531062c'
+          ref: '5820e864abf04f754c5d9046337b9f0aca9aa017'
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
@@ -43,7 +43,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = '37a10cec5a2923c0debf608854e2212ae531062c'
+          test "$(git rev-parse HEAD)" = '5820e864abf04f754c5d9046337b9f0aca9aa017'
           python -m diagnostics.kyoto_impl30_postrace_runtime --day "$KYOTO_TARGET_DAY" --out postrace_sealed
       - name: Upload encrypted original sources and revision history only
         id: upload_postrace_primary

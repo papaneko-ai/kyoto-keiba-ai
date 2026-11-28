@@ -88,8 +88,12 @@ class ProductionWorkflowContract(unittest.TestCase):
         self.assertIn("kyoto-20261128-29-source-{0}",doc["concurrency"]["group"])
         job=doc["jobs"]["postrace-source-evidence"]
         pin=self.jobs["select-collector"]["env"]["DEFAULT_COLLECTOR_SHA"]
-        from diagnostics.kyoto_impl30_collector_selection import POSTRACE_RECEIPT,POSTRACE_RUNTIME_RECEIPT,POSTRACE_REFUND_RECEIPT
-        expected_postrace_pin=POSTRACE_REFUND_RECEIPT["source"]
+        from diagnostics.kyoto_impl30_collector_selection import POSTRACE_RECEIPT,POSTRACE_RUNTIME_RECEIPT,POSTRACE_REFUND_RECEIPT,POSTRACE_SP_INPUT_RECEIPT,DEPLOYED_RECEIPT
+        expected_postrace_pin=POSTRACE_SP_INPUT_RECEIPT["source"]
+        self.assertEqual(POSTRACE_SP_INPUT_RECEIPT["parent_runtime_source"],POSTRACE_REFUND_RECEIPT["source"])
+        self.assertEqual(POSTRACE_SP_INPUT_RECEIPT["independent_reader_source"],POSTRACE_REFUND_RECEIPT["source"])
+        self.assertEqual(POSTRACE_SP_INPUT_RECEIPT["validated_sp_parser_source"],DEPLOYED_RECEIPT["override"])
+        self.assertNotEqual(expected_postrace_pin,POSTRACE_REFUND_RECEIPT["source"])
         self.assertEqual(POSTRACE_REFUND_RECEIPT["parent_runtime_source"],POSTRACE_RUNTIME_RECEIPT["source"])
         self.assertEqual(POSTRACE_REFUND_RECEIPT["previous_reader_source"],POSTRACE_RECEIPT["source"])
         self.assertEqual(POSTRACE_REFUND_RECEIPT["race"],11)
