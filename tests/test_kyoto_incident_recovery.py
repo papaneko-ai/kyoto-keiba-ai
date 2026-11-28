@@ -65,6 +65,44 @@ class IncidentRecoveryTests(unittest.TestCase):
    (root/"r11_result.html").unlink()
    absent=inspect_source(root,day,"postrace")
    self.assertEqual(len(absent["incidents"]),1);self.assertNotIn("affected_races",absent["incidents"][0])
+ def test_exact_id_archive_transport_recovery_and_integrity_counterexamples(self):
+  import hashlib,io,subprocess,zipfile
+  from diagnostics.kyoto_forensic_continuity import recover_archive_download
+  def zip_bytes(name="manifest.json"):
+   f=io.BytesIO()
+   with zipfile.ZipFile(f,"w") as z:z.writestr(name,b"existing bytes")
+   return f.getvalue()
+  rid=42;aid=77;raw=zip_bytes()
+  artifact={"id":aid,"name":"kyoto-pc-42-20261129","expired":False,
+            "size_in_bytes":len(raw),"digest":"sha256:"+hashlib.sha256(raw).hexdigest()}
+  def broken(rid,name,target,timeout):
+   self.assertLessEqual(timeout,65)
+   (target/"partial").write_bytes(b"partial")
+   raise subprocess.TimeoutExpired("primary",timeout)
+  calls=[]
+  def reader(aid_arg,fp,timeout):
+   self.assertEqual(aid_arg,aid);self.assertLessEqual(timeout,25)
+   calls.append(aid_arg);fp.write(raw)
+  with tempfile.TemporaryDirectory() as tmp:
+   path,proof=recover_archive_download(rid,artifact,tmp,primary=broken,read_zip=reader)
+   self.assertEqual(path.name,"cipher_recovered")
+   self.assertEqual((path/"manifest.json").read_bytes(),b"existing bytes")
+   self.assertFalse((path/"partial").exists())
+   self.assertEqual(calls,[aid]);self.assertEqual(proof["zip_sha256"],artifact["digest"][7:])
+   self.assertTrue(proof["source_authentication_required"]);self.assertEqual(proof["source_http_requests"],0)
+  with tempfile.TemporaryDirectory() as tmp:
+   def good(rid,name,target,timeout):(target/"manifest.json").write_bytes(b"primary")
+   path,proof=recover_archive_download(rid,artifact,tmp,primary=good,read_zip=lambda *a:self.fail("unneeded alternate"))
+   self.assertEqual(proof["state"],"PRIMARY_DOWNLOAD")
+  for bad in ({**artifact,"digest":"sha256:"+"0"*64},{**artifact,"size_in_bytes":len(raw)+1},{**artifact,"digest":None},{**artifact,"expired":True},{**artifact,"name":"kyoto-pc-43-20261129"}):
+   with tempfile.TemporaryDirectory() as tmp,self.assertRaises(ValueError):
+    recover_archive_download(rid,bad,tmp,primary=broken,read_zip=reader)
+  raw=zip_bytes("../escape")
+  bad={**artifact,"size_in_bytes":len(raw),"digest":"sha256:"+hashlib.sha256(raw).hexdigest()}
+  with tempfile.TemporaryDirectory() as tmp,self.assertRaisesRegex(ValueError,"archive_fallback_zip_inventory"):
+   recover_archive_download(rid,bad,tmp,primary=broken,read_zip=reader)
+  with tempfile.TemporaryDirectory() as tmp,self.assertRaisesRegex(ValueError,"archive_fallback_metadata_unverified"):
+   recover_archive_download(rid,{**artifact,"digest":None},tmp,primary=broken,read_zip=lambda *a:self.fail("unbound archive download"))
  def test_no_secret_or_url_in_error(self):
   for x in ("https://private.invalid/key","A"*64,"token=private"):
    self.assertNotIn(x,label(x));self.assertTrue(label(x).startswith("UNCLASSIFIED_TEXT_SHA256_"))

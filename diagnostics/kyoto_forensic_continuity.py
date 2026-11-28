@@ -1,5 +1,5 @@
 """Preserve bounded evidence for the next repair. Never grant acquisition credit."""
-import base64,gzip,hashlib,io,json,os,re,time,zipfile
+import base64,gzip,hashlib,io,json,os,re,time,zipfile,stat,subprocess,tempfile,shutil
 from pathlib import Path
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
@@ -87,6 +87,78 @@ def restore(out,key,run):
             if sha(raw)!=row["sha256"] or len(raw)!=row["bytes"]:raise ValueError("forensic_log_mismatch")
         elif val is not None:raise ValueError("forensic_index_mismatch")
     return doc
+
+def recover_archive_download(rid,artifact,root,*,primary=None,read_zip=None,clock=time.monotonic):
+    """Recover an exact original from the alternate GitHub ID endpoint.
+    Only transport failures trigger recovery; authentication stays with the
+    existing caller. Use the existing 90 second total download allowance.
+    Never extract unbound, nested, duplicate or non-regular ZIP members.
+    """
+    if type(rid) is not int or rid<=0 or not isinstance(artifact,dict):
+        raise ValueError("archive_run_identity")
+    aid=artifact.get("id");name=artifact.get("name")
+    if (type(aid) is not int or aid<=0 or artifact.get("expired") is not False
+        or not isinstance(name,str) or not re.fullmatch(r"kyoto-(?:pc|sp|auxiliary|postrace|workout|cushion)-"+str(rid)+r"-(?:20261128|20261129)",name)):
+        raise ValueError("archive_artifact_identity")
+    root=Path(root);end=clock()+90
+    first=root/"cipher";first.mkdir()
+    def remaining(cap):
+        left=end-clock()
+        if left<=0:raise TimeoutError("archive_download_budget")
+        return min(cap,left)
+    if primary is None:
+        def primary(rid,name,target,timeout):
+            subprocess.run(["gh","run","download",str(rid),"--repo",REPO,"--name",name,"--dir",str(target)],
+                check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=timeout)
+    if read_zip is None:
+        def read_zip(aid,fp,timeout):
+            subprocess.run(["gh","api",f"repos/{REPO}/actions/artifacts/{aid}/zip"],stdout=fp,
+                stderr=subprocess.DEVNULL,check=True,timeout=timeout)
+    try:
+        primary(rid,name,first,remaining(65))
+        return first,{"state":"PRIMARY_DOWNLOAD","artifact_id":aid,"source_http_requests":0}
+    except (subprocess.SubprocessError,OSError):
+        pass
+    # The alternate endpoint is accepted only if its outer ZIP bytes match
+    # the exact ID's immutable size and SHA-256 from the complete run index.
+    size=artifact.get("size_in_bytes");expected=artifact.get("digest")
+    if (type(size) is not int or not 0<size<=100_000_000 or not isinstance(expected,str)
+        or not re.fullmatch(r"sha256:[a-f0-9]{64}",expected)):
+        raise ValueError("archive_fallback_metadata_unverified")
+    with tempfile.TemporaryFile() as zf:
+        read_zip(aid,zf,remaining(25))
+        if zf.tell()!=size:raise ValueError("archive_fallback_size")
+        zf.seek(0);h=hashlib.sha256()
+        while True:
+            remaining(90)
+            block=zf.read(1024*1024)
+            if not block:break
+            h.update(block)
+        if "sha256:"+h.hexdigest()!=expected:raise ValueError("archive_fallback_digest")
+        zf.seek(0)
+        with zipfile.ZipFile(zf) as z:
+            infos=z.infolist()
+            if (not 0<len(infos)<=2000 or len({x.filename for x in infos})!=len(infos)
+                or sum(x.file_size for x in infos)>200_000_000
+                or any(not re.fullmatch(r"[A-Za-z0-9_.-]{1,160}",x.filename)
+                    or x.filename in (".","..") or x.is_dir() or x.flag_bits&1
+                    or stat.S_IFMT(x.external_attr>>16) not in (0,stat.S_IFREG)
+                    or not 0<=x.file_size<=75_000_000 for x in infos)):
+                raise ValueError("archive_fallback_zip_inventory")
+            staging=root/"fallback_staging";staging.mkdir()
+            for info in infos:
+                remaining(90)
+                with z.open(info) as src,(staging/info.filename).open("xb") as dst:
+                    while True:
+                        remaining(90)
+                        block=src.read(1024*1024)
+                        if not block:break
+                        dst.write(block)
+                if (staging/info.filename).stat().st_size!=info.file_size:
+                    raise ValueError("archive_fallback_member_size")
+            final=root/"cipher_recovered";staging.rename(final)
+    return final,{"state":"EXACT_ID_ZIP_RECOVERED","artifact_id":aid,"zip_sha256":expected[7:],
+                  "zip_bytes":size,"source_http_requests":0,"source_authentication_required":True}
 
 def validate_run_zip(raw):
     if type(raw) is not bytes or not 0<len(raw)<=MAX_TOTAL:raise ValueError("run_zip_size")
