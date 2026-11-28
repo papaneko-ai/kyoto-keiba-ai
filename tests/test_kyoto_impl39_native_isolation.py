@@ -3,9 +3,9 @@ import copy, subprocess, unittest
 from datetime import datetime,timedelta,timezone
 from pathlib import Path
 import yaml
-from diagnostics.kyoto_impl30_collector_selection import DEPLOYED_RECEIPT,POSTRACE_RECEIPT,POSTRACE_RUNTIME_RECEIPT
-POSTRACE_PIN=POSTRACE_RECEIPT['source']
-POSTRACE_PRODUCER_PIN=POSTRACE_RUNTIME_RECEIPT['source']
+from diagnostics.kyoto_impl30_collector_selection import DEPLOYED_RECEIPT,POSTRACE_RECEIPT,POSTRACE_RUNTIME_RECEIPT,POSTRACE_REFUND_RECEIPT
+POSTRACE_PIN=POSTRACE_REFUND_RECEIPT['source']
+POSTRACE_PRODUCER_PIN=POSTRACE_REFUND_RECEIPT['source']
 WORKOUT_PIN="0b66d5941b191af84a3d2f6d3682e00d21b525ad"
 WORKOUT_SP_READER="fed005c89fcfa940c479538ee983f211598a6640"
 SUNDAY_PIN=DEPLOYED_RECEIPT["override"]
@@ -98,13 +98,16 @@ class Isolation(unittest.TestCase):
                 self.assertEqual(doc(n),expected)
                 self.assertNotIn("schedule",doc(n)["on"])
                 self.assertEqual(doc(n)["on"]["workflow_dispatch"],original["on"]["workflow_dispatch"])
-    def test_independent_closure_reader_retains_exact_verified_reader_source(self):
+    def test_independent_closure_reader_matches_verified_refund_source(self):
         path=".github/workflows/kyoto-weekend-closure-review.yml"
         # PR177 approved and independently verified the entire closure workflow.
         # Use its exact immutable text; keep the full-file protection, not a partial check.
         expected=subprocess.check_output(["git","show","cacb274c3918d086bfe4e16b3690ca539716f780:"+path],cwd=ROOT,text=True)
-        self.assertIn("ref: '"+POSTRACE_PIN+"'",expected)
-        self.assertEqual((ROOT/path).read_text(),expected)
+        previous="          ref: '"+POSTRACE_RECEIPT['source']+"'\n          path: trusted-reader"
+        updated="          ref: '"+POSTRACE_PIN+"'\n          path: trusted-reader"
+        self.assertEqual(expected.count(previous),1)
+        self.assertIn("ref: '"+POSTRACE_RECEIPT['source']+"'\n          path: fixed-risk-source",expected)
+        self.assertEqual((ROOT/path).read_text(),expected.replace(previous,updated))
     def test_native_probe(self):
         d=doc("native-scheduler-diagnostic")
         self.assertEqual(set(d["on"]),{"schedule"})

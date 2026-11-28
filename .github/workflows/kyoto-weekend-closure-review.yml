@@ -80,7 +80,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: '5a16e23d0f2148581dbe0b965d4672b22735602e'
+          ref: '37a10cec5a2923c0debf608854e2212ae531062c'
           path: trusted-reader
           persist-credentials: false
       - uses: actions/checkout@v4

@@ -73,6 +73,27 @@ POSTRACE_RUNTIME_RECEIPT={
     "verification_scope":"Injected newer missing archive; actual earlier encrypted original; no source HTTP or live acquisition certification",
 }
 
+# Actual Nov28 22:02 R11 official refund format. Preserve the historic
+# navigation and feedback receipts; change the runtime/replay source only.
+POSTRACE_REFUND_RECEIPT={
+    "source":"37a10cec5a2923c0debf608854e2212ae531062c",
+    "parent_runtime_source":POSTRACE_RUNTIME_RECEIPT["source"],
+    "previous_reader_source":POSTRACE_RECEIPT["source"],
+    "root_probe_run":46168963973,
+    "root_probe_job":141052782137,
+    "layout_probe_run":46169049223,
+    "layout_probe_job":141053040510,
+    "actual_refund_proof_run":46169156458,
+    "actual_refund_proof_job":141053369741,
+    "original_source_run":46147649499,
+    "original_source_artifact":15264212507,
+    "original_source_artifact_sha256":"d8daff4d184e08a9df9772bd5dd61619627bb63661b37c474eabc4394ae69dc2",
+    "race":11,
+    "verified_same_frame_refunds":1,
+    "verified_quinella_refunds":10,
+    "verification_scope":"Actual official two-page refund and publication agreement; explicit finality and settlement not certified",
+}
+
 def choose_deployed(day,baseline,override,verified,*,repo):
     selected,reason=choose(day,baseline,override,verified)
     receipt=DEPLOYED_RECEIPT
