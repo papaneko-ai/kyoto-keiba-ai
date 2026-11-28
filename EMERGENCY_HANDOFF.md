@@ -615,3 +615,6 @@
 ## 109. E42-INCIDENT-GROUP-12 実原本の原因別台帳検証成功・PR #187
 - 第108節新規proof run46170616787/job141057972677 SUCCESS。新規限定試験1/1合格。実ログ IMPL42_INCIDENT_GROUPS={"POSTRACE_EXPLICIT_FINALITY_UNPROVEN":[10],"POSTRACE_PRERACE_ROSTER_MISSING":[1,2,3,4,5,6,7,8,9,12],"POSTRACE_REFUND_LAYOUT_UNVERIFIED":[11]}; ORIGINAL_AUTHENTICATED=TRUE; ROOT_CAUSE_CLOSED=FALSE; SOURCE_HTTP=0。実暗号化artifact15264212507を再開し新台帳経路のみ検証、過去の独立解析結果と一致。既存原因再現・修正試験は再実行なし。
 - PR #187 https://github.com/papaneko-ai/kyoto-keiba-ai/pull/187 HEAD7cf8a1c5793896288e79141c862793515e542bfa tree165ae0994cd3ee1e3c12d0915f5131f7f26042dc、base c570098eaff87a2881b549ced6820a83b64211dc、open/mergeable/未merge。全71workflow不変。CI46170679894 reuse、46170679918 incident 起動済み、完了未確認。#186承認済み未反映、main不変、権限制約の迂回なし。#187は独立候補で#186未反映の代替や合成ではない。次はCI結果確認、正規の反映権限回復後に承認対象を個別照合、反映後独立検証。今日の取得枠優先、固定25正式0/25維持。R04/R05への原因別処置指示の改善であり、任意未知障害の自動コード生成・自己修復完了認定ではない。
+
+## 110. E42-INCIDENT-GROUP-13 #187 CI検証完了
+- #187 exact HEAD7cf8a1c5793896288e79141c862793515e542bfa、CI3/3 SUCCESS（46170679918 incident、46170679894 reuse、46170679949 protected）。第109節の実暗号化原本検証合格と併せて候補検証済み。未merge。#186承認済み未反映、接続側承認拒否の迂回なし。main c570098eaff87a2881b549ced6820a83b64211dc、取得予約・上限維持。次は正規の本番反映権限回復、#186反映後独立照合、#187はbase変動を再照合し明示承認対象を確定。固定25正式0/25、日曜の実取得最優先。
