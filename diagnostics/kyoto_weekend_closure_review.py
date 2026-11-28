@@ -26,6 +26,11 @@ SCHEDULE={
  "postrace-evidence.yml":lambda d:("0 10","0 13"),
  "result-handoff.yml":lambda d:("0 12",),
  "workout-source.yml":lambda d:("30 11","30 22")}
+# Diagnostic thresholds only: the existing serial job hard limits plus a
+# five-minute allowance. Never cancel, retry or change the capture windows.
+DISPATCH_JOB_BUDGET_MINUTES={"two-source-production-observer.yml":35,
+ "auxiliary-refresh.yml":8,"postrace-evidence.yml":16,
+ "result-handoff.yml":19,"workout-source.yml":10}
 LANES={"two-source-production-observer.yml":("pc","sp"),"auxiliary-refresh.yml":("auxiliary",),
  "postrace-evidence.yml":("postrace",),"result-handoff.yml":("handoff","cushion-day"),
  "workout-source.yml":("workout",),"cushion-source.yml":("cushion",)}
@@ -61,8 +66,17 @@ def index(day,filename,doc):
         if not str(r.get("created_at","")).startswith(date):raise ValueError("run_day_mismatch")
         if r.get("event") not in ("schedule","workflow_dispatch","workflow_run"):raise ValueError("run_event_mismatch")
         title=r.get("name","")
+        created=stamp(r["created_at"])
+        # GitHub's run-start timestamp is not evidence of a particular runner
+        # or source HTTP step. Missing or invalid optional timing is explicit.
+        started=None
+        try:
+            v=stamp(r["run_started_at"])
+            if v>=created:started=v.isoformat()
+        except (ValueError,TypeError,KeyError,AttributeError):pass
         out.append({"id":rid,"event":r["event"],"native_title":title if re.fullmatch(r"kyoto-native:[0-9 ]+11 \*",title) else None,
-            "head_sha":r["head_sha"],"created_at":stamp(r["created_at"]).isoformat(),"status":r.get("status","unknown"),"conclusion":r.get("conclusion")})
+            "head_sha":r["head_sha"],"created_at":created.isoformat(),"run_started_at":started,
+            "status":r.get("status","unknown"),"conclusion":r.get("conclusion")})
     return sorted(out,key=lambda r:r["id"])
 def slots(day,filename,runs,now):
     if filename not in SCHEDULE:return []
@@ -85,7 +99,27 @@ def external_slots(day,filename,runs,now):
         due=stamp(native["due_utc"])+timedelta(minutes=2)
         exact=[r for r in runs if r["event"]=="workflow_dispatch" and due<=stamp(r["created_at"])<due+timedelta(minutes=5)]
         state=("NOT_DUE" if now<due else "DISPATCH_GRACE" if now<due+timedelta(minutes=5) else "DISPATCH_NOT_OBSERVED") if not exact else "DISPATCH_AMBIGUOUS" if len(exact)!=1 else "DISPATCH_UNFINISHED" if exact[0]["status"]!="completed" else "DISPATCH_COMPLETED" if exact[0]["conclusion"]=="success" else "DISPATCH_UNSUCCESSFUL"
-        out.append({"due_utc":due.isoformat(),"state":state,"run_ids":[r["id"] for r in exact],"provider_proved":False,"source_success_certified":False})
+        timing=None
+        if len(exact)==1:
+            run=exact[0];created=stamp(run["created_at"])
+            age=int((now-created).total_seconds())
+            # Restrict claims to observed queue/running status. A future,
+            # unknown or contradictory snapshot cannot establish a stall.
+            if state=="DISPATCH_UNFINISHED" and run.get("conclusion") is None and age>=0:
+                status=run.get("status")
+                bound=DISPATCH_JOB_BUDGET_MINUTES[filename]+5
+                if status in ("queued","requested","pending","waiting") and age>=300:
+                    state="DISPATCH_QUEUE_STATUS_OVERDUE"
+                elif status=="in_progress" and age>=60*bound:
+                    state="DISPATCH_UNFINISHED_OVERDUE"
+                if state in ("DISPATCH_QUEUE_STATUS_OVERDUE","DISPATCH_UNFINISHED_OVERDUE"):
+                    timing={"registered_utc":created.isoformat(),"run_started_at":run.get("run_started_at"),
+                            "observed_utc":now.isoformat(),"observed_status":status,
+                            "age_seconds":age,"diagnostic_threshold_seconds":300 if state=="DISPATCH_QUEUE_STATUS_OVERDUE" else 60*bound,
+                            "source_head_sha":run["head_sha"],"provider_cause_proved":False,
+                            "producer_job_started_proved":False}
+        out.append({"due_utc":due.isoformat(),"state":state,"run_ids":[r["id"] for r in exact],"provider_proved":False,"source_success_certified":False,
+                    **({"timing_evidence":timing} if timing is not None else {})})
     return out
 def proof_ok(value,cutoff,day,allowed,after=False):
     try:
