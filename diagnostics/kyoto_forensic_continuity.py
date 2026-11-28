@@ -1,7 +1,6 @@
 """Preserve bounded evidence for the next repair. Never grant acquisition credit."""
 import base64,gzip,hashlib,io,json,os,re,time,zipfile,stat,subprocess,tempfile,shutil
 from pathlib import Path
-from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 REPO="papaneko-ai/kyoto-keiba-ai"
 SCHEMA="kyoto_forensic_capsule.v1"
@@ -34,6 +33,7 @@ def log_index(raw):
     return rows
 
 def capture(run,jobs,arts,out,key,read_log,*,clock=time.monotonic):
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
     bind=identity(run);k=key_bytes(key);out=Path(out);out.mkdir(parents=True,exist_ok=True)
     rows=jobs["jobs"]
     if jobs["total_count"]!=len(rows) or len({j["id"] for j in rows})!=len(rows) or any(type(j["id"]) is not int or j["id"]<=0 or j.get("run_id")!=run["id"] for j in rows):
@@ -71,6 +71,7 @@ def capture(run,jobs,arts,out,key,read_log,*,clock=time.monotonic):
     return manifest,raw_cache
 
 def restore(out,key,run):
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
     out=Path(out);bind=identity(run);m=json.loads((out/"forensic.json").read_bytes());sealed=(out/"forensic.aesgcm").read_bytes()
     if any(m.get(k)!=v for k,v in bind.items()) or m.get("ciphertext_sha256")!=sha(sealed) or not re.fullmatch(r"[a-f0-9]{24}",m.get("nonce_hex","")):
         raise ValueError("forensic_manifest_mismatch")
@@ -88,7 +89,7 @@ def restore(out,key,run):
         elif val is not None:raise ValueError("forensic_index_mismatch")
     return doc
 
-def recover_archive_download(rid,artifact,root,*,primary=None,read_zip=None,clock=time.monotonic,required_members=()):
+def recover_archive_download(rid,artifact,root,*,primary=None,read_zip=None,clock=time.monotonic,required_members=(),budget_seconds=90,primary_limit=65):
     """Recover an exact original from the alternate GitHub ID endpoint.
     Transport failures and missing/empty required files trigger recovery;
     authentication stays with the existing caller. Use the existing 90 second
@@ -111,7 +112,10 @@ def recover_archive_download(rid,artifact,root,*,primary=None,read_zip=None,cloc
                        and (directory/n).stat().st_size>0 for n in required_members)
         except OSError:
             return False
-    root=Path(root);end=clock()+90
+    if (type(budget_seconds) not in (int,float) or not 0<budget_seconds<=90
+        or type(primary_limit) not in (int,float) or not 0<primary_limit<=65):
+        raise ValueError("archive_download_budget_invalid")
+    root=Path(root);end=clock()+budget_seconds
     first=root/"cipher";first.mkdir()
     def remaining(cap):
         left=end-clock()
@@ -126,7 +130,7 @@ def recover_archive_download(rid,artifact,root,*,primary=None,read_zip=None,cloc
             subprocess.run(["gh","api",f"repos/{REPO}/actions/artifacts/{aid}/zip"],stdout=fp,
                 stderr=subprocess.DEVNULL,check=True,timeout=timeout)
     try:
-        primary(rid,name,first,remaining(65))
+        primary(rid,name,first,remaining(primary_limit))
         if members_present(first):
             return first,{"state":"PRIMARY_DOWNLOAD","artifact_id":aid,"source_http_requests":0}
         primary_failure="PRIMARY_REQUIRED_MEMBERS_MISSING_OR_INVALID"
@@ -188,6 +192,7 @@ def validate_run_zip(raw):
         return len(rows)
 
 def restore_run_zip(run,out,key):
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
     out=Path(out);bind={**identity(run),"schema":"kyoto_forensic_run_log_zip.v1"}
     m=json.loads((out/"run_log_zip.json").read_bytes())
     raw=(out/"run_log_zip.aesgcm").read_bytes()
@@ -199,6 +204,7 @@ def restore_run_zip(run,out,key):
     return plain
 
 def preserve_run_zip(run,out,key,read_zip):
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
     out=Path(out);out.mkdir(parents=True,exist_ok=True)
     bind={**identity(run),"schema":"kyoto_forensic_run_log_zip.v1"}
     k=key_bytes(key);raw=read_zip(run["id"]);count=validate_run_zip(raw)

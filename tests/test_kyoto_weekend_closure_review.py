@@ -179,6 +179,37 @@ class ClosureTests(unittest.TestCase):
    result=metadata[file]["runs"][0]
    self.assertEqual(result["job_index_error"],"TimeoutError")
    self.assertEqual(result["artifacts"]["cushion"]["state"],"MISSING_JOB_STATE_UNVERIFIED")
+ def test_closure_reuses_exact_archive_recovery_under_shared_deadline(self):
+  import hashlib,io,subprocess,tempfile,zipfile
+  from diagnostics.kyoto_day_supplemental_replay import download_closure_archive
+  for lane in ("workout","cushion","postrace"):
+   required=("receipt.json",) if lane=="workout" else ("manifest.json","originals.tar.gz.aesgcm")
+   b=io.BytesIO()
+   with zipfile.ZipFile(b,"w") as z:
+    for n in required:z.writestr(n,b"fixture")
+   raw=b.getvalue();aid=77
+   identity={"id":aid,"name":f"kyoto-{lane}-42-{DAY}","expired":False,"size_in_bytes":len(raw),"digest":"sha256:"+hashlib.sha256(raw).hexdigest()}
+   row={"id":42,"artifacts":{lane:{"state":"PRESENT","ids":[aid],"archive_identity":identity}}}
+   for broken in (True,False):
+    with self.subTest(lane=lane,broken=broken),tempfile.TemporaryDirectory() as d:
+     calls=[];elapsed=[0]
+     def download(rid,name,target,repo,timeout):
+      self.assertEqual((rid,name,repo),(42,identity["name"],REPO));self.assertLessEqual(timeout,20);calls.append("primary")
+      elapsed[0]+=4
+      if broken:raise subprocess.CalledProcessError(1,"gh")
+      for n in required:(target/n).write_bytes(b"fixture")
+     def read(a,fp,timeout):
+      self.assertEqual(a,aid);self.assertLessEqual(timeout,7);calls.append("alternate");fp.write(raw)
+     path,proof=download_closure_archive(row,DAY,lane,d,deadline=11,primary_cap=20,download=download,read_zip=read,clock=lambda:elapsed[0])
+     self.assertEqual(calls,["primary","alternate"] if broken else ["primary"])
+     self.assertEqual(proof["state"],"EXACT_ID_ZIP_RECOVERED" if broken else "PRIMARY_DOWNLOAD")
+     self.assertEqual(proof["source_http_requests"],0)
+     self.assertTrue(all((path/n).read_bytes()==b"fixture" for n in required))
+   with tempfile.TemporaryDirectory() as d,self.assertRaisesRegex(ValueError,"closure_archive_metadata_binding"):
+    bad=copy.deepcopy(row);bad["artifacts"][lane]["archive_identity"]["id"]=78
+    download_closure_archive(bad,DAY,lane,d,deadline=11,primary_cap=20,download=lambda *a:self.fail("identity mismatch"),clock=lambda:0)
+  with tempfile.TemporaryDirectory() as d,self.assertRaises(TimeoutError):
+   download_closure_archive(row,DAY,"postrace",d,deadline=0,primary_cap=20,download=lambda *a:self.fail("deadline exceeded"),clock=lambda:0)
  def test_workout_wrong_source_run_roster_and_poststart_are_not_credited(self):
   d=data();w=workouts(d)
   self.assertEqual(coverage_gaps(DAY,d,[1,2],w,[3])["counts"]["workout"]["verified"],24)

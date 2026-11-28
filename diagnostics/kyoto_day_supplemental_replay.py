@@ -10,6 +10,42 @@ DAYS=("20261128","20261129")
 CUSHION_READER_SHA="301916719e5bc0e3a8e392368434f952c16c05db"
 MAX_ARCHIVES=16
 
+def download_closure_archive(run,day,lane,root,*,deadline,primary_cap,download=None,read_zip=None,clock=time.monotonic):
+    """Reuse the incident exact-ID transport under the caller's existing shared
+    deadline. Download recovery alone grants no original-authentication credit.
+    Legacy metadata with IDs alone retains its name-only read, never guessing a digest.
+    """
+    rid=run["id"];row=run["artifacts"][lane]
+    if (day not in DAYS or lane not in ("workout","cushion","postrace")
+        or type(rid) is not int or rid<=0 or row.get("state")!="PRESENT"
+        or not isinstance(row.get("ids"),list) or len(row["ids"])!=1
+        or type(row["ids"][0]) is not int or row["ids"][0]<=0
+        or type(primary_cap) not in (int,float) or not 0<primary_cap<=25):
+        raise ValueError("closure_archive_identity")
+    name=f"kyoto-{lane}-{rid}-{day}"
+    if download is None:
+        def download(rid,name,target,repo,timeout):
+            subprocess.run(["gh","run","download",str(rid),"--repo",repo,"--name",name,"--dir",str(target)],
+                stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=timeout,check=True)
+    left=deadline-clock()
+    if left<=0:raise TimeoutError("closure_archive_budget")
+    identity=row.get("archive_identity")
+    if identity is None:
+        cipher=Path(root)/"cipher";cipher.mkdir()
+        download(rid,name,cipher,REPO,min(primary_cap,left))
+        return cipher,{"state":"LEGACY_NAME_ONLY","artifact_id":row["ids"][0],"source_http_requests":0}
+    if (not isinstance(identity,dict) or identity.get("id")!=row["ids"][0]
+        or identity.get("name")!=name or identity.get("expired") is not False):
+        raise ValueError("closure_archive_metadata_binding")
+    if __package__:
+        from .kyoto_forensic_continuity import recover_archive_download
+    else:
+        from kyoto_forensic_continuity import recover_archive_download
+    members=("receipt.json",) if lane=="workout" else ("manifest.json","originals.tar.gz.aesgcm")
+    return recover_archive_download(rid,identity,root,
+        primary=lambda r,n,p,t:download(r,n,p,REPO,t),read_zip=read_zip,clock=clock,
+        required_members=members,budget_seconds=min(90,left),primary_limit=primary_cap)
+
 def inventory(metadata,lane):
     rows=metadata["runs"]
     ids=[r["id"] for r in rows]
@@ -84,7 +120,8 @@ def review_cushion(day,metadata,coverage,key,reader):
     reader=Path(reader).resolve()
     if subprocess.check_output(["git","rev-parse","HEAD"],cwd=reader,text=True,stderr=subprocess.DEVNULL,timeout=5).strip()!=CUSHION_READER_SHA:
         raise ValueError("cushion_reader_revision")
-    errors=[];archives=[];end=time.monotonic()+75
+    errors=[];archives=[];transports=[];end=time.monotonic()+75
+    by_id={r["id"]:r for r in metadata["runs"]}
     with tempfile.TemporaryDirectory(prefix="kyoto_closure_cushion_") as tmp:
         root=Path(tmp)
         for r in candidates[:MAX_ARCHIVES]:
@@ -93,9 +130,9 @@ def review_cushion(day,metadata,coverage,key,reader):
                 left=end-time.monotonic()
                 if left<=0:raise TimeoutError()
                 target=root/str(rid);target.mkdir()
-                subprocess.run(["gh","run","download",str(rid),"--repo",REPO,"--name",f"kyoto-cushion-{rid}-{day}","--dir",str(target)],
-                    stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=min(20,left),check=True)
-                archives.append([rid,str(target)])
+                cipher,transport=download_closure_archive(by_id[rid],day,"cushion",target,deadline=end,primary_cap=20)
+                transports.append({"run_id":rid,**transport})
+                archives.append([rid,str(cipher)])
             except Exception as e:errors.append({"run_id":rid,"error_class":type(e).__name__})
         config=root/"config.json";config.write_text(json.dumps({"day":day,"coverage":coverage,"archives":archives}),encoding="utf8")
         env={"PATH":os.environ.get("PATH",""),"PYTHONPATH":str(reader),"PYTHONUTF8":"1","ARCHIVE_KEY":key,"KYOTO_TARGET_DAY":day}
@@ -108,6 +145,7 @@ def review_cushion(day,metadata,coverage,key,reader):
         raise ValueError("cushion_replay_identity")
     result["replay_errors"]+=errors
     result.update(reader_sha=CUSHION_READER_SHA,source_inventory=inv,source_run_index_complete=metadata["index_complete"] is True,
+                  archive_transport=transports,
                   archive_bound_exceeded=len(candidates)>MAX_ARCHIVES,
                   all_present_archives_replayed=not result["replay_errors"] and len(candidates)==len(archives))
     return result
