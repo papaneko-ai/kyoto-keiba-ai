@@ -663,7 +663,8 @@ def diagnose_run(rid,reader,cushion_reader,postrace_reader=None,*,evidence_out=N
             with tempfile.TemporaryDirectory(prefix="kyoto_incident_") as t:
                 root=Path(t);raw=root/"raw"
                 from diagnostics.kyoto_forensic_continuity import recover_archive_download
-                cipher,meta["archive_transport_recovery"]=recover_archive_download(rid,a,root)
+                required_members=("receipt.json",) if lane=="workout" else ("manifest.json","originals.tar.gz.aesgcm")
+                cipher,meta["archive_transport_recovery"]=recover_archive_download(rid,a,root,required_members=required_members)
                 key=os.environ.get("ARCHIVE_KEY","")
                 if lane=="workout":meta.update(workout(cipher,day,rid,key,result["created_at"]))
                 else:

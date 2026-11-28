@@ -103,6 +103,40 @@ class IncidentRecoveryTests(unittest.TestCase):
    recover_archive_download(rid,bad,tmp,primary=broken,read_zip=reader)
   with tempfile.TemporaryDirectory() as tmp,self.assertRaisesRegex(ValueError,"archive_fallback_metadata_unverified"):
    recover_archive_download(rid,{**artifact,"digest":None},tmp,primary=broken,read_zip=lambda *a:self.fail("unbound archive download"))
+ def test_success_exit_missing_required_members_recovers_exact_id(self):
+  import hashlib,io,zipfile
+  from diagnostics.kyoto_forensic_continuity import recover_archive_download
+  required=("manifest.json","originals.tar.gz.aesgcm")
+  def zipped(members):
+   f=io.BytesIO()
+   with zipfile.ZipFile(f,"w") as z:
+    for name,value in members.items():z.writestr(name,value)
+   return f.getvalue()
+  good={"manifest.json":b"manifest","originals.tar.gz.aesgcm":b"cipher"}
+  def artifact(raw):
+   return {"id":77,"name":"kyoto-pc-42-20261129","expired":False,"size_in_bytes":len(raw),
+           "digest":"sha256:"+hashlib.sha256(raw).hexdigest()}
+  for partial in ({}, {"manifest.json":b"manifest"}, {**good,"originals.tar.gz.aesgcm":b""}):
+   with self.subTest(partial=partial),tempfile.TemporaryDirectory() as tmp:
+    calls=[];raw=zipped(good)
+    def primary(rid,name,target,timeout):
+     for n,v in partial.items():(target/n).write_bytes(v)
+    def read_zip(aid,fp,timeout):
+     calls.append(aid);self.assertLessEqual(timeout,25);fp.write(raw)
+    path,proof=recover_archive_download(42,artifact(raw),tmp,primary=primary,read_zip=read_zip,required_members=required)
+    self.assertEqual(calls,[77]);self.assertEqual(proof["primary_failure"],"PRIMARY_REQUIRED_MEMBERS_MISSING_OR_INVALID")
+    self.assertTrue(proof["source_authentication_required"])
+    self.assertEqual({n:(path/n).read_bytes() for n in required},good)
+  with tempfile.TemporaryDirectory() as tmp:
+   raw=zipped(good)
+   def primary(rid,name,target,timeout):
+    for n,v in good.items():(target/n).write_bytes(v)
+   _,proof=recover_archive_download(42,artifact(raw),tmp,primary=primary,read_zip=lambda *a:self.fail("unneeded alternate"),required_members=required)
+   self.assertEqual(proof["state"],"PRIMARY_DOWNLOAD")
+  with tempfile.TemporaryDirectory() as tmp:
+   raw=zipped({"manifest.json":b"manifest"})
+   with self.assertRaisesRegex(ValueError,"archive_fallback_required_members_missing_or_invalid"):
+    recover_archive_download(42,artifact(raw),tmp,primary=lambda *a:None,read_zip=lambda aid,fp,timeout:fp.write(raw),required_members=required)
  def test_no_secret_or_url_in_error(self):
   for x in ("https://private.invalid/key","A"*64,"token=private"):
    self.assertNotIn(x,label(x));self.assertTrue(label(x).startswith("UNCLASSIFIED_TEXT_SHA256_"))
