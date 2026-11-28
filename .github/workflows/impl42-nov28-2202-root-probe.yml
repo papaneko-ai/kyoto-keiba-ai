@@ -1,0 +1,84 @@
+name: Impl42 diagnose 22:02 actual encrypted postrace archive
+on:
+  push:
+    branches: ['fix/impl42-nov28-2202-root-probe-20261129']
+    paths: ['.github/workflows/impl42-nov28-2202-root-probe.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  root-probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    env:
+      PYTHONPATH: .
+      KYOTO_TARGET_DAY: '20261128'
+      KYOTO_WEEKEND_HTTP_APPROVED: 'NO'
+      KYOTO_POSTRACE_HTTP_APPROVED: 'NO'
+      GH_TOKEN: ${{ github.token }}
+      ARCHIVE_KEY: ${{ secrets.KYOTO_JRA_ARCHIVE_AES256_HEX }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: '5a16e23d0f2148581dbe0b965d4672b22735602e'
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11.18'
+      - name: Install existing exact dependencies
+        run: python -m pip install --no-deps beautifulsoup4==4.15.0 soupsieve==4.1.3 typing-extensions==4.16.0 cryptography==46.0.7 cffi==2.1.1 pycparser==3.12
+      - name: Reopen only latest authenticated actual archive and classify exact stage
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '5a16e23d0f2148581dbe0b965d4672b22735602e'
+          python - <<'PY'
+          import json,os,re,socket,subprocess,tempfile
+          from pathlib import Path
+          from unittest.mock import patch
+          from diagnostics.kyoto_nov15_encrypted_evidence import decrypt_evidence
+          from diagnostics.kyoto_impl30_postrace_replay import reopen_navigation,saved_observations
+          from diagnostics.kyoto_impl30_postrace_runtime import recover_inputs
+          day='20261128'; repo=os.environ['GITHUB_REPOSITORY']; key=os.environ['ARCHIVE_KEY']; rid=46147649499
+          def gh(endpoint):return json.loads(subprocess.check_output(['gh','api',endpoint],text=True,timeout=8,stderr=subprocess.DEVNULL))
+          def denied(*a,**kw):raise AssertionError('direct network prohibited')
+          def safe(value):
+              if not isinstance(value,str):return None
+              return value if re.fullmatch(r'[A-Za-z0-9_:.-]{1,120}',value) else 'REDACTED_NON_ENUM'
+          with tempfile.TemporaryDirectory() as tmp:
+              root=Path(tmp); cipher=root/'cipher'; cipher.mkdir(); raw=root/'raw'
+              row=gh(f'repos/{repo}/actions/runs/{rid}')
+              assert row['head_sha']=='358f383856608b73587e3d949a8eef08f7017b5a' and row['head_branch']=='main'
+              index=gh(f'repos/{repo}/actions/runs/{rid}/artifacts?per_page=100')
+              a=[x for x in index['artifacts'] if x['id']==15264212507 and x['name']==f'kyoto-postrace-{rid}-{day}' and x['expired'] is False]
+              assert len(a)==1 and a[0]['digest']=='sha256:d8daff4d184e08a9df9772bd5dd61619627bb63661b37c474eabc4394ae69dc2'
+              subprocess.run(['gh','run','download',str(rid),'--repo',repo,'--name',a[0]['name'],'--dir',str(cipher)],check=True,timeout=25,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+              decrypt_evidence(cipher,raw,key_hex=key,repo=repo,run_id=str(rid))
+              receipt=json.loads((raw/'receipt.json').read_text())
+              assert receipt.get('day')==day
+              history_path=raw/'postrace_revision_history.json'
+              history=json.loads(history_path.read_text()) if history_path.exists() else {}
+              inp=raw/'postrace_input_proof.json'
+              proof=json.loads(inp.read_text()) if inp.exists() else {}
+              out={'schema':safe(receipt.get('schema')),'run':rid,'artifact':15264212507,
+                   'receipt_error_class':safe(receipt.get('error_class')),'raw_result_count':sum((raw/f'r{n:02d}_result.html').is_file() for n in range(1,13)),
+                   'payout_raw':(raw/'payout_meeting.html').is_file(),'receipt_request_count':len(receipt.get('requests',[])),
+                   'results_meeting_state':safe(receipt.get('results_meeting_state')),'payout_meeting_state':safe(receipt.get('payout_meeting_state')),
+                   'known_roster_races':sorted(int(n) for n in proof.get('sources',{}) if n.isdigit()),
+                   'prior_feedback_state':safe(proof.get('prior_postrace_navigation_feedback',{}).get('state')),
+                   'receipt_races':{n:{'state':safe(v.get('state')),'reason':safe(v.get('reason')),'reconcile_reason':safe(v.get('independent_reconciliation',{}).get('reason'))} for n,v in receipt.get('races',{}).items()},
+                   'saved_history':[{ 'run_id':str(v.get('run_id')), 'error_class':safe(v.get('error_class')), 'pending':{n:safe(reason) for n,reason in v.get('pending_races',{}).items()}} for v in history.get('run_evidence',[]) if str(v.get('run_id'))==str(rid)]}
+              with patch.object(socket.socket,'connect',denied),patch.object(socket,'create_connection',denied):
+                  try:
+                      pages,candidates,missing=reopen_navigation(raw,day)
+                      out['reopened_pages']=sorted(pages)
+                      out['missing_pages']=sorted(missing)
+                      out['recovery_candidates']=len(candidates)
+                      roster,starts,_,p=recover_inputs(day,repo,key,allow_missing_seed=True)
+                      out['independent_roster_races']=sorted(n for n,v in roster.items() if v and starts.get(n))
+                      observations=saved_observations(raw,day,roster,starts)
+                      out['replayed']={n:{'state':safe(v.get('state')),'reason':safe(v.get('reason')),'published':v.get('official_payout_publication_verified') is True} for n,v in observations.items()}
+                  except Exception as exc:
+                      out['probe_error']=safe(type(exc).__name__+':'+str(exc))
+              print('IMPL42_ROOT_PROBE '+json.dumps(out,sort_keys=True,ensure_ascii=True))
+          PY
