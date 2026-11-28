@@ -183,6 +183,47 @@ class RuntimeTests(unittest.TestCase):
             self.assertEqual((candidates,cached),([],{}));self.assertEqual(len(proof['attempts']),2)
             self.assertEqual(proof['state'],'PRIOR_REPLAY_UNAVAILABLE_FRESH_NAVIGATION_CONTINUES')
             self.assertEqual(download.call_count,2);decrypt.assert_not_called()
+    def test_sunday_postrace_recovers_authenticated_sp_roster_and_rejects_bad_key(self):
+        from diagnostics.kyoto_weekend_postflight import check_originals
+        day='20261129';stamp='2026-11-29T01:00:00Z';run_id=42
+        run={'id':run_id,'name':'workflow_dispatch','created_at':'2026-11-29T00:17:00Z',
+             'status':'completed','event':'workflow_dispatch','head_branch':'main',
+             'head_repository':{'full_name':REPO},'path':'.github/workflows/kyoto-20261128-29-two-source-production-observer.yml'}
+        url='https://sp.jra.jp/JRADB/accessD.html?CNAME=sw01dde01082026050601'+day+'%2FAA'
+        nav=f'<a href="{url}">京都 1R</a>'.encode('cp932')
+        card=('<html><h2>2026年11月29日 京都 1R 出馬表 2頭 発走時刻：11時45分</h2><table><tr><td class="wban">1</td><td class="uban">1</td><td><a href="/JRADB/accessU.html">馬A</a></td></tr><tr><td class="wban">2</td><td class="uban">2</td><td><a href="/JRADB/accessU.html">馬B</a></td></tr></table></html>').encode('cp932')
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);raw=root/'raw';raw.mkdir();cipher=root/'cipher'
+            (raw/'official_sp_discovery_1.html').write_bytes(nav)
+            (raw/'sp_discovery_receipt.json').write_text(json.dumps({'day':day,'not_pc_derived':True,'attempts':[{'file':'official_sp_discovery_1.html','url':'https://sp.jra.jp/','sha256':sha256(nav).hexdigest(),'captured_at_utc':stamp}]}))
+            (raw/'r01_official_sp_racecard.html').write_bytes(card)
+            (raw/'r01_sp_receipt.json').write_text(json.dumps({'day':day,'channel':'SP','race_number':1,'local_target_race_key':f'KYOTO:{day}:01','observed_sp_source_url':url,'racecard_fetched':True,'racecard_sha256':sha256(card).hexdigest(),'racecard_captured_at_utc':stamp}))
+            (raw/'receipt.json').write_text(json.dumps({'day':day,'channel':'SP'}))
+            (raw/'source_verification.json').write_text(json.dumps(check_originals(raw,day=day,channel='SP')))
+            with patch.object(crypto,'DAY',day):
+                encrypt_evidence(raw,cipher,key_hex=KEY,repo=REPO,run_id=str(run_id))
+                def pc_api(endpoint):
+                    if '/runs?' in endpoint:return {'total_count':1,'workflow_runs':[run]}
+                    return {'total_count':1,'artifacts':[{'name':f'kyoto-sp-{run_id}-{day}','expired':False}]}
+                def sp_api(args,**kw):return json.dumps(pc_api(args[-1]))
+                def download(args,**kw):
+                    self.assertEqual(args[3],str(run_id));self.assertLessEqual(kw['timeout'],15)
+                    dest=Path(args[args.index('--dir')+1])
+                    for f in cipher.iterdir():shutil.copyfile(f,dest/f.name)
+                p='diagnostics.kyoto_impl30_postrace_runtime.'
+                with patch(p+'_gh',side_effect=pc_api),patch(p+'auxiliary_inputs',return_value=({},None,{})),patch(p+'subprocess.check_output',side_effect=sp_api),patch(p+'subprocess.run',side_effect=download),patch('diagnostics.kyoto_impl30_auxiliary_refresh.saved_slots',return_value=([],[])):
+                    rr,st,seed,proof=recover_inputs(day,REPO,KEY,include_coverage=True,allow_missing_seed=True,recover_sp=True)
+                    self.assertEqual(rr[1],((1,1,'馬A'),(2,2,'馬B')))
+                    self.assertEqual(st[1],'2026-11-29T02:45:00+00:00');self.assertIsNone(seed)
+                    self.assertEqual(proof['sources']['1']['source_lane'],'sp')
+                    self.assertEqual(proof['day_source_coverage']['races']['1']['roster_source_channel'],'SP')
+                    self.assertEqual(proof['day_source_coverage']['totals']['racecards'],1)
+                    self.assertNotIn('馬A',json.dumps(proof,ensure_ascii=False))
+                    rr,st,_,proof=recover_inputs(day,REPO,'b'*64,allow_missing_seed=True,recover_sp=True)
+                    self.assertIsNone(rr[1]);self.assertNotIn(1,st);self.assertEqual(proof['sp_roster_fallback']['verified_races'],[])
+                    with patch(p+'auxiliary_inputs',return_value=({},None,{'conflicting_races':[1]})):
+                        rr,st,_,proof=recover_inputs(day,REPO,KEY,allow_missing_seed=True,recover_sp=True)
+                        self.assertIsNone(rr[1]);self.assertNotIn(1,st)
     def test_exact_postrace_allowlist_and_authentication(self):
         with tempfile.TemporaryDirectory() as d:
             root=Path(d);raw=root/'raw';raw.mkdir()

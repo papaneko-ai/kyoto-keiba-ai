@@ -101,7 +101,78 @@ def auxiliary_inputs(day,repo,key,*,api=None,download=None,monotonic=time.monoto
             if monotonic()>=end:break
     except Exception as exc:errors.append({'error_class':type(exc).__name__})
     return found,seed,{'examined_runs':rows,'conflicting_races':sorted(conflicts),'errors':errors,'deadline_exhausted':monotonic()>=end,'saved_seed':seed_proof}
-def recover_inputs(day,repo,key,*,include_coverage=False,allow_missing_seed=False,return_coverage_slots=False):
+def sp_inputs(day,repo,key,runs,missing,*,deadline,monotonic=time.monotonic):
+    """Recover missing same-day prestart names/frames from authenticated SP cards.
+    Reuse the existing independent source validators; share auxiliary time.
+    Never infer PC facts from SP, resolve conflicts, or perform source HTTP.
+    """
+    found={};conflicts=set();slots=[];attempts=[]
+    if day!='20261129' or not missing:return found,slots,{'state':'NOT_APPLICABLE','conflicting_races':[],'attempts':[]}
+    from diagnostics.kyoto_weekend_postflight import check_originals
+    from diagnostics.kyoto_impl31_sp_saved_roster_audit import assess_checked,inspect_heading,utc
+    from diagnostics.kyoto_impl39_sp_market_union import standalone_roster
+    from diagnostics.kyoto_impl30_day_coverage import digest
+    workflow,file,_=WEEKENDS[day]
+    def remaining(cap):
+        left=deadline-monotonic()
+        if left<=0:raise TimeoutError('sp_postrace_shared_budget')
+        return min(left,cap)
+    eligible=[r for r in runs if type(r.get('id')) is int and r['id']>0
+        and r.get('head_branch')=='main' and r.get('head_repository',{}).get('full_name')==repo
+        and r.get('path','').split('@',1)[0]=='.github/workflows/'+file
+        and r.get('status')=='completed' and r.get('event') in ('schedule','workflow_dispatch')
+        and r.get('created_at','')[:10]==_date(day) and run_name_matches(r,workflow,file,day)]
+    for run in sorted(eligible,key=lambda x:x['id'],reverse=True)[:8]:
+        rid=run['id'];trace={'run_id':rid,'verified_races':[]};attempts.append(trace)
+        try:
+            index=json.loads(subprocess.check_output(['gh','api',f'repos/{repo}/actions/runs/{rid}/artifacts?per_page=100'],text=True,stderr=subprocess.DEVNULL,timeout=remaining(8)))
+            name=f'kyoto-sp-{rid}-{day}'
+            if index['total_count']!=len(index['artifacts']) or len([x for x in index['artifacts'] if x.get('name')==name and x.get('expired') is False])!=1:raise ValueError('sp_artifact_index')
+            with tempfile.TemporaryDirectory(prefix='kyoto_postrace_sp_') as tmp:
+                base=Path(tmp);cipher=base/'cipher';cipher.mkdir();raw=base/'raw'
+                subprocess.run(['gh','run','download',str(rid),'--repo',repo,'--name',name,'--dir',str(cipher)],
+                    stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=True,timeout=remaining(15))
+                remaining(90)
+                decrypt_evidence(cipher,raw,key_hex=key,repo=repo,run_id=str(rid))
+                post=check_originals(raw,day=day,channel='SP')
+                if post!=json.loads((raw/'source_verification.json').read_text(encoding='utf8')):raise ValueError('sp_postflight_mismatch')
+                audit=assess_checked(raw,day,post)
+                slot={'day':day,'run_id':str(rid),'races':{}}
+                for n in sorted(missing):
+                    if n in conflicts:continue
+                    try:
+                        remaining(90)
+                        rec=audit['races'][str(n)]
+                        if rec['state']!='SP_STRUCTURAL_ROSTER_OBSERVED':continue
+                        if post['sp_race_integrity'][str(n)]['state']!='DIGEST_UTC_CHECKED_ONLY':continue
+                        p=raw/f'r{n:02d}_official_sp_racecard.html'
+                        if p.is_symlink() or not p.is_file() or not 0<p.stat().st_size<=1500000:continue
+                        card=p.read_bytes();sha=sha256(card).hexdigest()
+                        if sha!=rec['source_sha256']:continue
+                        v=standalone_roster(card,day,n,utc(rec['captured_at_utc']),sha)
+                        named=tuple(tuple(z) for z in inspect_heading(card,day,n))
+                        if (digest(named)!=v['named_roster_digest'] or [z[0] for z in named]!=v['numbers']
+                            or any(not 1<=z[1]<=8 or not isinstance(z[2],str) or not z[2].strip() for z in named)
+                            or len({z[2] for z in named})!=len(named)):continue
+                        item={'named':named,'start':v['start_utc'],'run_id':rid,'sha256':sha,'source_lane':'sp'}
+                        slot['races'][str(n)]={**v,'markets':{},'paired_same_slot':False}
+                        trace['verified_races'].append(n)
+                        if n in found and (found[n]['named'],found[n]['start'])!=(named,v['start_utc']):
+                            conflicts.add(n);found.pop(n)
+                        elif n not in found:found[n]=item
+                    except (ValueError,KeyError,TypeError,OSError,AttributeError,IndexError):continue
+                if slot['races']:slots.append(slot)
+        except Exception as exc:
+            trace['error_class']=type(exc).__name__
+            if isinstance(exc,TimeoutError):break
+    # Conflicting origins can never receive a producer or coverage credit.
+    for slot in slots:
+        for n in conflicts:slot['races'].pop(str(n),None)
+    return found,[x for x in slots if x['races']],{'state':'SP_PRERACE_ORIGINAL_REPLAY','attempts':attempts,
+        'verified_races':sorted(found),'conflicting_races':sorted(conflicts),'new_source_http_requests':0,
+        'deadline_exhausted':monotonic()>=deadline}
+
+def recover_inputs(day,repo,key,*,include_coverage=False,allow_missing_seed=False,return_coverage_slots=False,recover_sp=False):
     if day not in DAYS or not re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+',repo):raise ValueError('bad_day_or_repository')
     workflow,file,_=WEEKENDS[day]
     roster={r:None for r in range(1,13)};starts={};seed=None;seed_proof=None;sources={};rejected=[];conflicts=set()
@@ -151,7 +222,8 @@ def recover_inputs(day,repo,key,*,include_coverage=False,allow_missing_seed=Fals
                         candidate=seed_evidence(original,g03['races'][str(race)]['source_url'],rid,race)
                         if candidate is not None:seed=original;seed_proof=candidate
         except Exception as exc:rejected.append({'run_id':rid,'error_class':type(exc).__name__})
-    aux_proof={'attempted':False}
+    aux_proof={'attempted':False};sp_proof={'state':'NOT_APPLICABLE'};sp_slots=[]
+    shared_deadline=time.monotonic()+90
     if seed is None or len(starts)<12:
         found,aux_seed,aux_proof=auxiliary_inputs(day,repo,key)
         aux_proof['attempted']=True
@@ -162,8 +234,17 @@ def recover_inputs(day,repo,key,*,include_coverage=False,allow_missing_seed=Fals
             if roster[race] is not None or race in conflicts:continue
             roster[race]=item['named'];starts[race]=item['start']
             sources[str(race)]={k:item[k] for k in ('run_id','sha256','source_lane')}
+    if recover_sp and day=='20261129' and len(starts)<12:
+        blocked=conflicts|set(aux_proof.get('conflicting_races',[]))
+        missing={n for n in range(1,13) if roster[n] is None and n not in starts and n not in blocked}
+        try:
+            mobile,sp_slots,sp_proof=sp_inputs(day,repo,key,runs,missing,deadline=shared_deadline)
+            for race,item in mobile.items():
+                roster[race]=item['named'];starts[race]=item['start']
+                sources[str(race)]={k:item[k] for k in ('run_id','sha256','source_lane')}
+        except Exception as exc:sp_proof={'state':'SP_REPLAY_UNAVAILABLE','error_class':type(exc).__name__}
     if seed is None and not allow_missing_seed:raise ValueError('no_verified_observed_postrace_menu_seed')
-    proof={'sources':sources,'rejected_runs':rejected,'conflicting_races':sorted(conflicts),'auxiliary_fallback':aux_proof,'saved_seed':seed_proof}
+    proof={'sources':sources,'rejected_runs':rejected,'conflicting_races':sorted(conflicts),'auxiliary_fallback':aux_proof,'sp_roster_fallback':sp_proof,'saved_seed':seed_proof}
     if include_coverage:
         # Day aggregation is not a hard prerequisite for official result GETs.
         # Preserve the already verified roster even when this diagnostic fails.
@@ -171,7 +252,7 @@ def recover_inputs(day,repo,key,*,include_coverage=False,allow_missing_seed=Fals
             from diagnostics.kyoto_impl30_day_coverage import combine
             from diagnostics.kyoto_impl30_auxiliary_refresh import saved_slots
             auxiliary,aux_errors=saved_slots(day,repo,key)
-            proof["day_source_coverage"]=combine(day,coverage_slots+auxiliary)
+            proof["day_source_coverage"]=combine(day,coverage_slots+auxiliary,**({"sp_slots":sp_slots} if sp_slots else {}))
             proof["day_source_coverage"]["authenticated_pc_slots"]=len(coverage_slots)
             proof["day_source_coverage"]["authenticated_auxiliary_slots"]=len(auxiliary)
             proof["day_source_coverage"]["auxiliary_errors"]=aux_errors
@@ -275,7 +356,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix='kyoto_postrace_runtime_') as tmp:
         raw=Path(tmp)/'raw'
         try:
-            roster,starts,seed,proof=recover_inputs(day,repo,key,include_coverage=True,allow_missing_seed=True)
+            roster,starts,seed,proof=recover_inputs(day,repo,key,include_coverage=True,allow_missing_seed=True,recover_sp=True)
             cutoff=datetime.fromisoformat(_date(day)+'T10:00:00+00:00')
             fetch=official_fetcher(day)
             # Nov28 failures may leave no pre-race seed; retain post-race source
