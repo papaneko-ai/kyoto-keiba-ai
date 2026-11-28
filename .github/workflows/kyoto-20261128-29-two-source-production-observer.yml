@@ -150,7 +150,7 @@ jobs:
         with:
           name: kyoto-pc-${{ github.run_id }}-${{ env.KYOTO_TARGET_DAY }}
           path: pc_sealed/
-          retention-days: 30
+          retention-days: 90
           if-no-files-found: error
       - name: Retry same encrypted artifact if the first upload fails
         if: ${{ always() && steps.upload_pc_primary.outcome == 'failure' }}
@@ -158,7 +158,7 @@ jobs:
         with:
           name: kyoto-pc-${{ github.run_id }}-${{ env.KYOTO_TARGET_DAY }}
           path: pc_sealed/
-          retention-days: 30
+          retention-days: 90
           if-no-files-found: error
           overwrite: true
 
@@ -251,7 +251,7 @@ jobs:
         with:
           name: kyoto-sp-${{ github.run_id }}-${{ env.KYOTO_TARGET_DAY }}
           path: sp_sealed/
-          retention-days: 30
+          retention-days: 90
           if-no-files-found: error
       - name: Retry same encrypted artifact if the first upload fails
         if: ${{ always() && steps.upload_sp_primary.outcome == 'failure' }}
@@ -259,6 +259,6 @@ jobs:
         with:
           name: kyoto-sp-${{ github.run_id }}-${{ env.KYOTO_TARGET_DAY }}
           path: sp_sealed/
-          retention-days: 30
+          retention-days: 90
           if-no-files-found: error
           overwrite: true

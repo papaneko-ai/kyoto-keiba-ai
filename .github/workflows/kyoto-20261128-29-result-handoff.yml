@@ -59,7 +59,7 @@ jobs:
           name: kyoto-handoff-${{ github.run_id }}-${{ env.KYOTO_TARGET_DAY }}
           path: handoff/
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 90
       - name: Retry the same authenticated handoff after first upload failure
         if: ${{ always() && steps.upload_handoff_primary.outcome == 'failure' }}
         uses: actions/upload-artifact@v4
@@ -67,7 +67,7 @@ jobs:
           name: kyoto-handoff-${{ github.run_id }}-${{ env.KYOTO_TARGET_DAY }}
           path: handoff/
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 90
           overwrite: true
 
   cushion-day-reconciliation:

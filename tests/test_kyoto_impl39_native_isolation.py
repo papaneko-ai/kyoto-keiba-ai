@@ -95,6 +95,14 @@ class Isolation(unittest.TestCase):
                     for step in j["steps"]:
                         if 'test "$(git rev-parse HEAD)"' in step.get("run",""):
                             step["run"]=step["run"].replace(repr(old_pin),repr(POSTRACE_PRODUCER_PIN))
+                if n in ("two-source-production-observer","result-handoff"):
+                    changed=0
+                    for j in expected["jobs"].values():
+                        for step in j.get("steps",[]):
+                            if step.get("uses","").startswith("actions/upload-artifact@") and step.get("with",{}).get("retention-days")=="30":
+                                step["with"]["retention-days"]="90"
+                                changed+=1
+                    self.assertEqual(changed,4 if n=="two-source-production-observer" else 2)
                 self.assertEqual(doc(n),expected)
                 self.assertNotIn("schedule",doc(n)["on"])
                 self.assertEqual(doc(n)["on"]["workflow_dispatch"],original["on"]["workflow_dispatch"])

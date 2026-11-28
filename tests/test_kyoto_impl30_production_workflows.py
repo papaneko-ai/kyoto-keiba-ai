@@ -70,6 +70,22 @@ class ProductionWorkflowContract(unittest.TestCase):
         self.assertNotIn("KYOTO_NOV22_VERIFIED_COLLECTOR_SHA",self.raw)
         self.assertNotIn("SP_INDEPENDENT_OFFICIAL_R12_URL",self.raw)
 
+    def test_original_and_signed_handoff_retention_matches_90_day_baseline(self):
+        # Exact text comparison protects every condition, command, pin and
+        # retry upload against accidental edits while aligning retention only.
+        import subprocess
+        base="c570098eaff87a2881b549ced6820a83b64211dc"
+        for name,count in ((OBS,4),(HAND,2)):
+            with self.subTest(workflow=name):
+                original=subprocess.check_output(["git","show",base+":.github/workflows/"+name],cwd=ROOT.parents[1],text=True)
+                self.assertEqual(original.count("retention-days: 30"),count)
+                self.assertEqual((ROOT/name).read_text(),original.replace("retention-days: 30","retention-days: 90"))
+        for lane in ("pc-originals-independent","sp-originals-independent"):
+            steps=self.jobs[lane]["steps"]
+            uploads=[x for x in steps if x.get("uses","").startswith("actions/upload-artifact@")]
+            self.assertEqual([x["with"]["retention-days"] for x in uploads],["90","90"])
+        uploads=[x for x in self.handoff["jobs"]["authenticated-handoff"]["steps"] if x.get("uses","").startswith("actions/upload-artifact@")]
+        self.assertEqual([x["with"]["retention-days"] for x in uploads],["90","90"])
     def test_handoff_is_evidence_only_and_scheduled_both_days(self):
         self.assertNotIn("schedule",self.handoff["on"])
         self.assertEqual(self.handoff["jobs"]["authenticated-handoff"]["env"]["KYOTO_WEEKEND_HTTP_APPROVED"],"NO")
