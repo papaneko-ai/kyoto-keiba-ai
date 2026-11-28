@@ -266,6 +266,10 @@ def obligations(report):
     for log in evidence.get("log_index",[]):
         if log.get("state") in ("LOG_UNAVAILABLE","LOG_BUDGET_EXHAUSTED"):
             gaps.append((log["state"],log["job_id"],log.get("next_action","FETCH_EXACT_JOB_LOG_BEFORE_EXPIRY")))
+        elif log.get("state")=="LOG_BYTES_PRESERVED" and log.get("log_format")=="GH_RUN_VIEW_RENDERED":
+            # Rendered output is useful evidence but is not the exact raw job log.
+            # Even a successfully sealed run ZIP cannot establish job attribution.
+            gaps.append(("RAW_JOB_LOG_UNAVAILABLE_RENDERED_ONLY",log["job_id"],"RECOVER_EXACT_JOB_API_LOG_AND_VERIFY_JOB_ATTRIBUTION"))
     for code,jid,action in gaps:
         origin={"run_id":report["source_run_id"],"lane":"forensic","stage":"LOG_EVIDENCE","code":code,"job_id":jid}
         rows.append({**origin,"incident_id":"INC-"+sha(canon(origin))[:24],"state":"OPEN_REPAIR_REQUIRED","root_cause_proved":False,

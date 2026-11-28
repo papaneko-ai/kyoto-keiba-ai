@@ -459,6 +459,31 @@ class IncidentMetadataRepairTests(unittest.TestCase):
    with self.assertRaises(ValueError):restore_run_zip({"id":124,"head_sha":"a"*40},td,"a"*64)
    p=Path(td)/"run_log_zip.aesgcm";p.write_bytes(p.read_bytes()+b"x")
    with self.assertRaises(ValueError):restore_run_zip(run,td,"a"*64)
+ def test_rendered_only_logs_trigger_third_channel_and_keep_exact_job_gap(self):
+  import io,zipfile
+  from unittest.mock import patch
+  from diagnostics.kyoto_incident_recovery import diagnose_run
+  from diagnostics.kyoto_forensic_continuity import restore_run_zip
+  run={"id":123,"head_branch":"main","head_repository":{"full_name":REPO},"status":"completed","event":"workflow_dispatch","path":".github/workflows/kyoto-20261128-29-cushion-source.yml","head_sha":"a"*40,"created_at":"2026-11-28T03:00:00Z"}
+  job={"id":7,"run_id":123,"name":"cushion-source-only","status":"completed","conclusion":"success","steps":[]}
+  b=io.BytesIO()
+  with zipfile.ZipFile(b,"w") as z:z.writestr("job.txt",b"run archive not job attributed")
+  raw=b.getvalue()
+  for fmt in ("GH_RUN_VIEW_RENDERED","JOB_API_RAW"):
+   with self.subTest(fmt=fmt),tempfile.TemporaryDirectory() as td,patch.dict("os.environ",{"ARCHIVE_KEY":"a"*64}),patch("diagnostics.kyoto_incident_recovery.gh",side_effect=[run,{"total_count":1,"jobs":[job]},{"total_count":0,"artifacts":[]}]),patch("diagnostics.kyoto_incident_recovery.forensic_job_log",return_value=(b"job output",fmt)),patch("diagnostics.kyoto_incident_recovery.run_log_zip",return_value=raw) as z:
+    report=diagnose_run(123,"unused","unused",evidence_out=td)
+    gaps=[x for x in report["open_repair_obligations"] if x["code"]=="RAW_JOB_LOG_UNAVAILABLE_RENDERED_ONLY"]
+    if fmt=="GH_RUN_VIEW_RENDERED":
+     z.assert_called_once_with(123)
+     self.assertEqual(restore_run_zip(run,td,"a"*64),raw)
+     self.assertFalse(report["run_log_zip_recovery"]["job_attribution_verified"])
+     self.assertEqual(len(gaps),1)
+     self.assertEqual(gaps[0]["log_job_ids"],[7])
+     self.assertFalse(gaps[0]["root_cause_proved"])
+    else:
+     z.assert_not_called()
+     self.assertFalse(gaps)
+     self.assertNotIn("run_log_zip_recovery",report)
  def test_third_channel_invoked_when_both_indexes_unavailable(self):
   import io,zipfile
   from unittest.mock import patch
