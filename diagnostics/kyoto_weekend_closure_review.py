@@ -10,12 +10,12 @@ if __package__:
     from .kyoto_repair_control import recover_collection
     from .kyoto_fixed_risk_worklist import worklist, continuity_worklist, continuity_summary
     from .kyoto_job_artifact_state import classify_artifact, SKIPPED
-    from .kyoto_day_supplemental_replay import review_sp, review_cushion
+    from .kyoto_day_supplemental_replay import review_sp, review_cushion, download_closure_archive
 else:
     from kyoto_repair_control import recover_collection
     from kyoto_fixed_risk_worklist import worklist, continuity_worklist, continuity_summary
     from kyoto_job_artifact_state import classify_artifact, SKIPPED
-    from kyoto_day_supplemental_replay import review_sp, review_cushion
+    from kyoto_day_supplemental_replay import review_sp, review_cushion, download_closure_archive
 
 REPO="papaneko-ai/kyoto-keiba-ai"
 DAYS=("20261128","20261129")
@@ -254,7 +254,7 @@ def review_workouts(day,metadata,coverage,roster,starts,key,reader):
     w=metadata["workout-source.yml"]
     candidates=[r for r in w["runs"] if r.get("artifacts",{}).get("workout",{}).get("state")=="PRESENT"]
     candidates=sorted(candidates,key=lambda x:x["id"],reverse=True)
-    errors=[];archives=[];end=time.monotonic()+120
+    errors=[];archives=[];transports=[];end=time.monotonic()+120
     if not w["index_complete"]:errors.append({"error_class":"WORKOUT_RUN_INDEX_INCOMPLETE"})
     if len(candidates)>16:errors.append({"error_class":"WORKOUT_ARCHIVE_BOUND"})
     reader=Path(reader).resolve()
@@ -268,9 +268,9 @@ def review_workouts(day,metadata,coverage,roster,starts,key,reader):
                 left=end-time.monotonic()
                 if left<=0:raise TimeoutError()
                 target=root/str(rid);target.mkdir()
-                subprocess.run(["gh","run","download",str(rid),"--repo",REPO,"--name",f"kyoto-workout-{rid}-{day}","--dir",str(target)],
-                    stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=min(25,left),check=True)
-                archives.append([rid,str(target)])
+                cipher,transport=download_closure_archive(r,day,"workout",target,deadline=end,primary_cap=25)
+                transports.append({"run_id":rid,**transport})
+                archives.append([rid,str(cipher)])
             except Exception as exc:errors.append({"run_id":str(rid),"error_class":type(exc).__name__})
         p=root/"config.json";p.write_text(json.dumps({"day":day,"rosters":bound,"archives":archives},ensure_ascii=False),encoding="utf8")
         script=Path(__file__).with_name("kyoto_day_workout_replay.py").resolve()
@@ -281,6 +281,7 @@ def review_workouts(day,metadata,coverage,roster,starts,key,reader):
     if doc["day"]!=day or doc["schema"]!="kyoto_independent_workout_day_replay.v1" or doc["source_http_requests"]!=0 or doc["production_coverage_authorized"] is not False:raise ValueError("workout_replay_identity")
     doc["errors"]+=errors
     doc["reader_sha"]=WORKOUT_READER_SHA
+    doc["archive_transport"]=transports
     doc["examined_archive_run_ids"]=[str(rid) for rid,p in archives]
     doc["archive_index_complete"]=not doc["errors"] and len(archives)==len(candidates) and w["index_complete"]
     return doc
@@ -478,7 +479,10 @@ def collect_metadata(day,now):
                         except Exception as exc:r["job_index_error"]=type(exc).__name__
                         finally:recovery_trace.append({"scope":"job_index","run_id":r["id"],"attempts":attempt})
                     for lane,a in matches.items():
-                        r["artifacts"][lane]=classify_artifact(filename,lane,r["id"],a,jobs)
+                        state=classify_artifact(filename,lane,r["id"],a,jobs)
+                        if state["state"]=="PRESENT" and lane in ("workout","cushion","postrace"):
+                            state["archive_identity"]={k:a[0].get(k) for k in ("id","name","expired","size_in_bytes","digest")}
+                        r["artifacts"][lane]=state
                 except Exception as exc:r["artifact_index_error"]=type(exc).__name__
             reports[filename]={"index_complete":True,"runs":runs,"native_slots":slots(day,filename,runs,now),"external_dispatch_slots":external_slots(day,filename,runs,now),"metadata_recovery":recovery_trace}
         except Exception as exc:
@@ -554,8 +558,9 @@ def replay_postrace_isolated(day,metadata,coverage,roster,starts,key,*,download=
                 if (len(row["artifact_ids"])!=1 or type(row["artifact_ids"][0]) is not int or row["artifact_ids"][0]<=0):raise ValueError("postrace_artifact_identity")
                 left=end-clock()
                 if left<=0:raise TimeoutError("postrace_archive_budget")
-                base=root/str(rid);base.mkdir();cipher=base/"cipher";cipher.mkdir();raw=base/"raw"
-                download(rid,f"kyoto-postrace-{rid}-{day}",cipher,REPO,min(25,left))
+                base=root/str(rid);base.mkdir();raw=base/"raw"
+                cipher,row["archive_transport"]=download_closure_archive(r,day,"postrace",base,
+                    deadline=end,primary_cap=25,download=download,clock=clock)
                 decrypt(cipher,raw,key_hex=key,repo=REPO,run_id=str(rid))
                 row["state"]="ORIGINAL_AUTHENTICATED"
             except Exception as exc:
