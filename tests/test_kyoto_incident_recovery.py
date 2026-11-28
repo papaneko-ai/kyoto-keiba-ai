@@ -38,6 +38,33 @@ class IncidentRecoveryTests(unittest.TestCase):
    self.assertFalse(v["incidents"][0]["root_cause_closed"])
    self.assertFalse(v["source_claims_independently_certified"])
    self.assertTrue(label(reason+":private").startswith("UNCLASSIFIED_TEXT_SHA256_"))
+ def test_postrace_saved_originals_group_exact_reconciliation_failures_without_certifying(self):
+  from diagnostics.kyoto_forensic_continuity import obligations
+  day="20261128"
+  missing=[1,2,3,4,5,6,7,8,9,12]
+  races={str(n):{"state":"RESULT_SOURCE_OR_PARSE_FAILED","reason":"PostraceRejected:independent_registered_roster_missing"} for n in missing}
+  races["10"]={"state":"RESULT_AND_PAYOUT_PARSED_FINAL_NOT_CERTIFIED","independent_reconciliation":{"state":"DUAL_PAGE_MATCH_FINALITY_UNPROVEN","official_payout_publication_verified":True}}
+  races["11"]={"state":"RESULT_ROWS_OBSERVED_PAYOUT_UNVERIFIED","reason":"REFUND_CORRECTION_OR_EXCEPTION_REVIEW","independent_reconciliation":{"state":"RECONCILIATION_PENDING","reason":"official_refund_layout_unverified"}}
+  with tempfile.TemporaryDirectory() as d:
+   root=Path(d);receipt={"day":day,"races":races};self.put(root,"receipt.json",receipt)
+   self.put(root,"payout_meeting.html",b"saved")
+   for n in range(1,13):self.put(root,f"r{n:02d}_result.html",b"saved")
+   v=inspect_source(root,day,"postrace");by={x["code"]:x for x in v["incidents"]}
+   expected={"POSTRACE_PRERACE_ROSTER_MISSING":missing,"POSTRACE_REFUND_LAYOUT_UNVERIFIED":[11],"POSTRACE_EXPLICIT_FINALITY_UNPROVEN":[10]}
+   self.assertEqual({k:x["affected_races"] for k,x in by.items()},expected)
+   self.assertTrue(all(not x["root_cause_closed"] for x in by.values()));self.assertFalse(v["source_claims_independently_certified"])
+   self.assertEqual(canonical(v),canonical(inspect_source(root,day,"postrace")))
+   ledger=obligations({"source_run_id":42,"workflow_head_sha":"a"*40,"lanes":{"postrace":v}})
+   self.assertEqual({x["code"]:x["affected_races"] for x in ledger},expected)
+   self.assertEqual(len({x["incident_id"] for x in ledger}),3)
+   self.assertTrue(all(not x["root_cause_proved"] and not x["missing_races"] for x in ledger))
+   races["11"]["independent_reconciliation"]["reason"]="official_refund_layout_unverified:private"
+   self.put(root,"receipt.json",receipt);bad=inspect_source(root,day,"postrace")
+   self.assertEqual({x["code"]:x["affected_races"] for x in bad["incidents"]}["UNKNOWN"],[11])
+   self.assertNotIn("private",json.dumps(bad))
+   (root/"r11_result.html").unlink()
+   absent=inspect_source(root,day,"postrace")
+   self.assertEqual(len(absent["incidents"]),1);self.assertNotIn("affected_races",absent["incidents"][0])
  def test_no_secret_or_url_in_error(self):
   for x in ("https://private.invalid/key","A"*64,"token=private"):
    self.assertNotIn(x,label(x));self.assertTrue(label(x).startswith("UNCLASSIFIED_TEXT_SHA256_"))

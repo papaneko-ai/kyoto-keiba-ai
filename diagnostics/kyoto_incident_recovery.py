@@ -139,6 +139,38 @@ def g05_gap_details(lane,receipt,review):
                     "course_observed_fields":course,"course_missing_fields":course_missing,
                     "race_field_gaps":race_gaps,"missingness_is_not_root_cause_proof":True}
 
+# Receipt signatures are evidence of the producer's direct failure only.
+# They never substitute for original reparse, repair, or deployment proof.
+POSTRACE_GAP_ACTIONS={
+    "POSTRACE_PRERACE_ROSTER_MISSING":("REOPEN_AUTHENTICATED_PRERACE_PC_AUX_SP_ROSTERS","RECOVER_MISSING_INDEPENDENT_PRERACE_ROSTER","TEST_PRESTART_ROSTER_AND_NO_POSTSTART_PROMOTION"),
+    "POSTRACE_REFUND_LAYOUT_UNVERIFIED":("REPLAY_EXACT_RESULT_AND_PAYOUT_REFUND_FIELDS","FIX_OBSERVED_REFUND_LAYOUT_WITH_PAIR_CONSTRAINTS","TEST_REFUND_LAYOUT_AND_WRONG_PAIRS"),
+    "POSTRACE_EXPLICIT_FINALITY_UNPROVEN":("REOPEN_TWO_OFFICIAL_PAGES_FOR_FINALITY","PRESERVE_PUBLICATION_SEPARATE_FROM_EXPLICIT_FINALITY","TEST_PUBLICATION_FINALITY_AND_SETTLEMENT_SEPARATION"),
+}
+def postrace_reconciliation_groups(receipt):
+    """Group every non-final race by exact local producer signature.
+    Caller must first establish all result and payout originals are present.
+    No arbitrary receipt string is treated as a verified cause.
+    """
+    groups={}
+    races=receipt.get("races")
+    if not isinstance(races,dict):return {"UNKNOWN":list(range(1,13))}
+    for n in range(1,13):
+        row=races.get(str(n))
+        row=row if isinstance(row,dict) else {}
+        rec=row.get("independent_reconciliation")
+        rec=rec if isinstance(rec,dict) else {}
+        if rec.get("state")=="DUAL_PAGE_EXPLICIT_FINAL":continue
+        code="UNKNOWN"
+        if (row.get("state")=="RESULT_SOURCE_OR_PARSE_FAILED"
+            and row.get("reason")=="PostraceRejected:independent_registered_roster_missing" and not rec):
+            code="POSTRACE_PRERACE_ROSTER_MISSING"
+        elif rec.get("state")=="RECONCILIATION_PENDING" and rec.get("reason")=="official_refund_layout_unverified":
+            code="POSTRACE_REFUND_LAYOUT_UNVERIFIED"
+        elif rec.get("state")=="DUAL_PAGE_MATCH_FINALITY_UNPROVEN":
+            code="POSTRACE_EXPLICIT_FINALITY_UNPROVEN"
+        groups.setdefault(code,[]).append(n)
+    return dict(sorted(groups.items()))
+
 def inspect_source(root,day,lane,field_review=None):
     root=Path(root);files=inventory(root);receipt=load(root,"receipt.json")
     if receipt.get("day")!=day:raise ValueError("receipt_day_mismatch")
@@ -230,7 +262,19 @@ def inspect_source(root,day,lane,field_review=None):
         rejected=[int(n) for n in r if r[n].get("reason")=="POSTRACE_OBSERVED_NAVIGATION_REJECTED" and not present[n]]
         payout_rejected=fields(receipt).get("payout_meeting_state")=="POSTRACE_OBSERVED_NAVIGATION_REJECTED" and "payout_meeting.html" not in files
         signature="POSTRACE_OBSERVED_NAVIGATION_REJECTED" if rejected or payout_rejected else code(receipt)
-        stage("POSTRACE",all(present.values()) and "payout_meeting.html" in files and all(x.get("state")=="DUAL_PAGE_EXPLICIT_FINAL" for x in reconciliation.values()),{"receipt":fields(receipt),"raw_results_present":present,"race_states":r,"reconciliation":reconciliation,"navigation_rejected_races":rejected,"payout_navigation_rejected":payout_rejected},signature,evidence=("receipt.json","postrace_seed.html","results_menu.html","results_meeting.html","payout_menu.html","payout_meeting.html","postrace_revision_history.json"))
+        originals_present=all(present.values()) and "payout_meeting.html" in files
+        groups=postrace_reconciliation_groups(receipt) if originals_present and signature is None else {}
+        stage("POSTRACE",originals_present and all(x.get("state")=="DUAL_PAGE_EXPLICIT_FINAL" for x in reconciliation.values()),{"receipt":fields(receipt),"raw_results_present":present,"race_states":r,"reconciliation":reconciliation,"navigation_rejected_races":rejected,"payout_navigation_rejected":payout_rejected,"reconciliation_receipt_groups":groups,"receipt_signatures_not_independent_cause_proof":True},signature,evidence=("receipt.json","postrace_seed.html","results_menu.html","results_meeting.html","payout_menu.html","payout_meeting.html","postrace_revision_history.json"))
+        if groups:
+            generic=incidents.pop()
+            for k,affected in groups.items():
+                checks=POSTRACE_GAP_ACTIONS.get(k,REPAIR["POSTRACE"])
+                sig={"stage":"POSTRACE","code":k,"blocked_by":None}
+                incidents.append({**generic,**sig,"signature_sha256":digest(canonical(sig)),
+                    "cause_status":"DIRECT_FAILURE_SIGNATURE_OBSERVED" if k!="UNKNOWN" else "ROOT_CAUSE_NOT_YET_PROVED",
+                    "affected_races":affected,"diagnostic_action":checks[0],"repair_direction":checks[1],
+                    "required_regression":checks[2],
+                    "evidence_files":generic["evidence_files"]+[f"r{n:02d}_result.html" for n in affected]})
     elif lane=="cushion":
         stage("CUSHION",receipt.get("state")=="OFFICIAL_ORIGINAL_PARSED" and "g05_official_cushion_fragment.html" in files,fields(receipt),code(receipt),evidence=("receipt.json","g05_official_cushion_fragment.html"))
     else:raise ValueError("unsupported_lane")
@@ -674,6 +718,7 @@ def write_report(report,out):
             lines.append(f"  - 再現: {i['diagnostic_action']} → 修正: {i['repair_direction']} → 検証: {i['required_regression']}")
             if i.get("missing_evidence"):lines.append(f"  - 不足証拠: {i['missing_evidence']}")
             if i.get("missing_races"):lines.append(f"  - 原本未保存R: {i['missing_races']} / index {i.get('index_state','UNKNOWN')}")
+            if i.get("affected_races"):lines.append(f"  - 照合対象R: {i['affected_races']} / 原本存在・receipt上の直接理由（独立原因立証とは区別）")
         for r in m.get("adaptive_repair_replay",[]):
             lines.append(f"- 自動修復再検証: {r['stage']} / {r['state']} / 原本 {r.get('source_sha256','UNKNOWN')} / 規則 {r.get('rule_sha256','UNKNOWN')} / {r.get('error_code','')}")
         if "postrace_navigation_replay" in m:
