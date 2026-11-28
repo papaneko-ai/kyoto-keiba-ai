@@ -1,0 +1,64 @@
+name: Impl42 postrace incident grouping from authenticated actual archive
+on:
+  push:
+    branches: ['fix/impl42-postrace-incident-grouping-proof-20261129']
+    paths: ['.github/workflows/impl42-postrace-incident-grouping-proof.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  incident-proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      PYTHONPATH: .
+      KYOTO_TARGET_DAY: '20261128'
+      KYOTO_WEEKEND_HTTP_APPROVED: 'NO'
+      KYOTO_POSTRACE_HTTP_APPROVED: 'NO'
+      GH_TOKEN: ${{ github.token }}
+      ARCHIVE_KEY: ${{ secrets.KYOTO_JRA_ARCHIVE_AES256_HEX }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: '7cf8a1c5793896288e79141c862793515e542bfa'
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: '37a10cec5a2923c0debf608854e2212ae531062c'
+          path: trusted-reader
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11.18'
+      - name: Install exact existing dependencies
+        run: python -m pip install --no-deps beautifulsoup4==4.15.0 soupsieve==4.1.3 typing-extensions==4.16.0 cryptography==46.0.7 cffi==2.1.1 pycparser==3.12
+      - name: Test new grouping and compare actual saved receipt with previous independent replay
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '7cf8a1c5793896288e79141c862793515e542bfa'
+          python -m unittest -v tests.test_kyoto_incident_recovery.IncidentRecoveryTests.test_postrace_saved_originals_group_exact_reconciliation_failures_without_certifying
+          python - <<'PY'
+          import json,os,subprocess,tempfile,socket
+          from pathlib import Path
+          from unittest.mock import patch
+          from diagnostics.kyoto_incident_recovery import read_aes,inspect_source
+          from diagnostics.kyoto_forensic_continuity import obligations
+          day='20261128';rid=46147649499;repo=os.environ['GITHUB_REPOSITORY']
+          def denied(*args,**kwargs):raise AssertionError('source network prohibited')
+          with tempfile.TemporaryDirectory() as tmp:
+              root=Path(tmp);cipher=root/'cipher';cipher.mkdir();raw=root/'raw'
+              index=json.loads(subprocess.check_output(['gh','api',f'repos/{repo}/actions/runs/{rid}/artifacts?per_page=100'],text=True,timeout=10))
+              rows=[a for a in index['artifacts'] if a['id']==15264212507 and a['name']==f'kyoto-postrace-{rid}-{day}' and a['expired'] is False and a['digest']=='sha256:d8daff4d184e08a9df9772bd5dd61619627bb63661b37c474eabc4394ae69dc2']
+              assert len(rows)==1
+              subprocess.run(['gh','run','download',str(rid),'--repo',repo,'--name',rows[0]['name'],'--dir',str(cipher)],check=True,timeout=30,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+              with patch.object(socket.socket,'connect',denied),patch.object(socket,'create_connection',denied):
+                  read_aes('trusted-reader',cipher,raw,day,rid,os.environ['ARCHIVE_KEY'])
+                  report=inspect_source(raw,day,'postrace')
+                  report.update(artifact_authenticated=True,artifact_id=15264212507,target_day=day)
+                  result=obligations({'source_run_id':rid,'workflow_head_sha':'358f383856608b73587e3d949a8eef08f7017b5a','lanes':{'postrace':report}})
+              expected={'POSTRACE_PRERACE_ROSTER_MISSING':[1,2,3,4,5,6,7,8,9,12],'POSTRACE_REFUND_LAYOUT_UNVERIFIED':[11],'POSTRACE_EXPLICIT_FINALITY_UNPROVEN':[10]}
+              assert {r['code']:r['affected_races'] for r in result}==expected
+              assert all(r['root_cause_proved'] is False for r in result)
+              assert report['source_claims_independently_certified'] is False
+              print('IMPL42_INCIDENT_GROUPS='+json.dumps(expected,sort_keys=True)+'; ORIGINAL_AUTHENTICATED=TRUE; ROOT_CAUSE_CLOSED=FALSE; SOURCE_HTTP=0')
+          PY
