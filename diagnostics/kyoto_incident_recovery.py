@@ -625,7 +625,7 @@ def diagnose_run(rid,reader,cushion_reader,postrace_reader=None,*,evidence_out=N
         # The run-level archive is a third independent recovery channel.
         # Do not infer job identity from ZIP member names, or use it as the
         # job API raw-log proof. Only invoke after other evidence is incomplete.
-        if result["forensic_evidence"]["state"] in ("FORENSIC_CAPSULE_UNAVAILABLE","SEALED_WITH_EVIDENCE_GAPS"):
+        if result["forensic_evidence"]["state"] in ("FORENSIC_CAPSULE_UNAVAILABLE","SEALED_WITH_EVIDENCE_GAPS","SEALED_WITH_RENDERED_LOGS"):
             from diagnostics.kyoto_forensic_continuity import preserve_run_zip
             try:result["run_log_zip_recovery"]=preserve_run_zip(run,evidence_out,os.environ.get("ARCHIVE_KEY",""),run_log_zip)
             except Exception as exc:result["run_log_zip_recovery"]={"state":"RUN_LOG_ZIP_UNAVAILABLE","error_class":type(exc).__name__,"job_attribution_verified":False}
