@@ -53,6 +53,8 @@ SLOT_ACTIONS={
  "DISPATCH_AMBIGUOUS":("RECONCILE_EXACT_DISPATCH_RECEIPT_TO_RUN","provider request ID and unique run binding"),
  "DISPATCH_UNSUCCESSFUL":("REOPEN_EXACT_RUN_JOBS_LOGS_AND_ARTIFACTS","job conclusions, logs and available originals"),
  "DISPATCH_INDEX_UNAVAILABLE":("RESTORE_COMPLETE_WORKFLOW_RUN_INDEX","complete authenticated run index; provider cause not inferred"),
+ "DISPATCH_QUEUE_STATUS_OVERDUE":("REOPEN_EXACT_RUN_QUEUE_AND_PRODUCER_JOB_INDEX","registered run and exact job state; provider/runner cause not inferred"),
+ "DISPATCH_UNFINISHED_OVERDUE":("RECOVER_EXACT_UNFINISHED_JOB_LOGS_AND_DURABLE_CHECKPOINT","current job state, timeout/cancellation evidence and last surviving original; no automatic repeat"),
 }
 ARTIFACT_ACTIONS={
  "JOB_SKIPPED_NO_ARTIFACT":("REOPEN_EXACT_JOB_CONDITION_AND_EVENT","exact job condition and triggering event; no runner loss inferred"),
@@ -78,6 +80,9 @@ def continuity_worklist(day,workflows):
             if code in SLOT_ACTIONS:
                 action,needed=SLOT_ACTIONS[code]
                 add(name,"DISPATCH_SLOT",code,action,needed,due=s["due_utc"],run_ids=s.get("run_ids",[]))
+                if code in ("DISPATCH_QUEUE_STATUS_OVERDUE","DISPATCH_UNFINISHED_OVERDUE") and isinstance(s.get("timing_evidence"),dict):
+                    rows[-1]["timing_evidence"]=s["timing_evidence"]
+                    rows[-1]["source_head_sha"]=s["timing_evidence"].get("source_head_sha")
         for r in w.get("runs",[]):
             if r.get("artifact_index_error"):
                 add(name,"ARTIFACT_INDEX","ARTIFACT_INDEX_UNAVAILABLE","RESTORE_EXACT_RUN_ARTIFACT_INDEX","complete artifact index and upload receipt",run_id=r["id"],head_sha=r.get("head_sha"))

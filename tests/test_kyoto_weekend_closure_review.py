@@ -31,6 +31,33 @@ class ClosureTests(unittest.TestCase):
   self.assertEqual(v[0]["run_ids"],[2]);self.assertFalse(v[0]["provider_proved"]);self.assertFalse(v[0]["source_success_certified"])
   rs.append(run(3,"workflow_dispatch","workflow_dispatch"))
   self.assertEqual(external_slots(DAY,FILE,index(DAY,FILE,{"total_count":3,"workflow_runs":rs}),NOW)[0]["state"],"DISPATCH_AMBIGUOUS")
+ def test_overdue_dispatch_worklist_distinguishes_wait_and_running_without_root_cause_credit(self):
+  from datetime import timedelta
+  from diagnostics.kyoto_weekend_closure_review import external_slots
+  from diagnostics.kyoto_fixed_risk_worklist import continuity_worklist
+  from datetime import datetime
+  registered=datetime(2026,11,29,0,17,tzinfo=timezone.utc)
+  row={**run(2,"workflow_dispatch","workflow_dispatch"),"status":"queued","conclusion":None,"run_started_at":None}
+  def view(row,minutes):
+   entries=index(DAY,FILE,{"total_count":1,"workflow_runs":[row]})
+   return external_slots(DAY,FILE,entries,registered+timedelta(minutes=minutes))[0]
+  self.assertEqual(view(row,4)["state"],"DISPATCH_UNFINISHED")
+  q=view(row,5);self.assertEqual(q["state"],"DISPATCH_QUEUE_STATUS_OVERDUE")
+  self.assertEqual(q["timing_evidence"]["age_seconds"],300)
+  self.assertFalse(q["timing_evidence"]["producer_job_started_proved"])
+  running={**row,"status":"in_progress","run_started_at":"2026-11-29T00:18:00Z"}
+  self.assertEqual(view(running,39)["state"],"DISPATCH_UNFINISHED")
+  stuck=view(running,40);self.assertEqual(stuck["state"],"DISPATCH_UNFINISHED_OVERDUE")
+  self.assertEqual(stuck["timing_evidence"]["run_started_at"],"2026-11-29T00:18:00+00:00")
+  for v in (q,stuck):
+   rows=continuity_worklist(DAY,{FILE:{"index_complete":True,"external_dispatch_slots":[v],"runs":[]}})["rows"]
+   self.assertEqual(len(rows),1);self.assertEqual(rows[0]["candidate_run_ids"],[2])
+   self.assertEqual(rows[0]["timing_evidence"],v["timing_evidence"])
+   self.assertFalse(rows[0]["root_cause_proved"]);self.assertFalse(rows[0]["source_success_certified"])
+  for status,conclusion,state in (("completed","success","DISPATCH_COMPLETED"),("completed","failure","DISPATCH_UNSUCCESSFUL"),("unknown",None,"DISPATCH_UNFINISHED"),("in_progress","success","DISPATCH_UNFINISHED")):
+   self.assertEqual(view({**row,"status":status,"conclusion":conclusion},60)["state"],state)
+  self.assertIsNone(view({**running,"run_started_at":"2026-11-29T00:16:00Z"},40)["timing_evidence"]["run_started_at"])
+  self.assertEqual(view(row,-1)["state"],"DISPATCH_UNFINISHED")
  def test_sp_run_credit_is_market_only(self):
   d=data();r=d["races"]["1"]
   for m in MARKETS:r["markets"][m]["run_id"]="8"
