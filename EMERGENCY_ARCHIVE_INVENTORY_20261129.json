@@ -1,14 +1,20 @@
 {
   "schema": "kyoto_emergency_archive_retention_inventory.v1",
   "repo": "papaneko-ai/kyoto-keiba-ai",
-  "scope": "Priority subset: all 8 external daytime capture slots for 20261128, 2 evening captures, handoff, selected workout and cushion captures. Not a complete inventory of all 38 source runs. Direct GitHub artifact API metadata; no original bytes independently copied/reverified by this check.",
+  "scope": "Incremental metadata inventory, not yet complete. Exact artifact names for target days 20261128/20261129; no archive bytes independently copied/reverified. Nonmatching/absent artifacts are not proof of acquisition failure.",
   "run_ids": [
+    45991272219,
+    46061636824,
     46077236863,
     46087080554,
+    46087151961,
     46087151962,
     46092343351,
     46092412738,
+    46092412840,
     46096495437,
+    46096556814,
+    46096556875,
     46100155324,
     46103324991,
     46103343334,
@@ -21,7 +27,9 @@
     46147649499
   ],
   "index_errors": [],
-  "no_matching_target_artifact": [],
+  "no_matching_target_artifact": [
+    46096556814
+  ],
   "records": [
     {
       "run_id": 46087080554,
@@ -123,6 +131,28 @@
       "expired": false
     },
     {
+      "run_id": 45991272219,
+      "artifact_id": 15192959414,
+      "lane": "workout",
+      "target_day": "20261128",
+      "name": "kyoto-workout-45991272219-20261128",
+      "bytes": 6704870,
+      "sha256": "35fd8385d2956347808a99777136492f5411f32f7cfcd98c65044191eb96db67",
+      "expires_at": "2027-02-25T11:32:15Z",
+      "expired": false
+    },
+    {
+      "run_id": 46061636824,
+      "artifact_id": 15229350367,
+      "lane": "workout",
+      "target_day": "20261128",
+      "name": "kyoto-workout-46061636824-20261128",
+      "bytes": 6704868,
+      "sha256": "6e1c52c0a4e7d87bb69c6c8c1981ec34ed3167adfa1a6b67292a65ec067f66d7",
+      "expires_at": "2027-02-25T20:09:10Z",
+      "expired": false
+    },
+    {
       "run_id": 46077236863,
       "artifact_id": 15236075662,
       "lane": "workout",
@@ -145,6 +175,17 @@
       "expired": false
     },
     {
+      "run_id": 46087151961,
+      "artifact_id": 15240030152,
+      "lane": "workout",
+      "target_day": "20261128",
+      "name": "kyoto-workout-46087151961-20261128",
+      "bytes": 6704883,
+      "sha256": "e4d42afef717775cd78eb48ac057935452a4c96b1e55d2e1e657957ad3ab0bb2",
+      "expires_at": "2027-02-26T00:18:10Z",
+      "expired": false
+    },
+    {
       "run_id": 46092412738,
       "artifact_id": 15241068389,
       "lane": "cushion",
@@ -153,6 +194,28 @@
       "bytes": 1602,
       "sha256": "97df5a8e78c58971e4176da291530d01f6b79783fd5039fb72cd333dcfd241f4",
       "expires_at": "2027-02-26T01:18:11Z",
+      "expired": false
+    },
+    {
+      "run_id": 46092412840,
+      "artifact_id": 15241387863,
+      "lane": "workout",
+      "target_day": "20261128",
+      "name": "kyoto-workout-46092412840-20261128",
+      "bytes": 6704897,
+      "sha256": "915efacfaa8a97747134f953bc0dad9ada94bac20e36b69e5006d2cf7b60a8c8",
+      "expires_at": "2027-02-26T01:18:11Z",
+      "expired": false
+    },
+    {
+      "run_id": 46096556875,
+      "artifact_id": 15243279925,
+      "lane": "workout",
+      "target_day": "20261128",
+      "name": "kyoto-workout-46096556875-20261128",
+      "bytes": 6704889,
+      "sha256": "8d56e4dbf4fc6375e6d703780dc9d6608ca07b3822402e2a3e4841444fce68bf",
+      "expires_at": "2027-02-26T02:08:07Z",
       "expired": false
     },
     {
@@ -257,5 +320,280 @@
   ],
   "earliest_unexpired_expiry_utc": "2026-12-28T00:17:43Z",
   "independent_long_term_backup_verified": false,
-  "source_http_requests": 0
+  "source_http_requests": 0,
+  "source_run_index": {
+    "scope": "Completed main source workflows created 2026-11-27 UTC onward, observed first page of 100 main runs; oldest page timestamp earlier than cutoff.",
+    "total_repository_main_runs": 312,
+    "returned_page_count": 100,
+    "oldest_on_page": "2026-11-22T01:14:00Z",
+    "newest_on_page": "2026-11-28T17:14:56Z",
+    "source_runs": [
+      {
+        "id": 45991272219,
+        "path": ".github/workflows/kyoto-20261128-29-workout-source.yml",
+        "created_at": "2026-11-27T11:32:13Z",
+        "event": "workflow_dispatch",
+        "head_sha": "6ac6e7bf53ae45bf9985fb33d61244bc1d239af3"
+      },
+      {
+        "id": 46061636824,
+        "path": ".github/workflows/kyoto-20261128-29-workout-source.yml",
+        "created_at": "2026-11-27T20:09:10Z",
+        "event": "schedule",
+        "head_sha": "6ac6e7bf53ae45bf9985fb33d61244bc1d239af3"
+      },
+      {
+        "id": 46077236863,
+        "path": ".github/workflows/kyoto-20261128-29-workout-source.yml",
+        "created_at": "2026-11-27T22:32:14Z",
+        "event": "workflow_dispatch",
+        "head_sha": "6ac6e7bf53ae45bf9985fb33d61244bc1d239af3"
+      },
+      {
+        "id": 46087080554,
+        "path": ".github/workflows/kyoto-20261128-29-two-source-production-observer.yml",
+        "created_at": "2026-11-28T00:17:22Z",
+        "event": "workflow_dispatch",
+        "head_sha": "6ac6e7bf53ae45bf9985fb33d61244bc1d239af3"
+      },
+      {
+        "id": 46087151961,
+        "path": ".github/workflows/kyoto-20261128-29-workout-source.yml",
+        "created_at": "2026-11-28T00:18:10Z",
+        "event": "workflow_run",
+        "head_sha": "6ac6e7bf53ae45bf9985fb33d61244bc1d239af3"
+      },
+      {
+        "id": 46087151962,
+        "path": ".github/workflows/kyoto-20261128-29-cushion-source.yml",
+        "created_at": "2026-11-28T00:18:10Z",
+        "event": "workflow_run",
+        "head_sha": "6ac6e7bf53ae45bf9985fb33d61244bc1d239af3"
+      },
+      {
+        "id": 46092343351,
+        "path": ".github/workflows/kyoto-20261128-29-two-source-production-observer.yml",
+        "created_at": "2026-11-28T01:17:23Z",
+        "event": "workflow_dispatch",
+        "head_sha": "6ac6e7bf53ae45bf9985fb33d61244bc1d239af3"
+      },
+      {
+        "id": 46092412738,
+        "path": ".github/workflows/kyoto-20261128-29-cushion-source.yml",
+        "created_at": "2026-11-28T01:18:11Z",
+        "event": "workflow_run",
+        "head_sha": "6ac6e7bf53ae45bf9985fb33d61244bc1d239af3"
+      },
+      {
+        "id": 46092412840,
+        "path": ".github/workflows/kyoto-20261128-29-workout-source.yml",
+        "created_at": "2026-11-28T01:18:11Z",
+        "event": "workflow_run",
+        "head_sha": "6ac6e7bf53ae45bf9985fb33d61244bc1d239af3"
+      },
+      {
+        "id": 46096495437,
+        "path": ".github/workflows/kyoto-20261128-29-two-source-production-observer.yml",
+        "created_at": "2026-11-28T02:07:22Z",
+        "event": "workflow_dispatch",
+        "head_sha": "6ac6e7bf53ae45bf9985fb33d61244bc1d239af3"
+      },
+      {
+        "id": 46096556814,
+        "path": ".github/workflows/kyoto-20261128-29-cushion-source.yml",
+        "created_at": "2026-11-28T02:08:07Z",
+        "event": "workflow_run",
+        "head_sha": "6ac6e7bf53ae45bf9985fb33d61244bc1d239af3"
+      },
+      {
+        "id": 46096556875,
+        "path": ".github/workflows/kyoto-20261128-29-workout-source.yml",
+        "created_at": "2026-11-28T02:08:07Z",
+        "event": "workflow_run",
+        "head_sha": "6ac6e7bf53ae45bf9985fb33d61244bc1d239af3"
+      },
+      {
+        "id": 46100155324,
+        "path": ".github/workflows/kyoto-20261128-29-two-source-production-observer.yml",
+        "created_at": "2026-11-28T02:52:22Z",
+        "event": "workflow_dispatch",
+        "head_sha": "6ac6e7bf53ae45bf9985fb33d61244bc1d239af3"
+      },
+      {
+        "id": 46100220223,
+        "path": ".github/workflows/kyoto-20261128-29-workout-source.yml",
+        "created_at": "2026-11-28T02:53:14Z",
+        "event": "workflow_run",
+        "head_sha": "6ac6e7bf53ae45bf9985fb33d61244bc1d239af3"
+      },
+      {
+        "id": 46100220249,
+        "path": ".github/workflows/kyoto-20261128-29-cushion-source.yml",
+        "created_at": "2026-11-28T02:53:14Z",
+        "event": "workflow_run",
+        "head_sha": "6ac6e7bf53ae45bf9985fb33d61244bc1d239af3"
+      },
+      {
+        "id": 46103324991,
+        "path": ".github/workflows/kyoto-20261128-29-auxiliary-refresh.yml",
+        "created_at": "2026-11-28T03:32:13Z",
+        "event": "workflow_dispatch",
+        "head_sha": "5a7378a9b0a6c078c65d0c9b51cb8d3b2852a46e"
+      },
+      {
+        "id": 46103343334,
+        "path": ".github/workflows/kyoto-20261128-29-cushion-source.yml",
+        "created_at": "2026-11-28T03:32:28Z",
+        "event": "workflow_run",
+        "head_sha": "5a7378a9b0a6c078c65d0c9b51cb8d3b2852a46e"
+      },
+      {
+        "id": 46103343384,
+        "path": ".github/workflows/kyoto-20261128-29-workout-source.yml",
+        "created_at": "2026-11-28T03:32:28Z",
+        "event": "workflow_run",
+        "head_sha": "5a7378a9b0a6c078c65d0c9b51cb8d3b2852a46e"
+      },
+      {
+        "id": 46106142008,
+        "path": ".github/workflows/kyoto-20261128-29-workout-source.yml",
+        "created_at": "2026-11-28T04:08:36Z",
+        "event": "schedule",
+        "head_sha": "8a7d14069d6b08514162864b26724d55a94bd41f"
+      },
+      {
+        "id": 46108004433,
+        "path": ".github/workflows/kyoto-20261128-29-auxiliary-refresh.yml",
+        "created_at": "2026-11-28T04:32:13Z",
+        "event": "workflow_dispatch",
+        "head_sha": "e69e73575ea8e31a4c469408ce2de849ade377ce"
+      },
+      {
+        "id": 46108030052,
+        "path": ".github/workflows/kyoto-20261128-29-cushion-source.yml",
+        "created_at": "2026-11-28T04:32:33Z",
+        "event": "workflow_run",
+        "head_sha": "e69e73575ea8e31a4c469408ce2de849ade377ce"
+      },
+      {
+        "id": 46108030275,
+        "path": ".github/workflows/kyoto-20261128-29-workout-source.yml",
+        "created_at": "2026-11-28T04:32:33Z",
+        "event": "workflow_run",
+        "head_sha": "e69e73575ea8e31a4c469408ce2de849ade377ce"
+      },
+      {
+        "id": 46112551733,
+        "path": ".github/workflows/kyoto-20261128-29-auxiliary-refresh.yml",
+        "created_at": "2026-11-28T05:32:13Z",
+        "event": "workflow_dispatch",
+        "head_sha": "f0da276dabd197e5f12b00fed06300e7ea5c60ed"
+      },
+      {
+        "id": 46112621733,
+        "path": ".github/workflows/kyoto-20261128-29-workout-source.yml",
+        "created_at": "2026-11-28T05:33:08Z",
+        "event": "workflow_run",
+        "head_sha": "f0da276dabd197e5f12b00fed06300e7ea5c60ed"
+      },
+      {
+        "id": 46112621788,
+        "path": ".github/workflows/kyoto-20261128-29-cushion-source.yml",
+        "created_at": "2026-11-28T05:33:08Z",
+        "event": "workflow_run",
+        "head_sha": "f0da276dabd197e5f12b00fed06300e7ea5c60ed"
+      },
+      {
+        "id": 46117060392,
+        "path": ".github/workflows/kyoto-20261128-29-auxiliary-refresh.yml",
+        "created_at": "2026-11-28T06:32:13Z",
+        "event": "workflow_dispatch",
+        "head_sha": "1fed7e79796d91de76d2c5f85486f6625d69ef3f"
+      },
+      {
+        "id": 46117133457,
+        "path": ".github/workflows/kyoto-20261128-29-workout-source.yml",
+        "created_at": "2026-11-28T06:33:10Z",
+        "event": "workflow_run",
+        "head_sha": "1fed7e79796d91de76d2c5f85486f6625d69ef3f"
+      },
+      {
+        "id": 46117133590,
+        "path": ".github/workflows/kyoto-20261128-29-cushion-source.yml",
+        "created_at": "2026-11-28T06:33:10Z",
+        "event": "workflow_run",
+        "head_sha": "1fed7e79796d91de76d2c5f85486f6625d69ef3f"
+      },
+      {
+        "id": 46122141318,
+        "path": ".github/workflows/kyoto-20261128-29-two-source-production-observer.yml",
+        "created_at": "2026-11-28T07:38:29Z",
+        "event": "schedule",
+        "head_sha": "e67174543189dea1faafbbba2a6ba383f52377d8"
+      },
+      {
+        "id": 46122176100,
+        "path": ".github/workflows/kyoto-20261128-29-workout-source.yml",
+        "created_at": "2026-11-28T07:39:00Z",
+        "event": "workflow_run",
+        "head_sha": "e67174543189dea1faafbbba2a6ba383f52377d8"
+      },
+      {
+        "id": 46122176181,
+        "path": ".github/workflows/kyoto-20261128-29-cushion-source.yml",
+        "created_at": "2026-11-28T07:39:00Z",
+        "event": "workflow_run",
+        "head_sha": "e67174543189dea1faafbbba2a6ba383f52377d8"
+      },
+      {
+        "id": 46127895288,
+        "path": ".github/workflows/kyoto-20261128-29-two-source-production-observer.yml",
+        "created_at": "2026-11-28T08:53:25Z",
+        "event": "schedule",
+        "head_sha": "12146c7000fe61d78cd4330aaafccc4bf58915f3"
+      },
+      {
+        "id": 46127940166,
+        "path": ".github/workflows/kyoto-20261128-29-cushion-source.yml",
+        "created_at": "2026-11-28T08:54:02Z",
+        "event": "workflow_run",
+        "head_sha": "12146c7000fe61d78cd4330aaafccc4bf58915f3"
+      },
+      {
+        "id": 46127940207,
+        "path": ".github/workflows/kyoto-20261128-29-workout-source.yml",
+        "created_at": "2026-11-28T08:54:02Z",
+        "event": "workflow_run",
+        "head_sha": "12146c7000fe61d78cd4330aaafccc4bf58915f3"
+      },
+      {
+        "id": 46133297877,
+        "path": ".github/workflows/kyoto-20261128-29-postrace-evidence.yml",
+        "created_at": "2026-11-28T10:02:58Z",
+        "event": "workflow_dispatch",
+        "head_sha": "e1a682fd0d185830751508448e444c80eaca5567"
+      },
+      {
+        "id": 46140345524,
+        "path": ".github/workflows/kyoto-20261128-29-workout-source.yml",
+        "created_at": "2026-11-28T11:32:13Z",
+        "event": "workflow_dispatch",
+        "head_sha": "82aee0d1d21e219794638e5b90826d8c87462d6b"
+      },
+      {
+        "id": 46142732553,
+        "path": ".github/workflows/kyoto-20261128-29-result-handoff.yml",
+        "created_at": "2026-11-28T12:02:58Z",
+        "event": "workflow_dispatch",
+        "head_sha": "9e4f19892cc8049bda8c18e1d8f3180facb7e6de"
+      },
+      {
+        "id": 46147649499,
+        "path": ".github/workflows/kyoto-20261128-29-postrace-evidence.yml",
+        "created_at": "2026-11-28T13:02:57Z",
+        "event": "workflow_dispatch",
+        "head_sha": "358f383856608b73587e3d949a8eef08f7017b5a"
+      }
+    ]
+  }
 }
