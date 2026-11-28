@@ -16,10 +16,18 @@
     46096556814,
     46096556875,
     46100155324,
+    46100220223,
+    46100220249,
     46103324991,
     46103343334,
+    46103343384,
+    46106142008,
     46108004433,
+    46108030052,
+    46108030275,
     46112551733,
+    46112621733,
+    46112621788,
     46117060392,
     46133297877,
     46140345524,
@@ -28,7 +36,10 @@
   ],
   "index_errors": [],
   "no_matching_target_artifact": [
-    46096556814
+    46096556814,
+    46100220249,
+    46108030052,
+    46112621788
   ],
   "records": [
     {
@@ -219,6 +230,17 @@
       "expired": false
     },
     {
+      "run_id": 46100220223,
+      "artifact_id": 15245405798,
+      "lane": "workout",
+      "target_day": "20261128",
+      "name": "kyoto-workout-46100220223-20261128",
+      "bytes": 6704896,
+      "sha256": "f80cf122b977f6442fb4a70deacb7158628354f236180f6182b0e848fb26a353",
+      "expires_at": "2027-02-26T02:53:14Z",
+      "expired": false
+    },
+    {
       "run_id": 46103324991,
       "artifact_id": 15246308386,
       "lane": "auxiliary",
@@ -241,6 +263,28 @@
       "expired": false
     },
     {
+      "run_id": 46103343384,
+      "artifact_id": 15246621965,
+      "lane": "workout",
+      "target_day": "20261128",
+      "name": "kyoto-workout-46103343384-20261128",
+      "bytes": 6704894,
+      "sha256": "153cc8fd8d452f120ada949aa88e5a080219d7d38c1840628851cda166878b73",
+      "expires_at": "2027-02-26T03:32:28Z",
+      "expired": false
+    },
+    {
+      "run_id": 46106142008,
+      "artifact_id": 15247378639,
+      "lane": "workout",
+      "target_day": "20261128",
+      "name": "kyoto-workout-46106142008-20261128",
+      "bytes": 6704904,
+      "sha256": "0766d1e06954f3b026a5448285cfae88718e5eca29c5e8cdee67f88f687bfc6c",
+      "expires_at": "2027-02-26T04:08:36Z",
+      "expired": false
+    },
+    {
       "run_id": 46108004433,
       "artifact_id": 15248152931,
       "lane": "auxiliary",
@@ -252,6 +296,17 @@
       "expired": false
     },
     {
+      "run_id": 46108030275,
+      "artifact_id": 15247669436,
+      "lane": "workout",
+      "target_day": "20261128",
+      "name": "kyoto-workout-46108030275-20261128",
+      "bytes": 6704896,
+      "sha256": "7dce36b6704545b4a1e24ad77c1486ba153966f3830695f0c7931e844cdf2f97",
+      "expires_at": "2027-02-26T04:32:33Z",
+      "expired": false
+    },
+    {
       "run_id": 46112551733,
       "artifact_id": 15250785307,
       "lane": "auxiliary",
@@ -260,6 +315,17 @@
       "bytes": 580669,
       "sha256": "444a678b0c8a98f475b369bd3acd858b3be96e1adf64527bc8ca5f4adf780b2c",
       "expires_at": "2027-02-26T05:32:15Z",
+      "expired": false
+    },
+    {
+      "run_id": 46112621733,
+      "artifact_id": 15250370911,
+      "lane": "workout",
+      "target_day": "20261128",
+      "name": "kyoto-workout-46112621733-20261128",
+      "bytes": 6704898,
+      "sha256": "e1d93ff1c0be9dda7b389359a628ba2f6941af49ae357f4be1e33262d07c85dd",
+      "expires_at": "2027-02-26T05:33:09Z",
       "expired": false
     },
     {
