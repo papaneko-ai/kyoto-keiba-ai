@@ -88,10 +88,11 @@ def restore(out,key,run):
         elif val is not None:raise ValueError("forensic_index_mismatch")
     return doc
 
-def recover_archive_download(rid,artifact,root,*,primary=None,read_zip=None,clock=time.monotonic):
+def recover_archive_download(rid,artifact,root,*,primary=None,read_zip=None,clock=time.monotonic,required_members=()):
     """Recover an exact original from the alternate GitHub ID endpoint.
-    Only transport failures trigger recovery; authentication stays with the
-    existing caller. Use the existing 90 second total download allowance.
+    Transport failures and missing/empty required files trigger recovery;
+    authentication stays with the existing caller. Use the existing 90 second
+    total download allowance. Required members are selected by the caller.
     Never extract unbound, nested, duplicate or non-regular ZIP members.
     """
     if type(rid) is not int or rid<=0 or not isinstance(artifact,dict):
@@ -100,6 +101,16 @@ def recover_archive_download(rid,artifact,root,*,primary=None,read_zip=None,cloc
     if (type(aid) is not int or aid<=0 or artifact.get("expired") is not False
         or not isinstance(name,str) or not re.fullmatch(r"kyoto-(?:pc|sp|auxiliary|postrace|workout|cushion)-"+str(rid)+r"-(?:20261128|20261129)",name)):
         raise ValueError("archive_artifact_identity")
+    if (not isinstance(required_members,tuple) or len(required_members)>10
+        or any(not isinstance(n,str) or not re.fullmatch(r"[A-Za-z0-9_.-]{1,160}",n)
+               or n in (".","..") for n in required_members)):
+        raise ValueError("archive_required_members_invalid")
+    def members_present(directory):
+        try:
+            return all(not (directory/n).is_symlink() and (directory/n).is_file()
+                       and (directory/n).stat().st_size>0 for n in required_members)
+        except OSError:
+            return False
     root=Path(root);end=clock()+90
     first=root/"cipher";first.mkdir()
     def remaining(cap):
@@ -116,9 +127,11 @@ def recover_archive_download(rid,artifact,root,*,primary=None,read_zip=None,cloc
                 stderr=subprocess.DEVNULL,check=True,timeout=timeout)
     try:
         primary(rid,name,first,remaining(65))
-        return first,{"state":"PRIMARY_DOWNLOAD","artifact_id":aid,"source_http_requests":0}
+        if members_present(first):
+            return first,{"state":"PRIMARY_DOWNLOAD","artifact_id":aid,"source_http_requests":0}
+        primary_failure="PRIMARY_REQUIRED_MEMBERS_MISSING_OR_INVALID"
     except (subprocess.SubprocessError,OSError):
-        pass
+        primary_failure="PRIMARY_TRANSPORT_FAILURE"
     # The alternate endpoint is accepted only if its outer ZIP bytes match
     # the exact ID's immutable size and SHA-256 from the complete run index.
     size=artifact.get("size_in_bytes");expected=artifact.get("digest")
@@ -156,9 +169,11 @@ def recover_archive_download(rid,artifact,root,*,primary=None,read_zip=None,cloc
                         dst.write(block)
                 if (staging/info.filename).stat().st_size!=info.file_size:
                     raise ValueError("archive_fallback_member_size")
+            if not members_present(staging):
+                raise ValueError("archive_fallback_required_members_missing_or_invalid")
             final=root/"cipher_recovered";staging.rename(final)
     return final,{"state":"EXACT_ID_ZIP_RECOVERED","artifact_id":aid,"zip_sha256":expected[7:],
-                  "zip_bytes":size,"source_http_requests":0,"source_authentication_required":True}
+                  "zip_bytes":size,"primary_failure":primary_failure,"source_http_requests":0,"source_authentication_required":True}
 
 def validate_run_zip(raw):
     if type(raw) is not bytes or not 0<len(raw)<=MAX_TOTAL:raise ValueError("run_zip_size")
