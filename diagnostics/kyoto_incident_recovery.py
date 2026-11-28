@@ -661,8 +661,9 @@ def diagnose_run(rid,reader,cushion_reader,postrace_reader=None,*,evidence_out=N
             if len(found)!=1 or len(matches)!=1:raise ValueError("artifact_missing_or_ambiguous")
             a,day=found[0];meta.update(artifact_id=a["id"],target_day=day)
             with tempfile.TemporaryDirectory(prefix="kyoto_incident_") as t:
-                root=Path(t);cipher=root/"cipher";cipher.mkdir();raw=root/"raw"
-                subprocess.run(["gh","run","download",str(rid),"--repo",REPO,"--name",a["name"],"--dir",str(cipher)],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=90)
+                root=Path(t);raw=root/"raw"
+                from diagnostics.kyoto_forensic_continuity import recover_archive_download
+                cipher,meta["archive_transport_recovery"]=recover_archive_download(rid,a,root)
                 key=os.environ.get("ARCHIVE_KEY","")
                 if lane=="workout":meta.update(workout(cipher,day,rid,key,result["created_at"]))
                 else:
@@ -704,6 +705,9 @@ def write_report(report,out):
            "- 原本は既存暗号化保全。原因が未立証の項目を完了扱いしない。"]
     for lane,m in report["lanes"].items():
         lines.append(f"\n**{lane.upper()}** / artifact {m.get('artifact_id','MISSING')} / authenticated {m.get('artifact_authenticated',False)}")
+        if m.get("archive_transport_recovery",{}).get("state")=="EXACT_ID_ZIP_RECOVERED":
+            q=m["archive_transport_recovery"]
+            lines.append(f"- 同一原本IDの別経路復旧: artifact {q['artifact_id']} / ZIP SHA256 {q['zip_sha256']} / authenticated={m.get('artifact_authenticated',False)}")
         if m.get("pre_http_guard_evidence"):
             e=m["pre_http_guard_evidence"]
             lines.append(f"- 取得前停止証拠: job {e['job_id']} / {e['code']} / guard_reason_verified={e['guard_reason_verified']} / source_success_certified=False")
