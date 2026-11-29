@@ -33,7 +33,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: '6fc3bc95f5f0708b77867f431a10a4e0e461c466'
+          ref: 'f4de53c54bfb2fe58dc66a094e6c444e7eb1a09d'
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
@@ -42,7 +42,7 @@ jobs:
       - name: Reopen actual encrypted result and final-market original archives independently
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = '6fc3bc95f5f0708b77867f431a10a4e0e461c466'
+          test "$(git rev-parse HEAD)" = 'f4de53c54bfb2fe58dc66a094e6c444e7eb1a09d'
           mkdir -p review
           python - <<'PY'
           import json,os,tempfile
@@ -72,7 +72,7 @@ jobs:
           rows={str(n):{m:({'state':'FINAL_MARKET_ORIGINAL_INDEPENDENTLY_REPLAYED',**found[(n,m)]} if (n,m) in found else {'state':'UNRESOLVED_OR_NOT_APPLICABILITY_PROVEN'}) for m in MARKETS} for n in range(1,13)}
           counts={m:sum((n,m) in found for n in range(1,13)) for m in MARKETS}
           worklist=[{'race':n,'market':m,'next_action':'REOPEN_OTHER_AUTHENTICATED_FINAL_ORIGINAL_OR_PROVE_OFFICIAL_NONSALE','cause_closed':False} for n in range(1,13) for m in MARKETS if (n,m) not in found]
-          proof={'schema':'kyoto_final_odds_independent_review.v1','day':day,'trigger_run_id':rid,'source_pin':'6fc3bc95f5f0708b77867f431a10a4e0e461c466','trigger_archive':trigger_proof,'fixed_inventory_per_market':12,'verified_markets':counts,'races':rows,'repair_worklist':worklist,'errors':errors,'prestart_credit':0,'new_source_http_requests':0,'prediction_ready':False,'settlement_authorized':False,'full_acquisition_certified':False}
+          proof={'schema':'kyoto_final_odds_independent_review.v1','day':day,'trigger_run_id':rid,'source_pin':'f4de53c54bfb2fe58dc66a094e6c444e7eb1a09d','trigger_archive':trigger_proof,'fixed_inventory_per_market':12,'verified_markets':counts,'races':rows,'repair_worklist':worklist,'errors':errors,'prestart_credit':0,'new_source_http_requests':0,'prediction_ready':False,'settlement_authorized':False,'full_acquisition_certified':False}
           raw=canon(proof)
           Path('review/review.json').write_bytes(raw+b'\n')
           Path('review/review.sha256').write_text(sha(raw)+'\n')
