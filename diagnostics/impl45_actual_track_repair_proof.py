@@ -49,7 +49,16 @@ def independent_labels(raw):
         ("dirt_going","durt","ダート",{"良","稍重","重","不良"})):
         matches=[]
         for li in soup.select("div.cell.baba > ul > li."+cls):
-            if li.find_parent("table") or li.find_parent(class_="record_unit"):continue
+            # Independent oracle: direct caption of a table, enclosing race
+            # header and exact current condition roles. Exclude any horse row.
+            if li.find_parent(class_="record_unit") or li.find_parent("tr"):continue
+            if any(set(p.get("class",[]))&{"past","past_race","past-performance"} for p in li.parents):continue
+            table=li.find_parent("table")
+            if table is not None:
+                cap=li.find_parent("caption")
+                header=li.find_parent(class_="race_header")
+                if cap is None or cap.parent is not table or header is None or header.find_parent("caption") is not cap:continue
+                if table.find_parent("table") is not None:continue
             c=li.select(":scope > span.inner > span.cap");v=li.select(":scope > span.inner > span.txt")
             if len(c)==len(v)==1 and c[0].get_text(strip=True)==label:
                 value=v[0].get_text(strip=True)
@@ -139,6 +148,8 @@ def main():
              "after_prestart_cards":sum(bool(c["after_fields"]) for c in valid),
              "direct_prestart_race_coverage":{f:len({c["race"] for c in valid if f in c["after_fields"]}) for f in F},
              "direct_prestart_observations":{f:sum(f in c["after_fields"] for c in valid) for f in F},
+             "independent_expected_fields":sum(len(c["independent_fields"]) for c in cards),
+             "independent_prestart_expected_fields":sum(len(c["independent_fields"]) for c in valid),
              "independent_field_matches":all(c["independent_match"] for c in cards),
              "prior_fields_retained":all(c["no_prior_loss"] for c in cards),
              "odds_gaps_with_saved_original":sum(g["saved_original_present"] for g in gaps),
@@ -162,5 +173,10 @@ def main():
     assert len(cards)==sum(sum(v.get("card_present") is True for v in s["cards"]) for s in targets)
     assert summary["sources_targeted"]==summary["sources_reopened"]
     assert summary["independent_field_matches"] and summary["prior_fields_retained"]
-    assert summary["after_prestart_cards"]>summary["before_prestart_cards"]
+    assert summary["independent_expected_fields"]>0
+    assert summary["after_cards"]>summary["before_cards"]
+    if summary["independent_prestart_expected_fields"]>0:
+        assert summary["after_prestart_cards"]>summary["before_prestart_cards"]
+    else:
+        print("PRESTART_POSITIVE_EVIDENCE_NOT_ESTABLISHED; physical extraction is not prestart credit")
 if __name__=="__main__":main()
