@@ -13,7 +13,7 @@ from diagnostics.kyoto_meeting_handoff import gather
 from diagnostics.kyoto_impl30_nextday_adaptation import make,accept
 
 REPO=os.environ["GITHUB_REPOSITORY"];KEY=os.environ["ARCHIVE_KEY"];ROOT=Path(os.environ["GITHUB_WORKSPACE"])
-DAY="20261129";PIN="a515ee9e9a85143a3d18cb151dbb0665684f8e94"
+DAY="20261129";PIN="fb681ccdfc152c0884c0a30afc2142fb544ace48"
 PROOF_ID=15305015008
 PROOF_DIGEST="5bbbc0e6cb88036f3b746cd8240c937fbf64ff833c9675fd1dff086c544a61d0"
 def sha(b):return hashlib.sha256(b).hexdigest()
@@ -192,11 +192,83 @@ def actual_market_planning():
             assert sorted(plan["race_order"])==list(range(1,13)) and plan["official_market_success_claimed"] is False
             rows.append({"run_id":rid,"artifact_id":aid,"racecards":len(a),"paired":sum(x.get("paired_same_slot") is True for x in a.values()),"full_replay_ms":full_ms,"market_plan_replay_ms":fast_ms,"race_order":plan["race_order"],"same_market_and_roster_proofs":True,"source_http_requests":0})
     return {"scope":"TWO_AUTHENTICATED_ACTUAL_PC_ARCHIVES_LOCAL_REPLAY_ONLY","rows":rows,"live_capture_improvement_proved":False}
+def reuse_prior():
+    """Reuse the exact already successful integrated proof, not a new full replay."""
+    aid=15319048887;rid=46284947918
+    approved="16ab3f7bbd416196d69cda80f917b3f0a13f1c4f"
+    expected="e87b661b5d53314650b54df41a41acbe138e77167e3deba2e75eff560f02b1aa"
+    run=json.loads(gh(f"actions/runs/{rid}"))
+    assert run["head_sha"]==approved and run["status"]=="completed" and run["conclusion"]=="success"
+    meta=json.loads(gh(f"actions/artifacts/{aid}"));blob=gh(f"actions/artifacts/{aid}/zip")
+    assert meta["workflow_run"]["id"]==rid and meta["digest"]=="sha256:"+expected and sha(blob)==expected
+    with zipfile.ZipFile(io.BytesIO(blob)) as z:
+        assert z.namelist()==["summary.json"]
+        prior=json.loads(z.read("summary.json"))
+    assert prior["collector"]=="a515ee9e9a85143a3d18cb151dbb0665684f8e94"
+    assert prior["source_network_requests"]==0 and prior["full_data_acquisition_certified"] is False
+    assert len(prior["market_planning"]["rows"])==2
+    assert all(x["same_market_and_roster_proofs"] for x in prior["market_planning"]["rows"])
+    return prior,{"run_id":rid,"artifact_id":aid,"archive_sha256":expected,"approved_head":approved,"scope":"REUSED_PRIOR_INTEGRATED_PROOF_NOT_NEW_REPLAY"}
+
+def original_archive(root,rid,aid,expected,lane):
+    meta=json.loads(gh(f"actions/artifacts/{aid}"))
+    assert meta["id"]==aid and meta["workflow_run"]["id"]==rid and meta["expired"] is False
+    assert meta["name"]==f"kyoto-{lane}-{rid}-{DAY}" and meta["digest"]=="sha256:"+expected
+    blob=gh(f"actions/artifacts/{aid}/zip");assert sha(blob)==expected
+    with zipfile.ZipFile(io.BytesIO(blob)) as z:
+        assert set(z.namelist())=={"manifest.json","originals.tar.gz.aesgcm"}
+        z.extractall(root)
+def incremental(prior):
+    """Exercise only the newly changed original-bound checkpoint/bridge paths."""
+    from diagnostics.kyoto_weekend_day21_artifact_triage import assess_lane
+    from diagnostics.kyoto_impl31_sp_gap_plan import plan_from_pc
+    from diagnostics.kyoto_nov15_encrypted_evidence import decrypt_evidence
+    from diagnostics.kyoto_g06_sp_bridge import anchors
+    refs={46205662799:(15288175085,"43b70abc77543b28eeecfb67758b314db92dd123930e744783647afb6997954f","2026-11-29T00:24:33+00:00"),
+        46218138450:(15293191028,"43639b09126e5b41dbd5dc570960d549719bc71c7324a48b87808e6fae0691b6","2026-11-29T03:00:36+00:00")}
+    records=[]
+    for old in prior["market_planning"]["rows"]:
+        rid=old["run_id"];aid,expected,at=refs[rid];instant=datetime.fromisoformat(at)
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td);original_archive(root,rid,aid,expected,"pc")
+            checkpoints=[];started=time.perf_counter()
+            def remember(v):checkpoints.append((v,round(1000*(time.perf_counter()-started),2)))
+            with patch("socket.socket.connect",side_effect=deny),patch("socket.create_connection",side_effect=deny):
+                fast=assess_lane(root,day=DAY,channel="PC",key=KEY,repo=REPO,run_id=str(rid),planning_only=True,planning_checkpoint=remember)
+            assert len(checkpoints)==1
+            early,early_ms=checkpoints[0]
+            assert early["ciphertext_authenticated"] and early["source_original_sha_utc_checked"]
+            assert early["market_planning_slot"]["market_replay_complete"] is False
+            plan=plan_from_pc(early,DAY,rid,instant);final=plan_from_pc(fast,DAY,rid,instant)
+            assert plan is not None and plan["targets"]=={} and plan["official_market_success_claimed"] is False
+            assert sorted(plan["race_order"])==list(range(1,13))
+            assert final is not None and final["race_order"]==old["race_order"]
+            a=early["market_planning_slot"]["races"];b=fast["market_planning_slot"]["races"]
+            assert set(a)==set(b) and len(a)==old["racecards"]
+            assert sum(x.get("paired_same_slot") is True for x in b.values())==old["paired"]
+            for n in a:
+                for k in ("start_utc","racecard","roster_digest","named_roster_digest"):
+                    assert a[n][k]==b[n][k],(rid,n,k)
+            records.append({"run_id":rid,"artifact_id":aid,"verified_race_starts":len(a),"early_checkpoint_ms":early_ms,
+                "full_plan_ms":round(1000*(time.perf_counter()-started),2),"prior_final_order_reproduced":True,"partial_market_claim":False})
+    rid=46205662799;aid=15288085488
+    with tempfile.TemporaryDirectory() as td:
+        root=Path(td);cipher=root/"cipher";cipher.mkdir();raw=root/"raw"
+        original_archive(cipher,rid,aid,"df34b15f1272f0b1ab5fd37daabab2c01fc73919fe4be87ec67d6912fc7ef3d7","sp")
+        with patch("socket.socket.connect",side_effect=deny),patch("socket.create_connection",side_effect=deny):
+            decrypt_evidence(cipher,raw,key_hex=KEY,repo=REPO,run_id=rid,day=DAY)
+            state,found=anchors(raw,DAY,datetime.fromisoformat("2026-11-29T08:00:00+00:00"))
+        assert state=="DISCOVERY_ORIGINALS_REPLAYED",state
+        assert set(found)==set(range(1,13)),sorted(found)
+        assert all(x["state"]=="VERIFIED_OBSERVED_SP_ANCHOR" for x in found.values())
+    return {"pc_checkpoints":records,"sp_archive":{"run_id":rid,"artifact_id":aid,"unique_race_anchors":len(found),"original_replay":True},"source_network_requests":0,"live_capture_improvement_proved":False}
 def main():
     assert subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip()==PIN
-    workflows();result=actual()
-    result["market_planning"]=actual_market_planning()
+    workflows()
+    prior,reused=reuse_prior()
+    result={"collector":PIN,"reused_proof":reused,"incremental":incremental(prior),
+        "source_network_requests":0,"full_data_acquisition_certified":False}
     out=ROOT/"common-runtime-proof";out.mkdir()
     (out/"summary.json").write_text(json.dumps(result,sort_keys=True)+"\n")
-    print("E46_COMMON_RUNTIME_PROOF",json.dumps(result,sort_keys=True))
+    print("E50_INCREMENTAL_RUNTIME_PROOF",json.dumps(result,sort_keys=True))
 if __name__=="__main__":main()

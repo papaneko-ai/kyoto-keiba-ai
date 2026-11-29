@@ -147,6 +147,20 @@ class ReservationTests(unittest.TestCase):
         rows=r.route_opportunities(r.reservation("20270101","handoff","utc-1200"),repo=REPO,
             calendar=lambda _:{"state":"OTHER_VENUE_ONLY"},list_runs=lambda _:[],dispatch=lambda f,i:calls.append((f,i)))
         self.assertEqual(calls,[])
+    def test_report_completion_replays_previous_meeting_without_calendar_or_loop(self):
+        base={"id":331,"head_repository":{"full_name":REPO},"head_branch":"main","event":"workflow_dispatch",
+              "status":"completed","path":".github/workflows/"+r.SALE_REPORT,
+              "display_title":"kyoto-market-sale-report:20270104","conclusion":"failure"}
+        req=r.trusted_source_handoff({"workflow_run":base},REPO)
+        self.assertEqual(req,r.reservation("20270104","handoff","sale-report-331"))
+        calls=[]
+        def no_calendar(day):raise AssertionError("archive replay does not need calendar")
+        receipts=r.route_opportunities(req,repo=REPO,calendar=no_calendar,list_runs=lambda _:[],
+            dispatch=lambda f,i:calls.append((f,i)),from_source_completion=True)
+        self.assertEqual(calls,[(r.HANDOFF,{"race_day":"20270104","slot_id":"sale-report-331"})])
+        self.assertEqual(len(receipts),1);self.assertFalse(receipts[0]["acquisition_proved"])
+        for change in ({"head_branch":"other"},{"event":"pull_request"},{"display_title":"kyoto-market-sale-report:20270230"},{"status":"in_progress"}):
+            self.assertIsNone(r.trusted_source_handoff({"workflow_run":{**base,**change}},REPO))
     def test_dispatch_failure_is_not_success(self):
         def broken(*_):raise OSError()
         result=r.route(r.reservation("20270104","SP","recovery-1"),repo=REPO,
