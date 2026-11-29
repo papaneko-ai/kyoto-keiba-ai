@@ -37,8 +37,30 @@ class OneShotTests(unittest.TestCase):
  def test_cutoff_no_http(self):
   with tempfile.TemporaryDirectory() as d:
    r=capture(d,channel="PC",verified_start_utc="2026-11-07T06:45:00Z",
-      active_runners=((1,1),(2,2)),now_utc="2026-11-07T06:40:00Z",opener=RefusalOpener())
+      active_runners=((1,1),(2,2)),now_utc="2026-11-07T06:45:00Z",opener=RefusalOpener())
    self.assertEqual(r["state"],"CUTOFF_PASSED_NO_HTTP")
+ def test_source_collection_continues_inside_prediction_freeze(self):
+  from unittest.mock import patch
+  from pathlib import Path
+  from hashlib import sha256
+  from tests.test_jra_market_source_chain import MENU,Q,B,RUNNERS,html as page
+  from diagnostics.jra_one_shot_market_capture import DEFAULT_RACE_SPEC
+  stamp=datetime(2026,11,7,6,40,tzinfo=timezone.utc)
+  calls=[]
+  pages=(html(LINK),page("オッズ",MENU),page("馬連",Q),page("枠連",B))
+  def fetch(opener,channel,url,**kw):
+   raw=pages[len(calls)];calls.append(url);token=kw.get("cname")
+   return {"raw":raw,"bytes":len(raw),"sha256":sha256(raw).hexdigest(),"captured_at_utc":stamp.isoformat(),"requested_url":url,"response_url":url,"method":"POST" if token else "GET","observed_action_token":token}
+  with tempfile.TemporaryDirectory() as d,patch("diagnostics.jra_one_shot_market_capture.datetime") as clock,patch("diagnostics.jra_one_shot_market_capture.http_fetch",side_effect=fetch):
+   clock.now.return_value=stamp
+   r=capture(d,channel="PC",race_spec=DEFAULT_RACE_SPEC,verified_start_utc="2026-11-07T06:45:00Z",active_runners=RUNNERS,now_utc=stamp.isoformat(),opener=object())
+   self.assertEqual(len(calls),4)
+   self.assertTrue((Path(d)/"quinella_original.html").is_file())
+   self.assertTrue((Path(d)/"bracket_quinella_original.html").is_file())
+   self.assertEqual(r["source_acquisition_cutoff_utc"],"2026-11-07T06:45:00+00:00")
+   self.assertEqual(r["prediction_snapshot_cutoff_utc"],"2026-11-07T06:35:00+00:00")
+   self.assertFalse(r["prediction_snapshot_time_certified"])
+   self.assertFalse(r["prediction_ready"]);self.assertFalse(r["training_ready"])
  def test_exact_official_odds_link(self):
   self.assertEqual(exact_odds_action(html(LINK),"PC"),"pw15oli00/6D")
  def test_duplicated_different_menu_tokens_are_blocked(self):
