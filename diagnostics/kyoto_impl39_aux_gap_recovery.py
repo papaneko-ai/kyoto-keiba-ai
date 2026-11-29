@@ -222,7 +222,7 @@ def missing_records(records,current,prior,roster,clock):
     result={}
     for n,item in records.items():
         row=current.get(str(n))
-        if not item or not row or _utc(clock())>=_utc(item["verified_start_utc"])-timedelta(minutes=10):
+        if not item or not row or _utc(clock())>=_utc(item["verified_start_utc"]):
             result[n]=None;continue
         cancelled=sorted(h["number"] for h in roster[str(n)]["runners"] if h.get("cancelled") is True)
         def same(old):
@@ -340,7 +340,7 @@ def repair(root,*,day,prior,transport,clock):
         if out["market_target_races"] and not transport.state["refused"]:
             stage=root/"g06_unsealed"
             def before_race(item):
-                transport.race_cutoff=_utc(item["verified_start_utc"])-timedelta(minutes=10)
+                transport.race_cutoff=_utc(item["verified_start_utc"])
             try:
                 out["markets_attempted"]=True
                 summary=run_twelve(stage,records=missing,authorized_live_http=True,
