@@ -1004,3 +1004,7 @@
 - 本統合候補は日曜検査対象修正、公式非発売の独立判定、SP体重/増減の項目単位補完と衝突隔離。原本再解析はPCと体重36/増減22一致し、追加取得成功は未認定。夜間結果/払戻の独立保存、実行時データ種別PC/SP切替、最終オッズ、含水率、12/5–6設定、固定25リスクの正式解消は未完了。固定25分母は維持。
 
 - §170追記：新HEADの全6 CI成功を確認。[{"id":46228443816,"name":"Kyoto reuse verified work before new development","status":"completed","conclusion":"success"},{"id":46228424895,"name":"Kyoto reuse verified work before new development","status":"completed","conclusion":"success"},{"id":46228424929,"name":"Kyoto independent weekend closure and recurrence review","status":"completed","conclusion":"success"},{"id":46228424880,"name":"Impl26 Nov21 protected production pin offline release gate","status":"completed","conclusion":"success"},{"id":46228424879,"name":"Kyoto Impl37 exact deployed release retention offline","status":"completed","conclusion":"success"},{"id":46228424897,"name":"Kyoto Impl30 deployment contract offline","status":"completed","conclusion":"success"}]。#207 exact承認待ち（未マージ）。
+
+## 171. E43 #207承認済み本番反映・残存改修の一括実行（2026-11-29）
+- ユーザー指定HEAD b9214667225f4635d3b634abd088e42ebb563a0bの承認、CI6/6 exact照合（46228443816,46228424895,46228424929,46228424880,46228424879,46228424897）、expected_head_sha付きmerge成功。main6c24acde5c282ce75d501a3a8bb3857e8f4a5d4d、tree f73b39c1d4dea02a6fdff7154b260daf470f535a、承認tree・親・差分10ファイル完全一致を独立APIで確認。既存ライブ取得器・予約・Secrets/Turso不変。
+- 本番独立日曜reviewの実行結果は別途確認する。残存緊急改修をまとめ、特に夜間結果/払戻の項目別独立性、データ種別別PC/SP切替、12/5–6全取得設定、自己修正を優先。実データの改善を伴わない検査件数を進捗にしない。全取得・固定25閉鎖未認定。
