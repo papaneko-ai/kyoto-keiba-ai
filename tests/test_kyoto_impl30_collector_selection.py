@@ -61,4 +61,20 @@ class TestSelection(unittest.TestCase):
             with patch.dict(os.environ,env),patch.object(selector,"verify_preflight",side_effect=TimeoutError):
                 selector.main()
             self.assertEqual(out.read_text().splitlines(),["collector_sha="+d["override"],"selection_reason=PREFLIGHT_UNAVAILABLE_EXACT_DEPLOYED_RECEIPT"])
+    def test_emergency_receipt_preserves_legacy_independent_reader_and_exact_pins(self):
+        from pathlib import Path
+        from diagnostics.kyoto_impl30_collector_selection import IMPL39_DEPLOYED_RECEIPT, POSTRACE_SP_INPUT_RECEIPT
+        prior=IMPL39_DEPLOYED_RECEIPT
+        current=DEPLOYED_RECEIPT
+        self.assertEqual(prior["override"],"fed005c89fcfa940c479538ee983f211598a6640")
+        self.assertEqual(current["parent_override"],prior["override"])
+        self.assertEqual(current["override"],"401efc06319228ff3e1964cc9d593b9ff4df506e")
+        self.assertEqual(current["preflight_run"],46212279186)
+        self.assertEqual(current["original_replay_run"],46212119164)
+        self.assertEqual(POSTRACE_SP_INPUT_RECEIPT["validated_sp_parser_source"],prior["override"])
+        root=Path(__file__).resolve().parents[1]/".github/workflows"
+        for name in ("auxiliary-refresh","result-handoff"):
+            content=(root/("kyoto-20261128-29-"+name+".yml")).read_text()
+            self.assertIn(current["override"],content)
+            self.assertNotIn(prior["override"],content)
 if __name__=="__main__":unittest.main()
