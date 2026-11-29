@@ -1,4 +1,4 @@
-name: Impl43 1112 actual PC/SP odds phase repair proof
+name: Impl43 1112 actual PC/SP positive status and hybrid link proof
 on:
   push:
     branches: ['proof/impl43-1112-market-failure-20261129']
@@ -24,7 +24,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: 4393a29b40fc405645b60813ea310200208f9f93
+          ref: d3272bdbc9043ceb52c1f0a654ba60f996e3ebf3
           path: collector
           persist-credentials: false
       - uses: actions/setup-python@v5
