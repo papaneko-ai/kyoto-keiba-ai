@@ -14,10 +14,10 @@ class ProgressiveHandoff(unittest.TestCase):
             art={"id":10,"name":"kyoto-pc-101-"+DAY,"expired":False,"workflow_run":{"id":101}}
             events=[];now=[0]
             def api(path):
-                if "page=1" in path:
+                if path.endswith("&page=1"):
                     events.append("page1")
                     return {"total_count":101,"artifacts":[art]+[{"name":"unrelated"}]*99}
-                if "page=2" in path:
+                if path.endswith("&page=2"):
                     events.append("page2")
                     if mode=="timeout":
                         now[0]=601
