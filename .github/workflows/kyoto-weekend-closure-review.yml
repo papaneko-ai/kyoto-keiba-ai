@@ -95,6 +95,12 @@ jobs:
           ref: '301916719e5bc0e3a8e392368434f952c16c05db'
           path: trusted-cushion-reader
           persist-credentials: false
+      - uses: actions/checkout@v4
+        continue-on-error: true
+        with:
+          ref: '5a16e23d0f2148581dbe0b965d4672b22735602e'
+          path: fixed-risk-source
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11.18'
@@ -117,6 +123,7 @@ jobs:
           export KYOTO_TARGET_DAY="$TARGET_DAY"
           export KYOTO_WORKOUT_READER="$GITHUB_WORKSPACE/trusted-workout-reader"
           export KYOTO_CUSHION_READER="$GITHUB_WORKSPACE/trusted-cushion-reader"
+          export KYOTO_FIXED_RISK_REGISTER="$GITHUB_WORKSPACE/fixed-risk-source/docs/diagnostics/KYOTO_REVERSE_FMEA_GAP_REGISTER_20261116.json"
           export KYOTO_CUSHION_HTTP_APPROVED=NO
           cd trusted-reader
           test "$(git rev-parse HEAD)" = "${{ env.TARGET_DAY == '20261129' && '40b2b89db9cb86b2ca940d45a4542ca6cc1eeeb5' || '37a10cec5a2923c0debf608854e2212ae531062c' }}"

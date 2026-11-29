@@ -128,6 +128,16 @@ class Isolation(unittest.TestCase):
         path_filter="      - 'diagnostics/kyoto_weekend_closure_review.py'\n"
         self.assertEqual(expected.count(path_filter),2)
         expected=expected.replace(path_filter,path_filter+"      - 'diagnostics/kyoto_day_item_repair_worklist.py'\n")
+        # Preserve the immutable 25-risk source across the trusted reader's
+        # cwd change. A failed independent checkout must not erase good data.
+        cushion_checkout="      - uses: actions/checkout@v4\n        with:\n          ref: '301916719e5bc0e3a8e392368434f952c16c05db'\n          path: trusted-cushion-reader\n          persist-credentials: false\n"
+        risk_checkout="      - uses: actions/checkout@v4\n        continue-on-error: true\n        with:\n          ref: '5a16e23d0f2148581dbe0b965d4672b22735602e'\n          path: fixed-risk-source\n          persist-credentials: false\n"
+        self.assertEqual(expected.count(cushion_checkout),1)
+        expected=expected.replace(cushion_checkout,cushion_checkout+risk_checkout)
+        cushion_env="          export KYOTO_CUSHION_READER=\"$GITHUB_WORKSPACE/trusted-cushion-reader\"\n"
+        risk_env="          export KYOTO_FIXED_RISK_REGISTER=\"$GITHUB_WORKSPACE/fixed-risk-source/docs/diagnostics/KYOTO_REVERSE_FMEA_GAP_REGISTER_20261116.json\"\n"
+        self.assertEqual(expected.count(cushion_env),1)
+        expected=expected.replace(cushion_env,cushion_env+risk_env)
         self.assertEqual((ROOT/path).read_text(),expected)
     def test_native_probe(self):
         d=doc("native-scheduler-diagnostic")
