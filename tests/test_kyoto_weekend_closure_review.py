@@ -18,6 +18,21 @@ def data():
  r={"state":"ROSTER_VERIFIED","roster_digest":"a"*64,"named_roster_digest":"b"*64,"start_utc":"2026-11-29T05:00:00Z","racecard":proof(),"horses":{str(n):{f:proof() for f in HORSE} for n in (1,2)},"track":{f:proof() for f in TRACK},"supplementary_track_observations":{f:proof() for f in EXTRA},"markets":{f:{**proof(),"cancelled_horses":[]} for f in MARKETS},"paired_same_slot":True,"postrace":{"state":"DUAL_PAGE_FINAL_SOURCE_RECONCILED","run_id":"1","result":proof(True),"payout":proof(True)}}
  return {"schema":"kyoto_impl30_day_source_coverage.v1","day":DAY,"race_denominator":12,"postrace_history_index_complete":True,"races":{str(n):copy.deepcopy(r) for n in range(1,13)}}
 class ClosureTests(unittest.TestCase):
+ def test_night_reader_is_separately_pinned_and_preserves_postrace_producer(self):
+  from pathlib import Path
+  from diagnostics.kyoto_impl30_collector_selection import POSTRACE_INDEPENDENT_READER_RECEIPT as rec, POSTRACE_REFUND_RECEIPT as previous, POSTRACE_SP_INPUT_RECEIPT as producer
+  wf=Path(__file__).resolve().parents[1]/".github/workflows"
+  text=(wf/"kyoto-weekend-closure-review.yml").read_text()
+  pin="${{ env.TARGET_DAY == '20261129' && '"+rec["source"]+"' || '"+rec["previous_reader_source"]+"' }}"
+  self.assertIn("ref: "+pin+"\n          path: trusted-reader",text)
+  self.assertIn('test "$(git rev-parse HEAD)" = "'+pin+'"',text)
+  self.assertEqual(rec["previous_reader_source"],previous["source"])
+  self.assertEqual(rec["validated_daytime_source"],"bf0504b524291915627ab0998218ce2f5a9e2188")
+  self.assertEqual(rec["preflight_run"],46219494209)
+  self.assertNotEqual(rec["source"],producer["source"])
+  producer_text=(wf/"kyoto-20261128-29-postrace-evidence.yml").read_text()
+  self.assertIn("ref: '"+producer["source"]+"'",producer_text)
+  self.assertNotIn(rec["source"],producer_text)
  def test_exact_native_slots_not_inferred_from_dispatch_count(self):
   rs=[run()]+[run(i,"workflow_dispatch","workflow_dispatch") for i in (2,3,4)]
   v=slots(DAY,FILE,index(DAY,FILE,{"total_count":4,"workflow_runs":rs}),NOW)
