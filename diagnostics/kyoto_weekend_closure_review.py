@@ -11,11 +11,13 @@ if __package__:
     from .kyoto_fixed_risk_worklist import worklist, continuity_worklist, continuity_summary
     from .kyoto_job_artifact_state import classify_artifact, SKIPPED
     from .kyoto_day_supplemental_replay import review_sp, review_cushion, download_closure_archive
+    from .kyoto_day_item_repair_worklist import build as item_repair_worklist
 else:
     from kyoto_repair_control import recover_collection
     from kyoto_fixed_risk_worklist import worklist, continuity_worklist, continuity_summary
     from kyoto_job_artifact_state import classify_artifact, SKIPPED
     from kyoto_day_supplemental_replay import review_sp, review_cushion, download_closure_archive
+    from kyoto_day_item_repair_worklist import build as item_repair_worklist
 
 REPO="papaneko-ai/kyoto-keiba-ai"
 DAYS=("20261128","20261129")
@@ -795,6 +797,15 @@ def review(day,now,out,*,use_checkpoint=False):
         report["fixed_risks"]=worklist(report,register.read_bytes())
         (out/"fixed_risk_worklist.json").write_bytes(canon(report["fixed_risks"])+b"\n")
     except Exception as exc:report["fixed_risk_worklist_error"]=type(exc).__name__
+    # Generate only from the independently evaluated day union, not receipt
+    # flags or the number of completed diagnostic jobs.
+    try:
+        items=item_repair_worklist(report)
+        (out/"day_item_repair_worklist.json").write_bytes(canon(items)+b"\n")
+        report["day_item_repair_worklist"]={"sha256":digest(canon(items)),"repair_rows":len(items["repair_rows"]),
+            "unknown_denominator_rows":len(items["unknown_denominator_rows"]),"not_due_rows":len(items["not_due_rows"]),
+            "verified_bound_cells":len(items["verified_bound_cells"]),"root_causes_closed":0}
+    except Exception as exc:report["day_item_repair_worklist_error"]=type(exc).__name__
     report["release_state"]="REPAIR_REQUIRED_OR_INDEPENDENT_CERTIFICATION_PENDING"
     out=Path(out);out.mkdir(parents=True,exist_ok=True)
     raw=canon(report);(out/"review.json").write_bytes(raw+b"\n")
@@ -842,6 +853,10 @@ def review(day,now,out,*,use_checkpoint=False):
     for name,v in metadata.items():
         for a in v.get("metadata_recovery",[]):
             if any(x["state"]!="COMPLETE" for x in a["attempts"]):summary.append(f"- 自動メタデータ復旧: {name} {a}")
+    if "day_item_repair_worklist" in report:
+        summary.append("- 日次統合後の項目別修復候補: "+str(report["day_item_repair_worklist"])+" / day_item_repair_worklist.json（未立証、分母不明、未到来を分離）")
+    elif "day_item_repair_worklist_error" in report:
+        summary.append("- 項目別修復候補台帳の生成未完: "+report["day_item_repair_worklist_error"])
     summary.append("次回前に欠落原本・実行IDから原因再現、同根探索、隔離修正、反例試験、本番SHA照合を行う。独立証明のない欠落を完了扱いしない。")
     (out/"summary.md").write_text("\n".join(summary)+"\n",encoding="utf8")
     print("CLOSURE_REVIEW",json.dumps({"day":day,"index_errors":errors,"source_runs":sum(len(x["runs"]) for x in metadata.values()),"native_slots":sum(len(x["native_slots"]) for x in metadata.values()),"coverage_counts":report.get("coverage",{}).get("counts",{}),"coverage_replay_error":report.get("coverage_replay_error"),"fixed_risk_rows":len(report.get("fixed_risks",{}).get("rows",[])),"fixed_risk_worklist_error":report.get("fixed_risk_worklist_error"),"full_acquisition_certified":False},sort_keys=True))
