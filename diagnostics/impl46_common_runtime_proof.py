@@ -13,7 +13,7 @@ from diagnostics.kyoto_meeting_handoff import gather
 from diagnostics.kyoto_impl30_nextday_adaptation import make,accept
 
 REPO=os.environ["GITHUB_REPOSITORY"];KEY=os.environ["ARCHIVE_KEY"];ROOT=Path(os.environ["GITHUB_WORKSPACE"])
-DAY="20261129";PIN="10b3cf824a27c0bc90d056bf1186b1c78f78883e"
+DAY="20261129";PIN="7933d15d583f3f830481c6b9418f957c6384789d"
 PROOF_ID=15305015008
 PROOF_DIGEST="5bbbc0e6cb88036f3b746cd8240c937fbf64ff833c9675fd1dff086c544a61d0"
 def sha(b):return hashlib.sha256(b).hexdigest()
@@ -761,7 +761,7 @@ def weight_hybrid():
     from diagnostics.kyoto_impl39_sp_market_union import assess,context
     from diagnostics.kyoto_sp_body_weight import decode
     from bs4 import BeautifulSoup
-    candidate_run=46321370086
+    candidate_run=46321934354
     run=json.loads(gh(f"actions/runs/{candidate_run}"))
     assert run["head_sha"]==PIN and run["status"]=="completed" and run["conclusion"]=="success"
     rid=46218138450
@@ -797,9 +797,22 @@ def weight_hybrid():
                     structure.append({"race":p.name[:3],"weight_headers":header,
                        "row_cells":[{"class":c.get("class",[]),"child_classes":[x.get("class",[]) for x in c.find_all(["div","span","p"],recursive=True) if x.get("class")][:20]} for c in row.find_all("td",recursive=False)] if row else []})
                 print("E59_STRUCTURE_ONLY",json.dumps(structure[:2],ensure_ascii=False))
+                # Identify format without publishing horse names, weights, or odds.
+                import re
+                from collections import Counter
+                from diagnostics.kyoto_sp_body_weight import norm
+                shapes=Counter()
+                for p in sorted((root/"sp").glob("r*_official_sp_racecard.html")):
+                    soup=BeautifulSoup(decode(p.read_bytes()),"html.parser")
+                    for node in soup.select("td.uma .batai"):
+                        t=norm(node.get_text(" ",strip=True))
+                        shape=re.sub(r"[0-9]","D",t)
+                        shape=re.sub(r"[^DkgKG牡牝せんセン騸セ鹿黒青栗栃芦白毛初出走未発表増減不明取消除外/()+\- :：.]","?",shape)
+                        shapes[shape[:100]]+=1
+                print("E59_WEIGHT_FORMAT_SHAPES",json.dumps(shapes.most_common(12),ensure_ascii=False))
             assert observed["body_weight_kg"]>0, "actual SP body weight parser not yet established"
             evidence={f:sum(v[f].get("channel")=="SP" and v[f]["state"]=="SOURCE_VERIFIED" for row in after["races"].values() for v in row["horses"].values()) for f in fields}
-    return {"candidate_run_id":candidate_run,"candidate_tests":52,
+    return {"candidate_run_id":candidate_run,"candidate_tests":53,
         "pc_archive":15293191028,"sp_archive":15292758159,"actual_sp_observed":observed,"selected_sp_proofs":evidence,
         "before":{f:before["totals"][f] for f in fields},"after":{f:after["totals"][f] for f in fields},
         "source_network_requests":0,"new_live_acquisition_proved":False}
