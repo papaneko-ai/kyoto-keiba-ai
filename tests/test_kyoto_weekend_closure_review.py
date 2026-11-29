@@ -34,7 +34,12 @@ class ClosureTests(unittest.TestCase):
   self.assertEqual(item_reader["original_replay_run"],46229366408)
   self.assertEqual(item_reader["preflight_run"],46229165420)
   self.assertNotEqual(item_reader["source"],producer["source"])
-  pin="${{ env.TARGET_DAY == '20261129' && '"+item_reader["source"]+"' || '"+rec["previous_reader_source"]+"' }}"
+  from diagnostics.kyoto_impl30_collector_selection import CURRENT_CONDITION_READER_RECEIPTS as readers
+  self.assertEqual(readers["20261128"]["previous_reader"],previous["source"])
+  self.assertEqual(readers["20261129"]["previous_reader"],item_reader["source"])
+  self.assertEqual(readers["20261128"]["actual_parser_proof_run"],46246836477)
+  self.assertEqual(readers["20261129"]["actual_parser_proof_run"],46246836477)
+  pin="${{ env.TARGET_DAY == '20261129' && '"+readers["20261129"]["reader"]+"' || '"+readers["20261128"]["reader"]+"' }}"
   self.assertIn("ref: "+pin+"\n          path: trusted-reader",text)
   self.assertIn('test "$(git rev-parse HEAD)" = "'+pin+'"',text)
   self.assertEqual(rec["previous_reader_source"],previous["source"])

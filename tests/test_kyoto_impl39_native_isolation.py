@@ -221,6 +221,15 @@ class Isolation(unittest.TestCase):
         common_filter="      - 'diagnostics/kyoto_day_item_repair_worklist.py'\n"
         self.assertEqual(expected.count(common_filter),2)
         expected=expected.replace(common_filter,common_filter+"      - 'diagnostics/kyoto_meeting_track_union.py'\n")
+        # E46: only the independent read-only reader pins change; all prior
+        # source collectors, timing and workflow content are still compared.
+        from diagnostics.kyoto_impl30_collector_selection import CURRENT_CONDITION_READER_RECEIPTS as readers
+        for day,previous in (("20261128",POSTRACE_PIN),("20261129",post["source"])):
+            receipt=readers[day]
+            self.assertEqual(receipt["previous_reader"],previous)
+            self.assertEqual(receipt["actual_parser_proof_run"],46246836477)
+            self.assertEqual(expected.count(previous),2)
+            expected=expected.replace(previous,receipt["reader"])
         self.assertEqual((ROOT/path).read_text(),expected)
     def test_native_probe(self):
         d=doc("native-scheduler-diagnostic")

@@ -740,7 +740,7 @@ def review(day,now,out,*,use_checkpoint=False):
     try:
         from diagnostics.kyoto_impl30_postrace_runtime import recover_inputs
         key=os.environ["ARCHIVE_KEY"]
-        roster,starts,_,proof=recover_inputs(day,REPO,key,include_coverage=True,allow_missing_seed=True,**({"return_coverage_slots":True} if day=="20261129" else {}))
+        roster,starts,_,proof=recover_inputs(day,REPO,key,include_coverage=True,allow_missing_seed=True,return_coverage_slots=True)
         report["roster_verified_races"]=[n for n in range(1,13) if roster.get(n) and starts.get(n)]
         report["input_replay_errors"]={k:proof[k] for k in ("rejected_runs","conflicting_races","day_source_coverage_error") if k in proof}
         coverage=proof["day_source_coverage"]
@@ -802,7 +802,7 @@ def review(day,now,out,*,use_checkpoint=False):
             report["cancellation_review"]=cr
         except Exception as exc:report["cancellation_review_error"]=type(exc).__name__
         report["coverage"]=coverage_gaps(day,coverage,allowed,wr,workout_allowed,cr,allowed_sp_market_run_ids=sp_allowed,verified_sp_roster_slots=sp_roster_slots)
-        if day=="20261129":
+        if day in DAYS:
             try:
                 merged,track_ledger=apply_meeting_track(day,report["coverage"],coverage,proof["authenticated_coverage_slots"],sp_roster_slots,allowed=allowed,allowed_sp=sp_allowed)
                 report["coverage"]=merged

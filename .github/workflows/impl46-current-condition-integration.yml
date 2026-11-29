@@ -1,0 +1,56 @@
+name: E46 verified reader to daily evidence union
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/impl46-current-condition-integration.yml'
+      - '.github/workflows/kyoto-weekend-closure-review.yml'
+      - 'diagnostics/impl46_current_condition_integration.py'
+      - 'diagnostics/kyoto_impl30_collector_selection.py'
+      - 'diagnostics/kyoto_weekend_closure_review.py'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  reader-union:
+    if: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        day: ['20261128','20261129']
+    env:
+      TARGET_DAY: ${{ matrix.day }}
+      GH_TOKEN: ${{ github.token }}
+      ARCHIVE_KEY: ${{ secrets.KYOTO_JRA_ARCHIVE_AES256_HEX }}
+      KYOTO_WEEKEND_HTTP_APPROVED: 'NO'
+      KYOTO_AUX_HTTP_APPROVED: 'NO'
+      KYOTO_POSTRACE_HTTP_APPROVED: 'NO'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.day == '20261129' && '4d753107d4c9798f5af29f3705e22dd27f56e676' || 'db094265669fb1e1bdfd8bce189f0a63ef988490' }}
+          path: trusted-reader
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11.18'
+      - run: python -m pip install --no-deps beautifulsoup4==4.15.0 soupsieve==4.1.3 typing-extensions==4.16.0 cryptography==46.0.7 cffi==2.1.1 pycparser==3.12
+      - name: Test changed reader-to-day union on affected original archives
+        run: |
+          set -euo pipefail
+          cd trusted-reader
+          PYTHONPATH="$PWD" python ../diagnostics/impl46_current_condition_integration.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: impl46-reader-union-${{ matrix.day }}
+          path: impl46-reader-proof/
+          if-no-files-found: error
+          retention-days: 90
