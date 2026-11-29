@@ -38,13 +38,20 @@ jobs:
           python - <<'PY'
           import os,subprocess,yaml
           from pathlib import Path
-          pin='6fc3bc95f5f0708b77867f431a10a4e0e461c466'
+          pin='f4de53c54bfb2fe58dc66a094e6c444e7eb1a09d'
           capture='.github/workflows/kyoto-final-odds-evidence.yml'
           audit='.github/workflows/kyoto-final-odds-independent-review.yml'
           proof='.github/workflows/kyoto-final-odds-deployment-check.yml'
           docs='docs/diagnostics/KYOTO_FINAL_ODDS_RUNTIME_20261129.md'
           changed=set(subprocess.check_output(['git','diff','--name-only',os.environ['BASE_SHA'],'HEAD'],text=True).splitlines())
           assert changed=={capture,audit,proof,docs},changed
+          # Lock the complete producer and independent review workflow text
+          # to the previously approved main; only the exact source pin changes.
+          previous='6fc3bc95f5f0708b77867f431a10a4e0e461c466'
+          for path,occurrences in ((capture,2),(audit,3)):
+              prior=subprocess.check_output(['git','show',os.environ['BASE_SHA']+':'+path],text=True)
+              assert prior.count(previous)==occurrences
+              assert Path(path).read_text()==prior.replace(previous,pin),path
           c=yaml.load(Path(capture).read_text(),Loader=yaml.BaseLoader)
           a=yaml.load(Path(audit).read_text(),Loader=yaml.BaseLoader)
           assert set(c['on'])==set(a['on'])=={'workflow_run','workflow_dispatch'}
@@ -83,7 +90,7 @@ jobs:
           assert 'previous_markets' in scripts[0] and 'parent_results' in scripts[0] and 'repair_worklist' in scripts[0]
           assert "'prestart_credit':0" in scripts[0] and "'new_source_http_requests':0" in scripts[0]
           assert 'BoundedTransport' not in scripts[0] and 'capture_day' not in scripts[0]
-          print('DEPLOYMENT_CONTRACT_PASS protected_delta=4 additions only; existing source schedules, pins and DB unchanged')
+          print('DEPLOYMENT_CONTRACT_PASS protected_delta=4 scoped updates; only final-market producer/reader source pins changed')
           PY
       - name: Authenticate and reuse isolated actual-result runtime proof
         run: |
@@ -107,4 +114,44 @@ jobs:
           assert p['candidate']=='6fc3bc95f5f0708b77867f431a10a4e0e461c466' and p['source']['artifact_id']==15264212507
           assert p['observed_routes']==12 and p['actual_final_market_originals']==0 and p['new_source_http_requests']==0 and p['prestart_credit']==0
           print('EXACT_RUNTIME_EVIDENCE_REUSED',p['candidate'],'12 authenticated routes, no actual final market credit')
+          PY
+      - name: Bind repaired source to actual final market originals and exact prior diagnosis
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15305906856" > repair-meta.json
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15305906856/zip" > repair-proof.zip
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/46251027506" > repair-run.json
+          gh api "repos/$GITHUB_REPOSITORY/commits/f4de53c54bfb2fe58dc66a094e6c444e7eb1a09d" > repair-commit.json
+          python - <<'PY'
+          import hashlib,json,zipfile
+          from pathlib import Path
+          raw=Path('repair-proof.zip').read_bytes()
+          m=json.loads(Path('repair-meta.json').read_bytes())
+          r=json.loads(Path('repair-run.json').read_bytes())
+          c=json.loads(Path('repair-commit.json').read_bytes())
+          digest='530a98c1a3788962f24a6b15c54774ae64f357c2f4868bab4e2a38207a691454'
+          assert m['id']==15305906856 and m['expired'] is False and m['workflow_run']['id']==46251027506
+          assert r['status']=='completed' and r['conclusion']=='success' and r['head_sha']=='7675168c5610b8366ae8457312e8da5edb758a9e'
+          assert m['size_in_bytes']==len(raw) and m['digest']=='sha256:'+digest and hashlib.sha256(raw).hexdigest()==digest
+          assert c['sha']=='f4de53c54bfb2fe58dc66a094e6c444e7eb1a09d' and [p['sha'] for p in c['parents']]==['6fc3bc95f5f0708b77867f431a10a4e0e461c466']
+          assert {f['filename']:f['sha'] for f in c['files']}=={
+              'diagnostics/kyoto_final_odds_route.py':'abfeba7c0822e64f7e21c2ae91fa5889f6d4692d',
+              'diagnostics/kyoto_final_odds_runtime.py':'cbce248db29f10dbb0bc0e0dcaff363a887caab4',
+              'tests/test_kyoto_final_odds_route.py':'5f91db0366fcab41b1236be690ea78c9320e151e'}
+          with zipfile.ZipFile('repair-proof.zip') as z:
+              names=[n for n in z.namelist() if Path(n).name=='summary.json']
+              assert len(names)==1
+              p=json.loads(z.read(names[0]))
+              names=[n for n in z.namelist() if Path(n).name=='observations.json']
+              assert len(names)==1
+              rows=json.loads(z.read(names[0]))
+          assert p['candidate']=='f4de53c54bfb2fe58dc66a094e6c444e7eb1a09d' and p['day']=='20261129' and p['source_run']==46250567518 and p['source_artifact']==15305334277
+          assert p['archive_sha256']=='5fe0d358c010ceb6f4e3d927cc4222330ad7ec5a631389a896bea74114e62a6b'
+          assert p['prior_diagnosis_artifact']==15306021377
+          assert p['after']=={'quinella':12,'bracket_quinella':11} and p['before']=={'quinella':0,'bracket_quinella':0}
+          assert p['verified_final_originals']==23 and p['counterexamples_rejected']==92 and p['parent_replay_errors']==0
+          assert p['new_source_http_requests']==p['prestart_credit']==0 and p['production_write'] is False and p['full_day_certified'] is False
+          assert len(rows)==23 and {(q['race'],q['market']) for q in rows}=={(n,k) for n in range(1,13) for k in ('quinella','bracket_quinella')}-{(9,'bracket_quinella')}
+          assert all(q['pair_count']>0 and len(q['source_sha256'])==len(q['matrix_sha256'])==64 for q in rows)
+          print('E46_REPAIRED_FINAL_MARKET_EVIDENCE_BOUND 23/24; historical only; R9 bracket applicability unresolved')
           PY
