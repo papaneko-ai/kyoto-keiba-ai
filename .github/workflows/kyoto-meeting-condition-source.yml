@@ -14,18 +14,19 @@ permissions:
   contents: read
   actions: read
 concurrency:
-  group: ${{ format('kyoto-20261128-29-source-{0}', inputs.race_day) }}
+  group: ${{ format('kyoto-condition-source-{0}', inputs.race_day) }}
   cancel-in-progress: false
   queue: max
 jobs:
   cushion:
-    if: ${{ github.repository == 'papaneko-ai/kyoto-keiba-ai' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' }}
+    needs: moisture
+    if: ${{ always() && github.repository == 'papaneko-ai/kyoto-keiba-ai' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-latest
     timeout-minutes: 4
     env:
       PYTHONPATH: .
       KYOTO_TARGET_DAY: ${{ inputs.race_day }}
-      COLLECTOR_SHA: 'fb681ccdfc152c0884c0a30afc2142fb544ace48'
+      COLLECTOR_SHA: '0f770f02adf5f33f58dda5bde30159a2194adfb6'
       ARCHIVE_KEY: ${{ secrets.KYOTO_JRA_ARCHIVE_AES256_HEX }}
       KYOTO_WEEKEND_HTTP_APPROVED: 'NO'
       KYOTO_AUX_HTTP_APPROVED: 'NO'
@@ -71,14 +72,13 @@ jobs:
           if-no-files-found: error
           overwrite: true
   moisture:
-    needs: cushion
-    if: ${{ always() && github.repository == 'papaneko-ai/kyoto-keiba-ai' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' }}
+    if: ${{ github.repository == 'papaneko-ai/kyoto-keiba-ai' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-latest
     timeout-minutes: 4
     env:
       PYTHONPATH: .
       KYOTO_TARGET_DAY: ${{ inputs.race_day }}
-      COLLECTOR_SHA: 'fb681ccdfc152c0884c0a30afc2142fb544ace48'
+      COLLECTOR_SHA: '0f770f02adf5f33f58dda5bde30159a2194adfb6'
       ARCHIVE_KEY: ${{ secrets.KYOTO_JRA_ARCHIVE_AES256_HEX }}
       KYOTO_WEEKEND_HTTP_APPROVED: 'NO'
       KYOTO_AUX_HTTP_APPROVED: 'NO'

@@ -13,7 +13,7 @@ from diagnostics.kyoto_meeting_handoff import gather
 from diagnostics.kyoto_impl30_nextday_adaptation import make,accept
 
 REPO=os.environ["GITHUB_REPOSITORY"];KEY=os.environ["ARCHIVE_KEY"];ROOT=Path(os.environ["GITHUB_WORKSPACE"])
-DAY="20261129";PIN="fb681ccdfc152c0884c0a30afc2142fb544ace48"
+DAY="20261129";PIN="0f770f02adf5f33f58dda5bde30159a2194adfb6"
 PROOF_ID=15305015008
 PROOF_DIGEST="5bbbc0e6cb88036f3b746cd8240c937fbf64ff833c9675fd1dff086c544a61d0"
 def sha(b):return hashlib.sha256(b).hexdigest()
@@ -42,8 +42,16 @@ def workflows():
     assert set(final["jobs"])=={"final-market"}
     assert final["concurrency"]["group"]==live["concurrency"]["group"]
     assert set(condition["jobs"])=={"cushion","moisture"}
-    assert condition["concurrency"]["group"]==live["concurrency"]["group"]
-    assert condition["jobs"]["moisture"]["needs"]=="cushion" and "always()" in condition["jobs"]["moisture"]["if"]
+    assert condition["concurrency"]["group"]!=live["concurrency"]["group"]
+    assert condition["concurrency"]["group"]!=workout["concurrency"]["group"]
+    assert "kyoto-condition-source-" in condition["concurrency"]["group"]
+    assert "needs" not in condition["jobs"]["moisture"]
+    assert condition["jobs"]["cushion"]["needs"]=="moisture" and "always()" in condition["jobs"]["cushion"]["if"]
+    for lane,other in (("moisture","cushion"),("cushion","moisture")):
+        env=condition["jobs"][lane]["env"]
+        assert all(env[k]=="NO" for k in ("KYOTO_WEEKEND_HTTP_APPROVED","KYOTO_AUX_HTTP_APPROVED","KYOTO_POSTRACE_HTTP_APPROVED","KYOTO_FINAL_ODDS_HTTP_APPROVED"))
+        assert env["KYOTO_"+lane.upper()+"_HTTP_APPROVED"]=="YES"
+        assert env["KYOTO_"+other.upper()+"_HTTP_APPROVED"]=="NO"
     assert set(live["jobs"])=={"pc","sp","auxiliary","postrace"}
     assert live["jobs"]["sp"]["needs"]=="pc" and "always()" in live["jobs"]["sp"]["if"]
     assert "inputs.phase == 'SP'" in live["jobs"]["sp"]["if"]
@@ -262,13 +270,74 @@ def incremental(prior):
         assert set(found)==set(range(1,13)),sorted(found)
         assert all(x["state"]=="VERIFIED_OBSERVED_SP_ANCHOR" for x in found.values())
     return {"pc_checkpoints":records,"sp_archive":{"run_id":rid,"artifact_id":aid,"unique_race_anchors":len(found),"original_replay":True},"source_network_requests":0,"live_capture_improvement_proved":False}
+def reuse_e50():
+    aid=15330964997;rid=46315060806;expected="9660ca4d768a94a171821558458ab90b8f9f6fc084131c69d50b2da7f29d7a1f"
+    approved="90cb1bbff6ad78268c79078e02589895bf7ceefd"
+    run=json.loads(gh(f"actions/runs/{rid}"))
+    assert run["head_sha"]==approved and run["status"]=="completed" and run["conclusion"]=="success"
+    meta=json.loads(gh(f"actions/artifacts/{aid}"));blob=gh(f"actions/artifacts/{aid}/zip")
+    assert meta["workflow_run"]["id"]==rid and meta["digest"]=="sha256:"+expected and sha(blob)==expected
+    with zipfile.ZipFile(io.BytesIO(blob)) as z:
+        assert z.namelist()==["summary.json"]
+        prior=json.loads(z.read("summary.json"))
+    assert prior["collector"]=="fb681ccdfc152c0884c0a30afc2142fb544ace48"
+    assert prior["source_network_requests"]==0 and prior["full_data_acquisition_certified"] is False
+    assert prior["incremental"]["sp_archive"]["unique_race_anchors"]==12
+    assert len(prior["incremental"]["pc_checkpoints"])==2
+    return {"run_id":rid,"artifact_id":aid,"archive_sha256":expected,"approved_head":approved,"scope":"REUSED_APPROVED_INTEGRATED_PROOF"}
+def current_union():
+    """New union only: authenticated same-run PC/SP and historical moisture."""
+    from diagnostics.kyoto_nov15_encrypted_evidence import decrypt_evidence
+    from diagnostics.kyoto_impl30_day_coverage import extract_slot,combine,digest
+    from diagnostics.kyoto_weekend_postflight import check_originals
+    from diagnostics.kyoto_impl31_sp_saved_roster_audit import assess_checked
+    from diagnostics.kyoto_impl39_sp_market_union import assess,context
+    from diagnostics.kyoto_meeting_condition_union import read,combine as conditions
+    rid=46218138450
+    with tempfile.TemporaryDirectory() as td:
+        root=Path(td)
+        for lane,aid,expected in (("pc",15293191028,"43639b09126e5b41dbd5dc570960d549719bc71c7324a48b87808e6fae0691b6"),("sp",15292758159,"49de026887b88b582665f80f8b2c3c0729a7a343ace78c8a8831d4d1471dac0b")):
+            cipher=root/(lane+"-cipher");cipher.mkdir()
+            original_archive(cipher,rid,aid,expected,lane)
+            decrypt_evidence(cipher,root/lane,key_hex=KEY,repo=REPO,run_id=rid,day=DAY)
+        with patch("socket.socket.connect",side_effect=deny),patch("socket.create_connection",side_effect=deny):
+            pc=extract_slot(root/"pc",DAY,rid,market_planning_only=True)
+            post=check_originals(root/"sp",day=DAY,channel="SP")
+            assert post["state"]!="SP_PROVENANCE_REJECTED"
+            sp=assess(root/"sp",DAY,rid,post,assess_checked(root/"sp",DAY,post),context([pc],DAY))
+            pc_only=combine(DAY,[pc]);both=combine(DAY,[pc],sp_slots=[sp])
+            assert both==combine(DAY,[pc],sp_slots=[sp])
+            assert pc_only["totals"]["paired_same_slot_races"]==6
+            inventory=[]
+            for n,row in both["races"].items():
+                for pair in row.get("same_slot_market_pairs",[]):
+                    assert pair["run_id"]==str(rid) and pair["simultaneous_snapshot_asserted"] is False and pair["prediction_ready"] is False
+                    for family,proof in pair["markets"].items():
+                        assert proof in [s.get("races",{}).get(n,{}).get("markets",{}).get(family) for s in (pc,sp)]
+                    assert pair["markets"]["quinella"]["cancelled_horses"]==pair["markets"]["bracket_quinella"]["cancelled_horses"]
+                    inventory.append({"race":int(n),"mixed_channel":pair["mixed_channel"],"capture_span_seconds":pair["capture_span_seconds"]})
+            assert both["prediction_ready"] is False
+        moisture_run=46231227851;moisture_aid=15298355971
+        cipher=root/"moisture-cipher";cipher.mkdir()
+        original_archive(cipher,moisture_run,moisture_aid,"d56418405594ff9ca771b26b61abdbfbbeab6b25441929f377bd4913bbf8cf3d","moisture-research")
+        decrypt_evidence(cipher,root/"moisture",key_hex=KEY,repo=REPO,run_id=moisture_run,day=DAY)
+        with patch("socket.socket.connect",side_effect=deny),patch("socket.create_connection",side_effect=deny):
+            obs=read("moisture",root/"moisture",DAY)
+            assert obs["source_sha256"]=="ad462a714b8602f1ff504ea8a3f01ff564385c9c2f2adaad06c7371c1eb99a7e"
+            c=conditions(DAY,both,[{"run_id":moisture_run,"artifact_id":moisture_aid,"lane":"moisture","observation":obs,"source_kind":"HISTORICAL_RESEARCH"}])
+        assert c["observations"] and not any(c["prestart_counts"].values())
+        return {"pc_run":rid,"pc_artifact_id":15293191028,"sp_artifact_id":15292758159,
+            "pc_only_market_counts":{m:pc_only["totals"][m] for m in ("quinella","bracket_quinella","paired_same_slot_races")},
+            "combined_market_counts":{m:both["totals"][m] for m in ("quinella","bracket_quinella","paired_same_slot_races")},
+            "same_slot_original_pairs":inventory,"historical_moisture_observations":len(c["observations"]),
+            "historical_moisture_prestart_credit":0,"moisture_artifact_id":moisture_aid,"source_network_requests":0,
+            "live_capture_improvement_proved":False}
 def main():
     assert subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip()==PIN
     workflows()
-    prior,reused=reuse_prior()
-    result={"collector":PIN,"reused_proof":reused,"incremental":incremental(prior),
+    result={"collector":PIN,"reused_proof":reuse_e50(),"incremental":current_union(),
         "source_network_requests":0,"full_data_acquisition_certified":False}
     out=ROOT/"common-runtime-proof";out.mkdir()
     (out/"summary.json").write_text(json.dumps(result,sort_keys=True)+"\n")
-    print("E50_INCREMENTAL_RUNTIME_PROOF",json.dumps(result,sort_keys=True))
+    print("E51_INCREMENTAL_UNION_PROOF",json.dumps(result,sort_keys=True))
 if __name__=="__main__":main()
