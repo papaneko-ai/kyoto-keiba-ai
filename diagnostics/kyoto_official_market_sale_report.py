@@ -2,7 +2,7 @@
 Only observed index links; exactly bounded GETs; preserve original bytes even
 on extraction failure. Reports are encrypted using a purpose-bound envelope.
 """
-import argparse,hashlib,json,os,re,secrets,subprocess,unicodedata
+import argparse,hashlib,json,os,re,secrets,unicodedata
 from datetime import date,datetime,timedelta,timezone
 from pathlib import Path
 from urllib.parse import urljoin,urlsplit
@@ -55,11 +55,30 @@ def get(url,limit,*,opener=None):
         raw=response.read(limit+1)
     if not 0<len(raw)<=limit:raise ValueError("source_size")
     return raw
+PDF_ENGINE_VERSION="1.26.5"
 def pdf_xml(raw):
-    if not raw.startswith(b"%PDF-") or len(raw)>MAX_PDF:raise ValueError("pdf_original")
-    p=subprocess.run(["pdftotext","-bbox-layout","-enc","UTF-8","-","-"],input=raw,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=35,check=True)
-    if not 0<len(p.stdout)<=MAX_XML:raise ValueError("bbox_size")
-    return p.stdout
+    """Native word coordinates; the exact alternate-engine proof recovered
+    Japanese numeric glyphs which Poppler could not recover (run46225473250).
+    Never infer a race identity from page order or drop unavailable digits.
+    """
+    if not isinstance(raw,bytes) or not raw.startswith(b"%PDF-") or not 0<len(raw)<=MAX_PDF:raise ValueError("pdf_original")
+    import pymupdf as fitz
+    if fitz.VersionBind!=PDF_ENGINE_VERSION:raise ValueError("pdf_engine_version")
+    root=ET.Element("doc")
+    word_count=0
+    with fitz.open(stream=raw,filetype="pdf") as d:
+        if not 1<=len(d)<=30 or d.needs_pass:raise ValueError("pdf_page_inventory")
+        for p in d:
+            page=ET.SubElement(root,"page",width=str(p.rect.width),height=str(p.rect.height))
+            for x0,y0,x1,y1,word,*_ in p.get_text("words",sort=False):
+                if not word:continue
+                word_count+=1
+                if word_count>200000 or len(word)>5000:raise ValueError("pdf_word_limit")
+                el=ET.SubElement(page,"word",xMin=str(x0),yMin=str(y0),xMax=str(x1),yMax=str(y1))
+                el.text=word
+    xml=xml_safe(ET.tostring(root,encoding="utf-8"))
+    if not 0<len(xml)<=MAX_XML:raise ValueError("bbox_size")
+    return xml
 def xml_safe(xml):
     # Poppler emits control glyphs for circled runner numbers. XML 1.0
     # forbids these even when encoded as numeric character references.
@@ -187,7 +206,7 @@ def review(out,key_hex,run_id,day):
         if meta["state"]=="ORIGINAL_CAPTURED":
             link=discover(raws["index.html"],day)
             if not link or any(meta[k]!=v for k,v in link.items()):raise ValueError("index_pdf_binding")
-            result.update(pdf_url=link["url"],pdf_utc=meta["pdf_utc"],meeting=link["meeting"],meeting_day=link["meeting_day"],**parse_pdf(raws["report.pdf"],day,link["meeting"],link["meeting_day"]))
+            result.update(pdf_url=link["url"],pdf_utc=meta["pdf_utc"],meeting=link["meeting"],meeting_day=link["meeting_day"],pdf_engine="PyMuPDF "+PDF_ENGINE_VERSION,**parse_pdf(raws["report.pdf"],day,link["meeting"],link["meeting_day"]))
     except Exception as exc:result["replay_error_class"]=type(exc).__name__
     return result
 def main():

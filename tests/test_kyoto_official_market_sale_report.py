@@ -42,6 +42,24 @@ class SaleReportTests(unittest.TestCase):
         self.assertEqual(result["races"]["9"]["state"],"NOT_OFFERED_EXPLICIT_BOTH_SECTIONS")
         self.assertEqual(result["races"]["9"]["panel"],"RIGHT")
         self.assertEqual(result,parse_xml(xml,DAY,5,8))
+    def test_pinned_native_coordinates_and_page_limits(self):
+        import pymupdf as fitz
+        self.assertEqual(fitz.VersionBind,PDF_ENGINE_VERSION)
+        with fitz.open() as d:
+            p=d.new_page(width=840,height=600)
+            p.insert_text((20,40),"LEFT")
+            p.insert_text((440,40),"RIGHT")
+            original=d.tobytes()
+        xml=pdf_xml(original)
+        got={(page,side):rows for page,side,rows in panels(xml)}
+        self.assertEqual(got[(1,"LEFT")][0]["text"],"LEFT")
+        self.assertEqual(got[(1,"RIGHT")][0]["text"],"RIGHT")
+        self.assertEqual(xml,pdf_xml(original))
+        with self.assertRaises(ValueError):pdf_xml(b"not a pdf")
+        with fitz.open() as d:
+            for _ in range(31):d.new_page()
+            oversized=d.tobytes()
+        with self.assertRaises(ValueError):pdf_xml(oversized)
     def test_invalid_control_glyphs_replaced_not_deleted(self):
         bad=b"<doc><word>a\x02b&#3;c&#x1f;d</word></doc>"
         node=ET.fromstring(xml_safe(bad)).find("word")
