@@ -12,6 +12,7 @@ if __package__:
     from .kyoto_job_artifact_state import classify_artifact, SKIPPED
     from .kyoto_day_supplemental_replay import review_sp, review_cushion, download_closure_archive
     from .kyoto_day_item_repair_worklist import build as item_repair_worklist
+    from .kyoto_postrace_observation_ledger import build as postrace_observation_ledger
     from .kyoto_market_applicability import replay_reports,apply as apply_market_applicability
     from .kyoto_sp_weight_union import apply_sp_weights
     from .kyoto_meeting_track_union import apply as apply_meeting_track
@@ -24,6 +25,7 @@ else:
     from kyoto_job_artifact_state import classify_artifact, SKIPPED
     from kyoto_day_supplemental_replay import review_sp, review_cushion, download_closure_archive
     from kyoto_day_item_repair_worklist import build as item_repair_worklist
+    from kyoto_postrace_observation_ledger import build as postrace_observation_ledger
     from kyoto_market_applicability import replay_reports,apply as apply_market_applicability
     from kyoto_sp_weight_union import apply_sp_weights
     from kyoto_meeting_track_union import apply as apply_meeting_track
@@ -864,6 +866,12 @@ def review(day,now,out,*,use_checkpoint=False):
         report["semantic_data"]=semantics
         (out/"semantic_data_ledger.json").write_bytes(canon({"summary":semantics,"weight_replay":report.get("semantic_weight_replay",{})})+b"\n")
     except Exception as exc:report["semantic_data_error"]=type(exc).__name__
+    # Preserve original observations independently of strict finality.
+    try:
+        observed=postrace_observation_ledger(report)
+        report["postrace_observation_ledger"]=observed
+        (out/"postrace_observation_ledger.json").write_bytes(canon(observed)+b"\n")
+    except Exception as exc:report["postrace_observation_ledger_error"]=type(exc).__name__
     # Generate only from the independently evaluated day union, not receipt
     # flags or the number of completed diagnostic jobs.
     try:
@@ -895,6 +903,10 @@ def review(day,now,out,*,use_checkpoint=False):
         if items is not None:
             summary.append("- 夜間項目別原本照合（確定認定とは別）: "+str({f:{state:sum(r.get(f,{}).get("state")==state for r in items["races"].values()) for state in ("VERIFIED_OBSERVATION_CHAIN","LATER_EVIDENCE_UNRESOLVED","CONFLICT","UNESTABLISHED")} for f in ("official_result","quinella_payout","bracket_quinella_payout")}))
         summary.append(f"- 結果・払戻の独立復旧: {p['state']} / 履歴完全性={p['history_index_complete']} / archive試行={p.get('attempts',[])} / 昼間証拠を維持")
+    if "postrace_observation_ledger" in report:
+        summary.append("- 夜間観測取得（厳格な確定認定と別）: "+str(report["postrace_observation_ledger"]["counts"])+" / postrace_observation_ledger.json")
+    elif "postrace_observation_ledger_error" in report:
+        summary.append("- 夜間観測台帳未完: "+report["postrace_observation_ledger_error"])
     if daytime_checkpoint is not None:summary.append("- 昼間の独立取得証拠をdaytime_coverage_checkpoint.jsonとSHA256へ保存済み。夜間完全取得の認定ではない。")
     if "coverage_replay_error" in report:summary.append("- 原本再検証未完: "+report["coverage_replay_error"])
     if "workout_day_replay" in report:

@@ -6,8 +6,10 @@ no raw source values, no fabricated horse counts, no inferred root causes.
 import hashlib,json,copy
 if __package__:
     from .kyoto_semantic_data import RULES, nonapplicable, sha as is_sha
+    from .kyoto_postrace_observation_ledger import recovery_route
 else:
     from kyoto_semantic_data import RULES, nonapplicable, sha as is_sha
+    from kyoto_postrace_observation_ledger import recovery_route
 
 SCHEMA="kyoto_day_item_repair_worklist.v1"
 O="two-source-production-observer.yml"; A="auxiliary-refresh.yml"
@@ -111,6 +113,10 @@ def build(report):
                               "AWAIT_DUE_POSTRACE_SOURCE" if state=="NOT_YET_DUE" else
                               "REOPEN_EXACT_AUTHENTICATED_DAY_UNION" if state=="REPLAY_UNAVAILABLE" else ACTIONS[f]),
                "closure_requires":["EXACT_CAUSE_REPRODUCED","ISOLATED_FIX","NEGATIVE_CASE","DEPLOYMENT_CHECK","NEXT_ACTUAL_CAPTURE"]}
+        # Only missing source fields require original recovery. Existing
+        # observations still need independent finality/correction review.
+        if f in POST and state=="DAY_UNION_CELL_UNESTABLISHED":
+            entry.update(recovery_route(report.get("postrace_observation_ledger"),race,f,day))
         if state=="NOT_YET_DUE":pending.append(entry)
         elif state=="UNKNOWN_HORSE_DENOMINATOR":unknown.append(entry)
         else:repair.append(entry)
