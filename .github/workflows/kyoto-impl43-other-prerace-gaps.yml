@@ -24,7 +24,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: 401efc06319228ff3e1964cc9d593b9ff4df506e
+          ref: 562c7b3bfc7ccba6fefb8c25f0821149b8314c6c
           path: collector
           persist-credentials: false
       - uses: actions/setup-python@v5
@@ -38,7 +38,7 @@ jobs:
           from pathlib import Path
           from diagnostics.kyoto_incident_recovery import read_aes,gh
           from diagnostics.kyoto_forensic_continuity import recover_archive_download
-          for rid,aid,lane in [(46205662799,15288175085,'pc'),(46210472820,15289746344,'pc'),(46210472820,15290036042,'sp')]:
+          for rid,aid,lane in [(46210472820,15289746344,'pc'),(46210472820,15290036042,'sp')]:
               index=gh(f'repos/papaneko-ai/kyoto-keiba-ai/actions/runs/{rid}/artifacts?per_page=100')
               a=[x for x in index['artifacts'] if x['id']==aid and x['name']==f'kyoto-{lane}-{rid}-20261129' and not x['expired']]
               assert len(a)==1
