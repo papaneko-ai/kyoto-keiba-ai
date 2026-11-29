@@ -336,14 +336,29 @@ def repair(root,*,day,prior,transport,clock):
         current=extract_slot(root,day,0)
         records=records_from_g03(root,day=day,skip_invalid_races=True)
         roster=json.loads((root/"g03_receipt.json").read_text())["races"]
-        missing=bind_observed_sp(missing_records(records,current["races"],prior,roster,clock),prior,clock)
-        out["market_target_races"]=[n for n,v in missing.items() if v is not None]
-        out["sp_link_bound_races"]=[n for n,v in missing.items() if v is not None and v["race_spec"].sp_racecard_url]
-        out["profile_reserve_plan"]=plan_profile_reserve(records,current["races"],roster,prior,transport,day,clock)
+        # The profile reserve and market route plans are independent.
+        # If either planner fails retain its error, use no unproved route,
+        # and continue with the independently eligible other family.
         try:
-            plans=market_primary_plan(missing,current["races"],roster,prior,day,clock)
+            out["profile_reserve_plan"]=plan_profile_reserve(records,current["races"],roster,prior,transport,day,clock)
         except Exception as exc:
-            plans={};out["market_route_error_class"]=type(exc).__name__
+            out["profile_reserve_error_class"]=type(exc).__name__
+            transport.market_cap=min(transport.market_cap,12)
+            transport.market_end=max(transport.monotonic(),min(transport.market_end,transport.end-35))
+        missing={n:None for n in records};plans={}
+        try:
+            planned=missing_records(records,current["races"],prior,roster,clock)
+            missing=bind_observed_sp(planned,prior,clock)
+            # An optional SP route indicator must not veto the other family.
+            out["sp_link_bound_races"]=[n for n,v in missing.items() if isinstance(v,dict) and getattr(v.get("race_spec"),"sp_racecard_url","")]
+            try:
+                plans=market_primary_plan(missing,current["races"],roster,prior,day,clock)
+            except Exception as exc:
+                out["market_route_error_class"]=type(exc).__name__
+        except Exception as exc:
+            out["market_planning_error_class"]=type(exc).__name__
+        out.setdefault("sp_link_bound_races",[])
+        out["market_target_races"]=[n for n,v in missing.items() if v is not None]
         out["market_primary_plans"]=plans
         if out["market_target_races"] and not transport.state["refused"]:
             stage=root/"g06_unsealed"
