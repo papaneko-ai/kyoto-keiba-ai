@@ -33,7 +33,7 @@ def audit(raw,lane,n):
         extra=soup.new_tag('aside');extra.string=notice
         a=soup.new_tag('a');a.string='馬連';a['onclick']="doAction('/JRADB/accessO.html','"+('pw' if lane=='PC' else 'sw')+f"154ouS{n:02d}20261129/INVALID')"
         extra.append(a);soup.body.append(extra)
-        changed=str(soup).encode('cp932')
+        changed=str(soup).encode('cp932',errors='xmlcharrefreplace')
         assert source_odds_phase(changed)==expected,(lane,n,'unrelated text')
         assert source_phase_blocks_live(changed)==final
         alternate=find_market_links(changed,expected_race_day='20261129',expected_race_number=n,expected_host=host,allow_partial=True)
@@ -44,7 +44,7 @@ def audit(raw,lane,n):
         if lane=='SP':
             node.string=node.get_text(' ',strip=True).rsplit(' ',1)[0]+' 最終オッズ'
         else:node.string='最終オッズ'
-        assert source_phase_blocks_live(str(soup).encode('cp932')),(lane,n,'genuine changed status')
+        assert source_phase_blocks_live(str(soup).encode('cp932',errors='xmlcharrefreplace')),(lane,n,'genuine changed status')
     if n==9 and lane=='SP':
         assert links['market_link_states']['bracket_quinella']=='SOURCE_DISABLED'
 
