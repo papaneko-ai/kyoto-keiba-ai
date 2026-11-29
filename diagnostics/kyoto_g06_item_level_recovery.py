@@ -168,7 +168,7 @@ def recover_saved_markets(folder, *, race_spec,active_runners,verified_start_utc
                     verified.setdefault(market,[]).append(row)
                 except (ValueError,KeyError,TypeError,IndexError,AttributeError,OSError) as exc:
                     blocked.append({"channel":channel,"market":market,"reason":str(exc)[:150]})
-        except (ValueError,KeyError,TypeError,IndexError,OSError) as exc:
+        except (ValueError,KeyError,TypeError,IndexError,AttributeError,OSError) as exc:
             blocked.append({"channel":channel,"market":None,"reason":str(exc)[:150]})
     attempts={}
     for market in MARKETS:
