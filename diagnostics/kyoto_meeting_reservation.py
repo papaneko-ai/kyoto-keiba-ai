@@ -22,10 +22,14 @@ from zoneinfo import ZoneInfo
 JST = ZoneInfo("Asia/Tokyo")
 SOURCE = "kyoto-meeting-source.yml"
 HANDOFF = "kyoto-meeting-handoff.yml"
-PHASES = {"daytime", "PC", "SP", "auxiliary", "postrace", "handoff"}
+CONDITIONS = "kyoto-meeting-condition-source.yml"
+PHASES = {"daytime", "PC", "SP", "auxiliary", "postrace", "handoff", "conditions"}
 # These are acquisition opportunities inherited from the Nov29 operating
 # schedule, not a date allowlist or a cutoff for any source/research command.
 SLOTS = {
+    # Separate earlier condition opportunities; the existing eight core slots
+    # and evening routes are unchanged. No manual collection time veto.
+    "40 23 * * *": "conditions", "15 3 * * *": "conditions",
     "15 0 * * *": "daytime", "15 1 * * *": "daytime",
     "10 2 * * *": "daytime", "55 2 * * *": "daytime",
     "30 3 * * *": "auxiliary", "30 4 * * *": "auxiliary",
@@ -145,6 +149,8 @@ def trusted_source_handoff(event, repo):
 def request_target(request):
     day,phase,slot=(request[k] for k in ("race_day","phase","slot_id"))
     reservation(day,phase,slot)
+    if phase=="conditions":
+        return CONDITIONS,{"race_day":day,"slot_id":slot,"family":"both"},f"kyoto-conditions:{day}:{slot}:both"
     if phase=="handoff":
         return HANDOFF,{"race_day":day,"slot_id":slot},f"kyoto-handoff:{day}:{slot}"
     return SOURCE,{"race_day":day,"phase":phase,"slot_id":slot},f"kyoto-meeting:{day}:{phase}:{slot}"

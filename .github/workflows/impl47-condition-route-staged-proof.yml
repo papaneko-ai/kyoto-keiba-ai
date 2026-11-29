@@ -1,0 +1,45 @@
+name: E47 staged condition route integration
+on:
+  push:
+    branches: ['integration/impl47-condition-source-routing']
+    paths:
+      - '.github/workflows/**'
+      - 'diagnostics/**'
+      - 'tests/**'
+permissions:
+  contents: read
+jobs:
+  staged-route-proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install --no-deps PyYAML==6.0.2
+      - run: python -m unittest discover -s tests -p test_kyoto_meeting_reservation.py -v
+      - name: Check actual changed workflow contract and immutable source pin
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import yaml
+          from diagnostics import kyoto_meeting_reservation as r
+          def load(f):return yaml.load(Path('.github/workflows',f).read_text(),Loader=yaml.BaseLoader)
+          router=load('kyoto-meeting-reservation.yml');condition=load(r.CONDITIONS)
+          assert {x['cron'] for x in router['on']['schedule']}==set(r.SLOTS)
+          assert set(condition['jobs'])=={'cushion','moisture'}
+          for lane,j in condition['jobs'].items():
+              assert 'needs' not in j
+              assert j['env']['COLLECTOR_SHA']=='d050700fbf07385755039d95de025f5275e9838c'
+              assert j['env']['KYOTO_'+lane.upper()+'_HTTP_APPROVED']=='YES'
+              assert j['env']['KYOTO_'+('moisture' if lane=='cushion' else 'cushion').upper()+'_HTTP_APPROVED']=='NO'
+              assert j['concurrency']['cancel-in-progress']=='false'
+              assert any('diagnostics.kyoto_impl' in st.get('run','') for st in j['steps'])
+          for f in (r.SOURCE,r.HANDOFF):
+              assert all(j['env']['COLLECTOR_SHA']=='d050700fbf07385755039d95de025f5275e9838c' for j in load(f)['jobs'].values())
+          print('STAGED_CONDITION_ROUTE_CONTRACT_OK')
+          PY

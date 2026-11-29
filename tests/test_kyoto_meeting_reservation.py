@@ -15,6 +15,13 @@ class ReservationTests(unittest.TestCase):
         self.assertEqual(r.parse_programme(programme(venue="阪神"),"20270104")["state"],"OTHER_VENUE_ONLY")
         self.assertEqual(r.parse_programme(programme(),"20270105")["state"],"UNKNOWN_MEETING_IDENTITY")
         self.assertEqual(r.parse_programme(b"<h1>error</h1>","20270104")["state"],"UNKNOWN_PROGRAMME_FORMAT")
+    def test_condition_slots_use_japan_meeting_day_and_independent_target(self):
+        request=r.scheduled_reservation("40 23 * * *",datetime(2027,1,3,23,49,tzinfo=timezone.utc))
+        self.assertEqual(request,r.reservation("20270104","conditions","utc-2340"))
+        f,inputs,title=r.request_target(request)
+        self.assertEqual(f,r.CONDITIONS)
+        self.assertEqual(inputs,{"race_day":"20270104","slot_id":"utc-2340","family":"both"})
+        self.assertEqual(title,"kyoto-conditions:20270104:utc-2340:both")
     def test_arbitrary_future_holiday_and_year_rollover(self):
         self.assertEqual(r.calendar_url("20280101"),"https://www.jra.go.jp/keiba/calendar2028/2028/01/0101.html")
         self.assertEqual(r.parse_programme(programme("20281231"),"20281231")["state"],"KYOTO_PLANNED")
