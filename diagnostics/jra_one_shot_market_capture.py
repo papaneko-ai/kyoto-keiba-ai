@@ -614,6 +614,7 @@ def capture(out,*,channel,verified_start_utc,active_runners,now_utc=None,opener=
         result["state"]="SOURCE_FROZEN" if result["pre_race_prices_accepted"] else "MARKETS_FAILED_VALIDATION"
     except Exception as exc:
         result["state"]="CAPTURE_BLOCKED"
+        result["local_transport_failure"]=isolated_market_failure(exc)
         result["reason"]=type(exc).__name__+":"+str(exc)[:230]
     finally:
         result["ended_at_utc"]=datetime.now(timezone.utc).isoformat()
@@ -622,7 +623,7 @@ def capture(out,*,channel,verified_start_utc,active_runners,now_utc=None,opener=
 def capture_hybrid(out, *, primary_channel, verified_start_utc, active_runners,
                    race_spec, authorized_live_http=False, now_utc=None,
                    openers=None, capture_fn=None, expected_named_runners=None,
-                   independent_crosscheck=False,shared_pacer=None,market_primary=None):
+                   independent_crosscheck=False,shared_pacer=None,market_primary=None,sp_resolver=None):
     """Use the existing official PC/SP capturer; try other source once on error.
 
     Source-only diagnostic: never allows wagers, prediction promotion or
@@ -676,6 +677,8 @@ def capture_hybrid(out, *, primary_channel, verified_start_utc, active_runners,
         raise SourceChainError("explicit_boolean_authorization_required")
     if type(independent_crosscheck) is not bool:
         raise SourceChainError("crosscheck_boolean_required")
+    if sp_resolver is not None and (not callable(sp_resolver) or not authorized_live_http or capture_fn is not None or independent_crosscheck or market_primary is not None):
+        raise SourceChainError("lazy_sp_resolver_scope_invalid")
     if openers is not None and (type(openers) is not dict or
                                 set(openers) - {"PC", "SP"}):
         raise SourceChainError("invalid_channel_openers")
@@ -718,6 +721,8 @@ def capture_hybrid(out, *, primary_channel, verified_start_utc, active_runners,
                         accepted=state=="SOURCE_FROZEN",
                         saved_racecard_original=has_saved_original,
                         reason=result.get("reason"),
+                        **({"local_transport_failure":result.get("local_transport_failure") is True,
+                            "navigation_reason":result.get("navigation_reason")} if sp_resolver is not None else {}),
                         market_errors=result.get("market_errors",{}),
                         requested_markets=result.get("requested_markets",list(MARKET_FAMILIES)),
                         receipt_path=str(channel_dir/"receipt.json"))
@@ -768,8 +773,14 @@ def capture_hybrid(out, *, primary_channel, verified_start_utc, active_runners,
     first_reason=(first.get("reason") or "")
     unsafe_primary=any(x in first_reason for x in
                        terminal_conflicts+terminal_transport_conflicts)
+    lazy_sp_eligible=(sp_resolver is not None and other=="SP" and not other_source_available
+        and (first["state"]=="PARTIAL_MARKET_ORIGINALS_CAPTURED"
+             or (first["state"]=="OFFICIAL_MENU_NEEDS_RACE_NAVIGATION" and first.get("navigation_reason") in
+                 (None,"observed_market_navigation_link_missing_or_ambiguous"))
+             or (first["state"]=="CAPTURE_BLOCKED" and (first.get("local_transport_failure") is True
+                 or first_reason=="SourceChainError:odds_navigation_ambiguous_or_missing"))))
     if (not selected and first["state"] in fallback_allowed
-            and not unsafe_primary and other_source_available):
+            and not unsafe_primary and (other_source_available or lazy_sp_eligible)):
         targets=MARKET_FAMILIES
         # Verify original bytes before deciding which market to request on the
         # other channel. A partial receipt flag alone never suppresses a fetch.
@@ -782,7 +793,31 @@ def capture_hybrid(out, *, primary_channel, verified_start_utc, active_runners,
                 if independent.get("cancellation_conflict"):targets=MARKET_FAMILIES
             except (ValueError,KeyError,TypeError,OSError,AttributeError):targets=MARKET_FAMILIES
         route_basis["missing_market_targets"]=list(targets)
-        if targets:
+        if targets and lazy_sp_eligible:
+            try:
+                from dataclasses import replace
+                from diagnostics.kyoto_impl31_sp_saved_roster_audit import exact_mobile_race
+                observed=sp_resolver(spec,verified_start_utc)
+                state=observed.get("state")
+                route_basis["lazy_sp_discovery_state"]=state
+                if state=="VERIFIED_OBSERVED_SP_ANCHOR":
+                    url=observed["url"]
+                    stamp=aware_utc(observed["captured_at_utc"])
+                    current=aware_utc(now_utc) if now_utc else datetime.now(timezone.utc)
+                    cutoff=aware_utc(verified_start_utc)
+                    if (not exact_mobile_race(url,spec.race_day,spec.race_number)
+                        or stamp.astimezone(ZoneInfo("Asia/Tokyo")).strftime("%Y%m%d")!=spec.race_day
+                        or not stamp<=current<cutoff
+                        or not re.fullmatch(r"[0-9a-f]{64}",observed["source_sha256"])
+                        or not re.fullmatch(r"official_sp_discovery_[1-6]\.html",observed["filename"])):
+                        raise SourceChainError("lazy_sp_anchor_evidence_invalid")
+                    spec=replace(spec,sp_racecard_url=url).validate(require_channels=("PC","SP"))
+                    other_source_available=True
+                    route_basis["lazy_sp_anchor"]={k:observed[k] for k in ("source_sha256","captured_at_utc","filename")}
+            except Exception as exc:
+                route_basis["lazy_sp_discovery_state"]="SP_ANCHOR_REPLAY_UNAVAILABLE"
+                route_basis["lazy_sp_error_class"]=type(exc).__name__
+        if targets and other_source_available:
             second=one(other,targets)
             outcomes.append(second)
         else:

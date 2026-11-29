@@ -69,7 +69,7 @@ def run_twelve(root, *, records, authorized_live_http=False, runner=None,
                request_pacer=None,openers=None,claim_client=None,claim_slot=None,
                claim_owner=None,claim_now_epoch=None,claim_clock=None,
                capture_deadline_monotonic=None,monotonic_clock=None,before_race=None,
-               market_primary_by_race=None):
+               market_primary_by_race=None,sp_resolver=None):
     """records: 12 entries indexed 1..12; missing links explicitly None.
 
     Requires a fresh output directory. Every valid record carries an existing
@@ -92,6 +92,8 @@ def run_twelve(root, *, records, authorized_live_http=False, runner=None,
         raise SourceChainError("invalid_before_race_callback")
     if claim_clock is not None and not callable(claim_clock):
         raise SourceChainError("remote_claim_clock_invalid")
+    if sp_resolver is not None and (not callable(sp_resolver) or not authorized_live_http or runner is not None or market_primary_by_race is not None):
+        raise SourceChainError("g06_lazy_sp_resolver_scope_invalid")
     if market_primary_by_race is not None:
         if (not isinstance(market_primary_by_race,dict) or not set(market_primary_by_race)<=set(range(1,13))
                 or claim_client is not None or runner is not None):
@@ -189,7 +191,7 @@ def run_twelve(root, *, records, authorized_live_http=False, runner=None,
                 active_runners=item["active_runners"],race_spec=spec,
                 authorized_live_http=authorized_live_http,
                 expected_named_runners=item["expected_named_runners"],
-                **({"shared_pacer":request_pacer,"openers":openers,**({"market_primary":family_primary} if family_primary is not None else {})} if runner is None else {}))
+                **({"shared_pacer":request_pacer,"openers":openers,**({"market_primary":family_primary} if family_primary is not None else {}),**({"sp_resolver":sp_resolver} if sp_resolver is not None else {})} if runner is None else {}))
             entry["state"]=receipt.get("state","UNKNOWN")
             entry["selected_channel"]=receipt.get("selected_channel")
             if entry["selected_channel"] in ("PC","SP"):
@@ -211,7 +213,7 @@ def run_twelve(root, *, records, authorized_live_http=False, runner=None,
             entry["live_market_recovery_attempts"]=[]
             if authorized_live_http and runner is None and not recovered["both_markets_verified"]:
                 attempts=receipt.get("attempts",[])
-                refusal=any(
+                refusal=receipt.get("route_basis",{}).get("lazy_sp_discovery_state")=="SP_ACCESS_OR_TRANSPORT_STOPPED" or any(
                     any(token in str(a.get("reason") or "").lower()
                         for token in ("401","403","429","redirect_forbidden",
                                       "access_denied","permission","unauthorized","forbidden",

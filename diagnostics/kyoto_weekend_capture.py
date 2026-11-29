@@ -184,11 +184,26 @@ def capture(day: str, channel: str, output: str, *, live: bool,
                         claim_context=active_claims_for_weekend(day) if live else {"enabled":False}
                         claim_options={k:v for k,v in claim_context.items()
                            if k in ("claim_client","claim_slot","claim_owner","claim_now_epoch","claim_clock")}
+                        # Use the existing independent SP discovery only when
+                        # an actual PC race/market gap requires the other path.
+                        # Reuse its originals within this batch; a healthy PC
+                        # path adds no discovery requests.
+                        route_options={}
+                        if live:
+                            from diagnostics.kyoto_g06_sp_bridge import ObservedSPFallback
+                            from diagnostics.kyoto_sp_all12_observed_capture import _SPTransportBoundary
+                            sp_transport=_SPTransportBoundary(opener if opener is not None else build_opener(NoRedirect(),HTTPCookieProcessor(CookieJar())),g06_sealing_reserve_deadline,time.monotonic)
+                            bridge=ObservedSPFallback(root/"sp_discovery",day,sp_transport,pc_pacer,
+                                deadline=g06_sealing_reserve_deadline,clock=time.monotonic)
+                            route_options={"sp_resolver":bridge}
+                            route_options["openers"]={"PC":pc_client,"SP":sp_transport}
+                        else:
+                            route_options["openers"]={"PC":pc_client}
                         markets=run_twelve(g06_root,records=source_inputs,
                             capture_deadline_monotonic=g06_sealing_reserve_deadline,
                             monotonic_clock=time.monotonic,
                             authorized_live_http=live,
-                            request_pacer=pc_pacer,openers={"PC":pc_client},
+                            request_pacer=pc_pacer,**route_options,
                             **claim_options)
                         # Configuration is not evidence of a completed remote lease.
                         out["g06_shared_claim_state"]=(
