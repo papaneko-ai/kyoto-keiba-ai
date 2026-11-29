@@ -109,7 +109,7 @@ def parse_result(raw,*,day,race,url,registered):
         return {**result,'quinella':q,'bracket_quinella':b,'reason':'REFUND_CORRECTION_OR_EXCEPTION_REVIEW'}
     return {**result,'state':'RESULT_AND_PAYOUT_PARSED_FINAL_NOT_CERTIFIED','quinella':q,'bracket_quinella':b}
 
-def collect_day(root,*,day,seed_raw,seed_sha256,registered,fetch,clock,not_before_utc,verified_starts=None,seed_origin=HOST,prior_navigation=()):
+def collect_day(root,*,day,seed_raw,seed_sha256,registered,fetch,clock,not_before_utc,verified_starts=None,seed_origin=HOST,prior_navigation=(),family_seeds=None):
     """All 12 slots retained; observed raw pages saved before any parsing.
 
     fetch(method,url,token) returns {raw, captured_at_utc, requested_url, method,
@@ -135,7 +135,11 @@ def collect_day(root,*,day,seed_raw,seed_sha256,registered,fetch,clock,not_befor
         with (root/name).open('xb') as f:f.write(raw)
         report['requests'].append({'file':name,'sha256':sha256(raw).hexdigest(),'bytes':len(raw),'captured_at_utc':stamp,'source_url':url,'method':method,'action_token':token})
         return raw,url
+    # Bind each independent observed entry page; never synthesize a link or
+    # make availability of the other role a prerequisite.
+    family_seeds=family_seeds if isinstance(family_seeds,dict) else {}
     report['navigation_recovery']=[]
+    report['family_seeds']={}
     prior_modes={(p.get('stage'),p.get('mode')) for p in prior_navigation
                  if isinstance(p,dict) and p.get('rule')=='OBSERVED_MODE_01_RECOVERY'
                  and p.get('independent_field_agreement') is True}
@@ -151,7 +155,13 @@ def collect_day(root,*,day,seed_raw,seed_sha256,registered,fetch,clock,not_befor
     try:
         for market,(path,label) in MENU.items():
             try:
-                raw,menu_url=save(market+'_menu.html',one([a for a in observed_actions(seed_raw,path,origin=seed_origin) if a[0]==label]))
+                chosen,origin=family_seeds.get(market,(seed_raw,seed_origin))
+                action=one([a for a in observed_actions(chosen,path,origin=origin) if a[0]==label])
+                if (chosen,origin)!=(seed_raw,seed_origin):
+                    name='postrace_'+market+'_seed.html'
+                    (root/name).write_bytes(chosen)
+                    report['family_seeds'][market]={'file':name,'sha256':sha256(chosen).hexdigest(),'bytes':len(chosen),'origin':origin}
+                raw,menu_url=save(market+'_menu.html',action)
                 action,key=selected(raw,market+'_meeting',origin='https://'+urlsplit(menu_url).netloc)
                 meeting,meeting_url=save(market+'_meeting.html',action)
                 report[market+'_meeting_state']='ORIGINAL_OBSERVED_NOT_FINAL_PROOF'

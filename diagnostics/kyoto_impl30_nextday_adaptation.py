@@ -263,62 +263,72 @@ def recover_signed_history(day,*,repo,collector_sha,key,api,download,deadline,mo
     producer revision are rechecked before applying a known bounded mode.
     Incomplete artifact listing or one bad candidate cannot cancel capture.
     """
-    candidates={};seen=set();page=1
+    def try_page(candidates,conflicts):
+        for source,rid in sorted(candidates,reverse=True):
+            if monotonic()>=deadline:break
+            if (source,rid) in conflicts:continue
+            try:
+                run=api(f"repos/{repo}/actions/runs/{rid}")
+                if (run.get("id")!=rid or run.get("head_repository",{}).get("full_name")!=repo
+                    or run.get("head_branch")!="main" or run.get("status")!="completed"
+                    or run.get("event") not in ("schedule","workflow_dispatch")
+                    or not str(run.get("path","")).split("@",1)[0].startswith(".github/workflows/")):continue
+                # Actions success is not the source success criterion. A completed
+                # failed run can still have a genuinely authenticated handoff.
+                name=f"kyoto-handoff-{rid}-{source}"
+                with tempfile.TemporaryDirectory(prefix="kyoto_meeting_policy_") as tmp:
+                    download(rid,name,tmp)
+                    def read(n):
+                        p=Path(tmp)/n
+                        if p.is_symlink() or not p.is_file() or not 0<p.stat().st_size<=5_000_000:
+                            raise ValueError("invalid_policy_artifact_file")
+                        return json.loads(p.read_text(encoding="utf8"))
+                    report=read("report.json");doc=read("nextday_policy.json")
+                    source_day,target_day=policy_days(report)
+                    if source_day!=source or target_day not in (day,None):continue
+                    if target_day is None and report.get("schema")!="kyoto_meeting_handoff.v1":continue
+                    signer=doc.get("body",{}).get("collector_sha")
+                    if not isinstance(signer,str) or not re.fullmatch(r"[a-f0-9]{40}",signer):continue
+                    # The signer is the currently trusted collector or the exact
+                    # authenticated main workflow revision, never a fetched code
+                    # instruction. The old pinned pair is handled by legacy replay.
+                    if not approved_handoff_signer(run,signer,collector_sha,repo,api):continue
+                    mode=accept(doc,report,repo=repo,run_id=rid,collector_sha=signer,key=key)
+                    if mode=="BASELINE" and doc["body"]["decision"].get("reason") in {"SOURCE_INDEX_INCOMPLETE","RACE_DENOMINATOR_UNVERIFIED","COVERAGE_COUNTS_DISAGREE"}:
+                        continue
+                    prefix="AUTHENTICATED_REUSABLE_HANDOFF_" if target_day is None else "AUTHENTICATED_MEETING_HANDOFF_"
+                    return mode,prefix+str(rid)
+            except Exception:continue
+        return None
+    tried=set();page=1
     while monotonic()<deadline:
         try:
             index=api(f"repos/{repo}/actions/artifacts?per_page=100&page={page}")
             rows=index["artifacts"]
             if not isinstance(rows,list):break
         except Exception:break
+        candidates={};conflicts=set()
         for a in rows:
             if not isinstance(a,dict) or a.get("expired") is not False:continue
             m=re.fullmatch(r"kyoto-handoff-([1-9][0-9]*)-([0-9]{8})",str(a.get("name","")))
             if not m:continue
             rid,source=int(m[1]),m[2]
             if not valid_meeting_day(source) or source>=day:continue
-            wid=a.get("workflow_run")
-            if not isinstance(wid,dict) or wid.get("id")!=rid:continue
-            k=(source,rid)
-            if k in candidates and candidates[k]!=a.get("id"):seen.add(k)
-            candidates[k]=a.get("id")
+            wid=a.get("workflow_run");aid=a.get("id")
+            if not isinstance(wid,dict) or wid.get("id")!=rid or type(aid) is not int or aid<=0:continue
+            key_id=(source,rid)
+            if key_id in tried:continue
+            if key_id in candidates and candidates[key_id]!=aid:conflicts.add(key_id)
+            candidates[key_id]=aid
+        # A verified bounded policy is useful without a complete repository
+        # inventory. Newest discovered source within this page takes priority;
+        # no global newest/completeness claim. Do not spend the capture window
+        # listing unrelated archives before opening an available handoff.
+        decision=try_page(candidates,conflicts)
+        if decision is not None:return decision
+        tried.update(candidates)
         if len(rows)<100 or page*100>=index.get("total_count",page*100):break
-        # Bounded by the shared actual wall-clock deadline, not a day whitelist.
         page+=1
-    for source,rid in sorted(candidates,reverse=True):
-        if monotonic()>=deadline:break
-        if (source,rid) in seen:continue
-        try:
-            run=api(f"repos/{repo}/actions/runs/{rid}")
-            if (run.get("id")!=rid or run.get("head_repository",{}).get("full_name")!=repo
-                or run.get("head_branch")!="main" or run.get("status")!="completed"
-                or run.get("event") not in ("schedule","workflow_dispatch")
-                or not str(run.get("path","")).split("@",1)[0].startswith(".github/workflows/")):continue
-            # Actions success is not the source success criterion. A completed
-            # failed run can still have a genuinely authenticated handoff.
-            name=f"kyoto-handoff-{rid}-{source}"
-            with tempfile.TemporaryDirectory(prefix="kyoto_meeting_policy_") as tmp:
-                download(rid,name,tmp)
-                def read(n):
-                    p=Path(tmp)/n
-                    if p.is_symlink() or not p.is_file() or not 0<p.stat().st_size<=5_000_000:
-                        raise ValueError("invalid_policy_artifact_file")
-                    return json.loads(p.read_text(encoding="utf8"))
-                report=read("report.json");doc=read("nextday_policy.json")
-                source_day,target_day=policy_days(report)
-                if source_day!=source or target_day not in (day,None):continue
-                if target_day is None and report.get("schema")!="kyoto_meeting_handoff.v1":continue
-                signer=doc.get("body",{}).get("collector_sha")
-                if not isinstance(signer,str) or not re.fullmatch(r"[a-f0-9]{40}",signer):continue
-                # The signer is the currently trusted collector or the exact
-                # authenticated main workflow revision, never a fetched code
-                # instruction. The old pinned pair is handled by legacy replay.
-                if not approved_handoff_signer(run,signer,collector_sha,repo,api):continue
-                mode=accept(doc,report,repo=repo,run_id=rid,collector_sha=signer,key=key)
-                if mode=="BASELINE" and doc["body"]["decision"].get("reason") in {"SOURCE_INDEX_INCOMPLETE","RACE_DENOMINATOR_UNVERIFIED","COVERAGE_COUNTS_DISAGREE"}:
-                    continue
-                prefix="AUTHENTICATED_REUSABLE_HANDOFF_" if target_day is None else "AUTHENTICATED_MEETING_HANDOFF_"
-                return mode,prefix+str(rid)
-        except Exception:continue
     return "BASELINE","NO_AUTHENTICATED_TARGET_HANDOFF"
 
 def recover(day,*,repo,collector_sha,key,monotonic=time.monotonic):

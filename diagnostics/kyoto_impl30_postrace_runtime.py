@@ -32,6 +32,11 @@ def observed_menu_roles(raw,origin):
         except (ValueError,TypeError,KeyError,UnicodeError):continue
     return roles
 
+def retain_role_seeds(seeds,raw,origin,*,prefer=False):
+    if seeds is None:return
+    for role in sorted(observed_menu_roles(raw,origin)):
+        if prefer or role not in seeds:seeds[role]=(raw,origin)
+
 def result_roster_sources(root,day):
     """Use the existing independent racecard proof, without G06 sales-time input."""
     root=Path(root)
@@ -46,7 +51,7 @@ def result_roster_sources(root,day):
         named=tuple((h['number'],h['frame'],h['name']) for h in item['runners'])
         yield race,named,start,raw,'https://'+u.netloc
 
-def auxiliary_inputs(day,repo,key,*,api=None,download=None,monotonic=time.monotonic):
+def auxiliary_inputs(day,repo,key,*,api=None,download=None,monotonic=time.monotonic,role_seeds=None):
     """Re-use independently authenticated afternoon cards, without source HTTP.
 
     Verified PRESTART G03 originals from historical or generic auxiliary
@@ -83,6 +88,7 @@ def auxiliary_inputs(day,repo,key,*,api=None,download=None,monotonic=time.monoto
                     receipt=json.loads((raw/'receipt.json').read_text())
                     if receipt.get('day')!=day or receipt.get('schema')!='kyoto_impl30_auxiliary_refresh.v1':raise ValueError('auxiliary_identity')
                     for race,named,start,original,origin in result_roster_sources(raw,day):
+                        retain_role_seeds(role_seeds,original,origin)
                         if seed is None and observed_menu_roles(original,origin)==set(MENU):
                             seed=original;seed_origin=origin
                         if race in conflicts:continue
@@ -94,7 +100,7 @@ def auxiliary_inputs(day,repo,key,*,api=None,download=None,monotonic=time.monoto
             if monotonic()>=end:break
     except Exception as exc:errors.append({'error_class':type(exc).__name__})
     return found,seed,{'examined_runs':rows,'conflicting_races':sorted(conflicts),'errors':errors,'deadline_exhausted':monotonic()>=end,'seed_origin':seed_origin}
-def recover_inputs(day,repo,key,*,include_coverage=False,allow_missing_seed=False,return_coverage_slots=False):
+def recover_inputs(day,repo,key,*,include_coverage=False,allow_missing_seed=False,return_coverage_slots=False,role_seeds=None):
     if not valid_meeting_day(day) or not re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+',repo):raise ValueError('bad_day_or_repository')
     roster={r:None for r in range(1,13)};starts={};seed=None;seed_origin=None;sources={};rejected=[];conflicts=set()
     coverage_slots=[];coverage_errors=[]
@@ -116,6 +122,7 @@ def recover_inputs(day,repo,key,*,include_coverage=False,allow_missing_seed=Fals
                     except Exception as exc:
                         coverage_errors.append({"run_id":rid,"error_class":type(exc).__name__})
                 for race,named,start,original,origin in result_roster_sources(raw,day):
+                    retain_role_seeds(role_seeds,original,origin)
                     if race in conflicts:continue
                     if roster[race] is not None and (roster[race]!=named or starts[race]!=start):
                         conflicts.add(race);roster[race]=None;starts.pop(race,None);sources.pop(str(race),None);continue
@@ -125,9 +132,9 @@ def recover_inputs(day,repo,key,*,include_coverage=False,allow_missing_seed=Fals
                         seed=original;seed_origin=origin
         except Exception as exc:rejected.append({'run_id':rid,'error_class':type(exc).__name__})
     aux_proof={'attempted':False}
-    if seed is None or len(starts)<12:
+    if seed is None or len(starts)<12 or (role_seeds is not None and set(role_seeds)!=set(MENU)):
         try:
-            found,aux_seed,aux_proof=auxiliary_inputs(day,repo,key)
+            found,aux_seed,aux_proof=auxiliary_inputs(day,repo,key,**({'role_seeds':role_seeds} if role_seeds is not None else {}))
         except Exception as exc:
             found,aux_seed,aux_proof={},None,{'errors':[{'error_class':type(exc).__name__}]}
         aux_proof['attempted']=True
@@ -210,8 +217,9 @@ def main():
     with tempfile.TemporaryDirectory(prefix='kyoto_postrace_runtime_') as tmp:
         raw=Path(tmp)/'raw'
         try:
+            role_seeds={}
             try:
-                roster,starts,seed,proof=recover_inputs(day,repo,key,include_coverage=True,allow_missing_seed=True)
+                roster,starts,seed,proof=recover_inputs(day,repo,key,include_coverage=True,allow_missing_seed=True,role_seeds=role_seeds)
             except Exception as exc:
                 roster,starts,seed={n:None for n in range(1,13)},{},None
                 proof={'independent_input_recovery_error':type(exc).__name__}
@@ -221,13 +229,15 @@ def main():
             # are alternate origins. Choose by observed navigation roles,
             # not meeting date or a guessed hostname.
             seed_origin=proof.get('seed_origin')
-            archived_roles=observed_menu_roles(seed,seed_origin)
+            retain_role_seeds(role_seeds,seed,seed_origin)
+            archived_roles=set(role_seeds)
             public_original=None
             try:
                 observed=fetch('GET',PC_HOME,None)
                 public_original=observed['raw']
                 public_origin='https://www.jra.go.jp'
                 public_roles=observed_menu_roles(public_original,public_origin)
+                retain_role_seeds(role_seeds,public_original,public_origin,prefer=True)
                 proof['public_seed']={k:observed[k] for k in ('captured_at_utc','requested_url','method')}
                 proof['public_seed']['sha256']=sha256(public_original).hexdigest()
                 if seed is None or len(public_roles)>=len(archived_roles):
@@ -235,11 +245,14 @@ def main():
             except Exception as exc:
                 proof['public_seed_error']=type(exc).__name__
                 if not archived_roles:raise
+            if seed is None and role_seeds:
+                seed,seed_origin=role_seeds[sorted(role_seeds)[0]]
+            proof['selected_role_seeds']={role:{'sha256':sha256(raw).hexdigest(),'origin':origin} for role,(raw,origin) in sorted(role_seeds.items())}
             if seed_origin not in ('https://jra.jp','https://www.jra.go.jp'):
                 raise ValueError('source_seed_origin_unestablished')
             report=collect_day(raw,day=day,seed_raw=seed,seed_sha256=sha256(seed).hexdigest(),
                 registered=roster,verified_starts=starts,fetch=fetch,seed_origin=seed_origin,
-                clock=lambda:datetime.now(timezone.utc).isoformat(),not_before_utc=cutoff.isoformat())
+                clock=lambda:datetime.now(timezone.utc).isoformat(),not_before_utc=cutoff.isoformat(),family_seeds=role_seeds)
             (raw/'postrace_input_proof.json').write_text(json.dumps(proof,sort_keys=True,ensure_ascii=False),encoding='utf8')
             (raw/'postrace_seed.html').write_bytes(seed)
             if public_original is not None and public_original!=seed:

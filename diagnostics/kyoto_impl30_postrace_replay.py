@@ -49,7 +49,16 @@ def reopen_navigation(root,day,*,only_results=False):
         if menu_name not in by:
             if meeting_name in by:raise FinalEvidenceRejected('orphan_meeting')
             missing.extend([menu_name,meeting_name]);continue
-        candidates=[z for z in observed_actions(seed,path,origin=receipt.get('seed_origin','https://jra.jp')) if z[0]==label]
+        role_seed=seed;origin=receipt.get('seed_origin','https://jra.jp')
+        alternate=receipt.get('family_seeds',{}).get(market)
+        if alternate is not None:
+            name='postrace_'+market+'_seed.html'
+            if not isinstance(alternate,dict) or alternate.get('file')!=name:raise FinalEvidenceRejected('role_seed_identity')
+            role_seed=read(name);origin=alternate.get('origin')
+            if alternate.get('sha256')!=sha256(role_seed).hexdigest() or alternate.get('bytes')!=len(role_seed):
+                raise FinalEvidenceRejected('role_seed_original_mismatch')
+        elif (root/('postrace_'+market+'_seed.html')).exists():raise FinalEvidenceRejected('unbound_role_seed_original')
+        candidates=[z for z in observed_actions(role_seed,path,origin=origin) if z[0]==label]
         if len(candidates)!=1:raise FinalEvidenceRejected('saved_menu_action_ambiguous')
         menu,mm=bound(menu_name,candidates[0]);pages[menu_name]=(menu,mm)
         try:action,proof=select_navigation(menu,day,market+'_meeting',origin='https://'+urlsplit(mm['source_url']).netloc)
