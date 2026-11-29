@@ -545,7 +545,8 @@ class DayItemRepairTests(unittest.TestCase):
    self.assertTrue(any(m["family"]==f for m in row["missing"]))
    c["counts"][f]["expected"]-=1
   row["missing"]=[m for m in row["missing"] if m["family"] not in fields]
-  row["market_not_applicable"]=[{"family":f,"reason":"OFFICIAL_NONSALE_EXPLICIT_BOTH_SECTIONS","evidence":[{"state":"NONSALE","run_id":19}]} for f in fields]
+  from diagnostics.kyoto_market_applicability import NEG
+  row["market_not_applicable"]=[{"family":f,"reason":"OFFICIAL_NONSALE_EXPLICIT_BOTH_SECTIONS","evidence":[{"state":NEG,"run_id":19,"artifact_id":20,"archive_sha256":"b"*64,"pdf_sha256":"c"*64}]} for f in fields]
   report=self.report(c);before=copy.deepcopy(report)
   result=build(report)
   self.assertEqual(report,before)
@@ -558,7 +559,18 @@ class DayItemRepairTests(unittest.TestCase):
   self.assertEqual((comparison["not_applicable"],comparison["compensated"],comparison["remaining"]),(4,2,0))
   self.assertEqual(result,build(report))
   bad=copy.deepcopy(report);bad["coverage"]["races"][0]["weight_not_applicable"][0]["evidence"]["sha256"]="f"*64
-  with self.assertRaisesRegex(ValueError,"cancellation_applicability_card_binding"):build(bad)
+  bad_result=build(bad)
+  self.assertEqual(len(bad_result["rejected_applicability_rows"]),1)
+  self.assertEqual(bad_result["rejected_applicability_rows"][0]["error"],"cancellation_applicability_card_binding")
+  self.assertEqual(len(bad_result["applicability_rows"]),3)
+  self.assertEqual(bad_result["verified_bound_cells"],result["verified_bound_cells"])
+  self.assertTrue(any(x["race"]==1 and x["family"]=="body_weight_kg" and x["state"]=="APPLICABILITY_EVIDENCE_UNESTABLISHED" for x in bad_result["repair_rows"]))
+  self.assertEqual(compare_slot(bad_result,slot)["remaining"],1)
+  wrong=copy.deepcopy(report);wrong["coverage"]["races"][0]["market_not_applicable"][0]["evidence"][0]["state"]="SOURCE_UNAVAILABLE"
+  wrong_result=build(wrong)
+  self.assertEqual(len(wrong_result["rejected_applicability_rows"]),1)
+  self.assertEqual(wrong_result["verified_bound_cells"],result["verified_bound_cells"])
+  self.assertEqual(compare_slot(wrong_result,slot)["remaining"],1)
  def test_unknown_denominator_and_not_due_postrace_not_failure(self):
   from diagnostics.kyoto_day_item_repair_worklist import build
   d=data();d["races"]["1"]={"state":"ROSTER_OR_START_UNPROVED"}
