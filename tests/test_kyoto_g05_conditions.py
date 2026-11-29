@@ -155,4 +155,22 @@ class G05Tests(unittest.TestCase):
         self.assertEqual(_race_fields(conflict)['turf_going'],'不良')
         self.assertIsNone(_race_fields(raw([('1',current),('2',second)],going='芝：未発表'))['turf_going'])
 
+    def test_real_pc_condition_caption_value_structure_and_independence(self):
+        from diagnostics.kyoto_g05_conditions import _race_fields
+        def item(label,value,css="other"):
+            return f'<li class="{css}"><span class="inner"><span class="cap">{label}</span><span class="txt">{value}</span></span></li>'
+        def raw(*items,tail="",encoding="cp932"):
+            return ('<div class="cell baba"><ul>'+''.join(items)+'</ul></div>'+tail).encode(encoding)
+        wx=item("天候","晴","weather");dirt=item("ダート","稍重","durt");turf=item("芝","良","turf")
+        historical='<table><tr><td class="past"><div class="cell baba"><ul>'+item("芝","不良")+'</ul></div></td></tr></table>'
+        self.assertEqual(_race_fields(raw(wx,dirt,tail=historical)),{"weather":"晴","turf_going":None,"dirt_going":"稍重"})
+        self.assertEqual(_race_fields(raw(dirt,turf,wx,encoding="utf8")),{"weather":"晴","turf_going":"良","dirt_going":"稍重"})
+        self.assertEqual(_race_fields(raw(wx,dirt,turf,item("芝","重"))),{"weather":"晴","turf_going":None,"dirt_going":"稍重"})
+        self.assertEqual(_race_fields(raw(wx,item("ダート","未発表"),turf)),{"weather":"晴","turf_going":"良","dirt_going":None})
+        broken=item("芝","良").replace('class="txt"','class="unrelated"')
+        self.assertEqual(_race_fields(raw(wx,broken,dirt)),{"weather":"晴","turf_going":None,"dirt_going":"稍重"})
+        self.assertEqual(_race_fields(raw(wx,turf,dirt,tail='<section class="race-condition">芝：不良</section>')),{"weather":"晴","turf_going":None,"dirt_going":"稍重"})
+        self.assertEqual(_race_fields(raw(wx,turf,turf,dirt)),{"weather":"晴","turf_going":"良","dirt_going":"稍重"})
+        self.assertEqual(_race_fields(('<div class="record_unit">'+raw(wx,dirt).decode("cp932")+'</div>').encode("cp932")),{"weather":None,"turf_going":None,"dirt_going":None})
+
 if __name__=="__main__":unittest.main()
