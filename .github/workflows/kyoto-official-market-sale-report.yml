@@ -51,11 +51,12 @@ jobs:
       - name: Prepare PDF extractor without blocking original acquisition
         continue-on-error: true
         run: |
-          if ! command -v pdftotext; then
+          if ! command -v pdftotext || ! test -d /usr/share/poppler/cMap/Adobe-Japan1; then
             sudo timeout 75s apt-get update -qq
-            sudo timeout 75s apt-get install -y --no-install-recommends poppler-utils
+            sudo timeout 75s apt-get install -y --no-install-recommends poppler-utils poppler-data
           fi
           pdftotext -v
+          test -d /usr/share/poppler/cMap/Adobe-Japan1
       - name: Acquire official index and observed report only
         run: |
           test -n "$ARCHIVE_KEY"
