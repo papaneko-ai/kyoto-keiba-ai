@@ -1,0 +1,42 @@
+name: Impl44 evening input independence and source preservation
+on:
+  push:
+    branches: ['proof/impl44-postrace-input-independence-20261129']
+    paths: ['.github/workflows/impl44-postrace-input-independence-proof.yml']
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      PYTHONPATH: .
+      KYOTO_TARGET_DAY: '20261129'
+      KYOTO_POSTRACE_HTTP_APPROVED: 'NO'
+      KYOTO_WEEKEND_HTTP_APPROVED: 'NO'
+      KYOTO_AUX_HTTP_APPROVED: 'NO'
+      KYOTO_CUSHION_HTTP_APPROVED: 'NO'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: '39d701543667b6d4bbef249a32997f99bf729980'
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11.18'
+      - name: Install exact existing dependencies
+        run: python -m pip install --no-deps beautifulsoup4==4.15.0 soupsieve==4.1.3 typing-extensions==4.16.0 cryptography==46.0.7 cffi==2.1.1 pycparser==3.12
+      - name: Verify local recovery, refusal boundary and authenticated partial archive
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '39d701543667b6d4bbef249a32997f99bf729980'
+          mkdir -p proof
+          python -m unittest -v tests.test_kyoto_impl30_postrace_runtime tests.test_kyoto_impl30_postrace_day 2>&1 | tee proof/tests.txt
+          printf '%s\n' 'EXACT_SOURCE=39d701543667b6d4bbef249a32997f99bf729980' 'OFFLINE_FIXTURE_ONLY=TRUE' 'SOURCE_HTTP=0' > proof/scope.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: impl44-postrace-input-proof
+          path: proof/
+          if-no-files-found: error
+          retention-days: 90
