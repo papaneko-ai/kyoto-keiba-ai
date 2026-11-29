@@ -142,4 +142,28 @@ class SPUnion(unittest.TestCase):
                 only=combine(DAY,[],sp_slots=[independent()])
                 self.assertEqual(only["totals"]["racecards"],1)
                 self.assertEqual(only["totals"]["paired_same_slot_races"],0)
+
+    def test_explicit_disabled_market_vs_missing_link_and_registered_frames(self):
+        from diagnostics.kyoto_impl39_sp_market_union import market_sale_observation
+        from datetime import datetime
+        from unittest.mock import patch
+        when=datetime.fromisoformat(STAMP.replace("Z","+00:00"))
+        named=tuple((n,n,"Horse"+str(n)) for n in range(1,9))
+        card=('<table>'+''.join(f'<tr><td class="uban">{n}</td></tr>' for n in range(1,9))+'</table>').encode()
+        menu=b"fixture current official menu"
+        pc={"named_roster_digest":digest(named),"roster_digest":"a"*64,"start_utc":START}
+        states={"quinella":"OBSERVED","bracket_quinella":"SOURCE_DISABLED"}
+        def read(card=card,named=named,states=states,matched=True,phase="CURRENT"):
+            with patch("diagnostics.jra_odds_phase.source_odds_phase",return_value=phase):
+                return market_sale_observation(card,menu,day=DAY,number=9,named=named,pc=pc,card_sha=sha256(card).hexdigest(),card_time=when,menu_time=when,links={"market_link_states":states},pc_matched=matched)
+        good=read()
+        self.assertTrue(good["bracket_current_nonoffer_supported"])
+        self.assertFalse(good["sale_opening_snapshot_independently_proved"])
+        self.assertEqual(good,read())
+        self.assertFalse(read(states={**states,"bracket_quinella":"NO_VERIFIED_LINK"})["bracket_current_nonoffer_supported"])
+        self.assertFalse(read(states={**states,"bracket_quinella":"OBSERVED"})["bracket_current_nonoffer_supported"])
+        self.assertFalse(read(named=(*named[:7],(8,7,"Horse8")))["bracket_current_nonoffer_supported"])
+        self.assertFalse(read(card=card.replace(b'>8<',b'>'+ "取消".encode("cp932")+b'<'))["bracket_current_nonoffer_supported"])
+        self.assertFalse(read(matched=False)["bracket_current_nonoffer_supported"])
+        self.assertIsNone(read(phase="FINAL"))
 if __name__=="__main__":unittest.main()

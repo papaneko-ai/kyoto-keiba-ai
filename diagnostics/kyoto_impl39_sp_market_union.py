@@ -84,9 +84,41 @@ def card_track(raw,sha,stamp):
         pass
     return result
 
+def market_sale_observation(card,menu,*,day,number,named,pc,card_sha,card_time,menu_time,links,pc_matched):
+    """Positive official menu evidence, not mere missing odds links."""
+    from bs4 import BeautifulSoup
+    from diagnostics.jra_odds_phase import source_odds_phase
+    if source_odds_phase(menu)!="CURRENT":return None
+    states=links.get("market_link_states",{})
+    if set(states)!=set(MARKETS):return None
+    frames=[f for _,f,_ in named]
+    try:text=card.decode("utf8")
+    except UnicodeDecodeError:text=card.decode("cp932")
+    table=BeautifulSoup(text,"html.parser").find("table")
+    numbers=[]
+    if table is not None:
+        for tr in table.select("tr"):
+            cells=[c for c in tr.find_all("td",recursive=False) if "uban" in c.get("class",[])]
+            if not cells:continue
+            v=cells[0].get_text(" ",strip=True)
+            if len(cells)!=1 or not v.isascii() or not v.isdigit():numbers=[];break
+            numbers.append(int(v))
+    explicit=(numbers==list(range(1,len(named)+1)))
+    rule=bool(pc_matched and explicit and 2<=len(named)<=8 and len(set(frames))==len(named)
+              and all(type(f) is int and 1<=f<=8 for f in frames))
+    return {"schema":"kyoto_market_sale_observation.v1","day":day,"race":number,
+            "named_roster_digest":pc["named_roster_digest"],"roster_digest":pc["roster_digest"],
+            "start_utc":pc["start_utc"],"registered_horses":len(named),"registered_frames":frames,
+            "pc_named_roster_matched":bool(pc_matched),"explicit_registered_numbers":explicit,
+            "card_sha256":card_sha,"card_utc":card_time.isoformat(),
+            "menu_sha256":sha256(menu).hexdigest(),"menu_utc":menu_time.isoformat(),
+            "market_phase":"CURRENT","market_link_states":states,
+            "bracket_current_nonoffer_supported":bool(rule and states["bracket_quinella"]=="SOURCE_DISABLED" and states["quinella"]=="OBSERVED"),
+            "sale_opening_snapshot_independently_proved":False}
+
 def assess(root,day,run_id,post,rosters,pc_context):
     root=Path(root)
-    out={"day":day,"run_id":str(run_id),"races":{},"network_requests":0}
+    out={"day":day,"run_id":str(run_id),"races":{},"network_requests":0,"market_sale_observations":{}}
     if day!="20261129" or post.get("day")!=day or post.get("channel")!="SP":return out
     verified={x["filename"]:x for x in post.get("source_rows",[])}
     for n in map(str,range(1,13)):
@@ -171,6 +203,12 @@ def assess(root,day,run_id,post,rosters,pc_context):
             if not _html_race_identity(menu,day,"京都",number):continue
             links=find_market_links(menu,expected_race_day=day,expected_race_number=number,expected_host=host,allow_partial=day=="20261129")
             if links["source_final_odds_detected"]:continue
+            # Reuse the exact SHA/UTC/identity/navigation-checked menu.
+            try:
+                observation=market_sale_observation(card,menu,day=day,number=number,named=named,pc=pc,
+                    card_sha=card_sha,card_time=card_time,menu_time=menu_time,links=links,pc_matched=standalone is None)
+                if observation is not None:out["market_sale_observations"][n]=observation
+            except (ValueError,TypeError,KeyError,AttributeError,IndexError):pass
             row={**{k:pc[k] for k in ("roster_digest","named_roster_digest","start_utc")},"track":track,"markets":{},"paired_same_slot":False}
             for market in MARKETS:
                 try:
