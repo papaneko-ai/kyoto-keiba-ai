@@ -43,9 +43,9 @@ class PlanningOriginals(unittest.TestCase):
         day="20270104";stamp="2027-01-04T00:00:00Z";now=datetime(2027,1,4,0,1,tzinfo=timezone.utc)
         with tempfile.TemporaryDirectory() as tmp:
             home=Path(tmp);root=home/"pc";root.mkdir()
-            result=acquire_all(day=day,root=home/"g03",meeting_raw=meeting().replace(DAY.encode(),day.encode()),meeting_url=PARENT,
+            result=acquire_all(day=day,root=home/"g03",meeting_raw=meeting().replace(b"pw01dde01082026",b"pw01dde01082027").replace(DAY.encode(),day.encode()),meeting_url=PARENT,
                 fetch=lambda url:card(count=3,race=source_race(url),day=day),captured_at_utc=lambda:stamp,allowed=True)
-            self.assertTrue(result["complete"])
+            self.assertTrue(result["complete"],{k:v.get("state") for k,v in result["races"].items()})
             for f in (home/"g03").iterdir():f.rename(root/("g03_"+f.name))
             shutil.copyfile(root/"g03_official_meeting.html",root/"official_meeting.html")
             (root/"g03_receipt.json").write_text(json.dumps(result))
