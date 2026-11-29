@@ -43,6 +43,11 @@ FILES.add("g06_source_bundle.tar.gz")
 FILES |= {"results_menu.html","results_meeting.html","payout_menu.html","payout_meeting.html",
           "postrace_input_proof.json","postrace_seed.html","postrace_revision_history.json"}
 FILES |= {f"r{race:02d}_result.html" for race in range(1,13)}
+# Separate historical final odds lane: exact flat archive member allowlist.
+FILES |= {f"r{race:02d}_final_{name}" for race in range(1,13) for name in (
+    "result_seed.html","odds_menu.html","odds_navigation_1.html","odds_navigation_2.html",
+    "quinella.html","bracket_quinella.html","receipt.json")}
+
 FILES |= {"g05_official_kyoto_track.html","g05_track_receipt.json"}
 FILES |= {f"g04_profile_r{race:02d}_h{horse:02d}.html"
           for race in range(1,13) for horse in range(1,19)}
