@@ -841,3 +841,10 @@
 ## 142. E43-ROSTER-04 PR #200 本番反映・独立照合完了
 - PR#200 HEAD6b7d9bf51b26d4d2cf80a360787b546f8c3b8736、配備CI6/6成功（46219196341,46219196486,46219196356,46219196329,46219196399,46219196327）。merge済み、本番main af68fb6a4022f5eda6e543b6efc5611b82b51cd5、tree40620632c00b1cdb0f4aa4be6788fb9964af6b0d は検証済み配備treeと完全一致。parents24f0bf26fd05dd2801bc7970df86cadfc62e486b/6b7d9bf51b26d4d2cf80a360787b546f8c3b8736。observer/aux/handoff/selectorのcollector bf0504b524291915627ab0998218ce2f5a9e2188へのpinを独立GETで照合。固定予約・通信・Secrets/Turso・独立夜間reader不変。
 - 次の最優先は夜間独立readerの同等の原本・項目単位保全、完全取得/補完能力を測る検査装置の改善、実取得原本の確認、自己修正の実際の復旧への接続。今回の成果はロスター競合時の証拠保全と独立項目維持であり、矛盾解消の自動認定や実開催完全取得の証明ではない。固定25正式閉鎖0/25。初回CI起動条件のbranch名不一致は同一候補への正規branchで解決済み、既存ワークフローは変更なし。
+
+
+## 143. E43-NIGHT-01 夜間独立検査の取得・認定分離候補
+- 基準main af68fb6a4022f5eda6e543b6efc5611b82b51cd5 / 日中collector bf0504b524291915627ab0998218ce2f5a9e2188 (#200)。既存夜間独立reader 37a10cec5a2923c0debf608854e2212ae531062c は日中最新のG04/G05/G06、項目独立・矛盾時保全を未反映。両版の共通祖先 fed005c89fcfa940c479538ee983f211598a6640 と全blob差分を比較し、双方変更の同一ファイル0。日中版へ従来夜間の4実装・4試験ファイルを旧blobのまま取り込み、統合reader 40b2b89db9cb86b2ca940d45a4542ca6cc1eeeb5 / tree db9ebf57c5ecdcf79d5e54a250c060884163ac4b を作成。
+- reader preflight 46219494209 / job141210842343 SUCCESS / artifact15293445684 SHA256 dceaa4a115be516769f487f5dee67c3038ee9e57083341c58571f6e2c9a4507b。以前の実払戻検証は不変のreader部品の証拠として再利用、新reader実開催証明ではない。
+- main側のclosure coverage_gaps(): SP馬場項目をPC許可IDだけで拒否、ロスター競合時に独立取得証拠まで欠落扱い。個別のSP原本証跡・ロスター照合で項目だけ認定し、競合時にハッシュ・UTC・元run別証拠を保持、全候補の最早開始以前に結合できた独立馬場のみ計上。結果再解析が初回の認証済み原本で失敗しても別候補へ進む。履歴不完全時の確定認定禁止は維持。
+- 配備PR #201 HEAD f79a90eedc8f09156d522a743b6246626b8218c5 / tree e0412a6ab1c9e88ee910f3c4fc2d8e12d330c4b6。4ファイルのみ（closure本体・試験・日曜独立reader pin・receipt）。独立夜間producer、土曜reader、日中pin、固定予約、Secrets/Turso不変。PR CI確認後にmerge/main独立照合、実原本完全化と固定25の閉鎖は別。今回の修正方針は§135。
