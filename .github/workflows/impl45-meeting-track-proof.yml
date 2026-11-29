@@ -118,6 +118,41 @@ jobs:
           result,ledger=apply(day,checked,reconstructed,slots,sp,allowed=allowed,allowed_sp=allowed_sp)
           assert checked['counts']==baseline
           assert result['counts_before_meeting_track_union']==baseline
+          # Keep exact source-bound derived data, not plaintext originals, even on proof failure.
+          # The preserved ledger allows correction of the adapter without re-opening eight archives.
+          import collections
+          from kyoto_meeting_track_union import _same_day_utc,DIGESTS,sha,utc
+          diag=collections.Counter()
+          sample={}
+          for group in (slots,sp):
+              for slot in group:
+                  diag['slots']+=1
+                  for race,row in slot['races'].items():
+                      diag['rows']+=1
+                      c=row.get('racecard')
+                      if not isinstance(c,dict):diag['no_card']+=1;continue
+                      try:
+                          if not all(sha(row[k]) for k in ('roster_digest','named_roster_digest')):diag['roster_sha']+=1;continue
+                          t=_same_day_utc(c['utc'],day);start=_same_day_utc(row['start_utc'],day)
+                          if not sha(c['sha256']) or not sha(c['value_digest']):diag['card_sha']+=1;continue
+                          if t>=start:diag['poststart']+=1;continue
+                      except Exception as exc:
+                          diag['card_exception:'+type(exc).__name__+':'+str(exc)[:60]]+=1;continue
+                      for field in TRACK:
+                          q=row.get('track',{}).get(field)
+                          if not isinstance(q,dict):diag['no_field:'+field]+=1;continue
+                          try:
+                              if q['sha256']!=c['sha256']:diag['source_sha:'+field]+=1;continue
+                              if _same_day_utc(q['utc'],day)!=t:diag['source_time:'+field]+=1;continue
+                              if q['value_digest'] not in DIGESTS[field]:
+                                  diag['value_digest:'+field]+=1
+                                  sample.setdefault(field,q['value_digest'])
+                                  continue
+                              diag['valid_field:'+field]+=1
+                          except Exception as exc:diag['field_exception:'+type(exc).__name__+':'+str(exc)[:60]]+=1
+          diag_result={'counts':dict(diag),'sample_value_digests':sample,'allowed':allowed,'allowed_sp':allowed_sp,'candidate':'2ff3236e6f8811d08626b02f2bc98e558a7e97d9','sources':sources,'slots':slots,'sp_slots':sp,'reconstructed':reconstructed,'ledger':ledger}
+          (root/'proof/derived_track_slots.json').write_text(json.dumps(diag_result,sort_keys=True,ensure_ascii=False)+'\n')
+          print('MEETING_TRACK_REJECTION_DIAG',json.dumps({'counts':dict(diag),'sample_value_digests':sample,'allowed':allowed,'allowed_sp':allowed_sp},sort_keys=True))
           assert len(ledger['added'])>0,ledger
           assert not ledger['errors']
           assert all(result['counts'][f]==baseline[f] for f in baseline if f not in TRACK)
@@ -144,7 +179,7 @@ jobs:
           print('MEETING_TRACK_PROOF',json.dumps({k:v for k,v in summary.items() if k not in ('originals','proofs')},sort_keys=True))
           PY
       - uses: actions/upload-artifact@v4
-        if: success()
+        if: always()
         with:
           name: impl45-meeting-track-original-proof
           path: proof/
