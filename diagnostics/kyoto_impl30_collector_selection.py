@@ -93,7 +93,7 @@ IMPL43_PHASE_DEPLOYED_RECEIPT={
 }
 
 # Positive official status-field extraction and isolated market selection.
-DEPLOYED_RECEIPT={
+IMPL43_POSITIVE_DEPLOYED_RECEIPT={
     "repo":IMPL43_PHASE_DEPLOYED_RECEIPT["repo"],
     "day":IMPL43_PHASE_DEPLOYED_RECEIPT["day"],
     "baseline":IMPL43_PHASE_DEPLOYED_RECEIPT["baseline"],
@@ -106,6 +106,21 @@ DEPLOYED_RECEIPT={
     "original_replay_run":46215972379,
     "original_replay_job":141200077032,
     "validation_scope":"Authenticated PC8/SP12 actual menu status: current16 and final4; unrelated text/action mutations80/80; R9 individual market retained; four targeted tests and exact preflight; no live target odds certification",
+}
+
+# No-cascade data completion: latest exact candidate and prior original proof.
+DEPLOYED_RECEIPT={
+    "repo":IMPL43_POSITIVE_DEPLOYED_RECEIPT["repo"],
+    "day":IMPL43_POSITIVE_DEPLOYED_RECEIPT["day"],
+    "baseline":IMPL43_POSITIVE_DEPLOYED_RECEIPT["baseline"],
+    "override":"180ab4242d14b36b16c15981e67c3eef3188f02f",
+    "parent_override":IMPL43_POSITIVE_DEPLOYED_RECEIPT["override"],
+    "preflight_run":46218212393,
+    "preflight_job":141206990804,
+    "artifact_id":15292837545,
+    "artifact_sha256":"b7568dca0762bb6788ab20a222163c3e6c49cee4bdfaf82663d794cbb5206c16",
+    "reused_original_replay_run":IMPL43_POSITIVE_DEPLOYED_RECEIPT["original_replay_run"],
+    "validation_scope":"Exact offline source and integration preflight: independent SP discovery pages, optional SP ordering, valid daily slots and recovered market proofs survive injected faults; previous real menu proof reused for unchanged parser; no new live acquisition or formal FMEA risk closure",
 }
 
 # Independently verified evening source and exact original replay.
