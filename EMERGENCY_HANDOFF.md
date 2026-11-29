@@ -824,3 +824,8 @@
 - 同tree event更新HEAD759a4fdd338b824ce070deb8e8308f56a3d7bd2c、配備CI6/6 SUCCESS（46218844489、46218844482、46218844474、46218844484、46218844494、46218844488）。reuse gateの必須見出し欠落は本文追記・event再発行で解消。実装・配備tree変更なし。
 - ユーザー明示指示に基づきmerge完了。main24f0bf26fd05dd2801bc7970df86cadfc62e486b、tree1ff8990dcaa2da22bbb982ad859032ac0ee3a8e2は候補と完全一致。parents 7a880b385ffab8ac3437d41f02a43b1f5db9e381 / 759a4fdd338b824ce070deb8e8308f56a3d7bd2c。独立GETでmain/merge/tree/observer・aux・handoff・selectorの新日曜collector e6a6e209d4bff1d47d91e693c6d80ef920f05304を照合、変更6ファイルのみ。土曜・予約・通信制限・Secrets/Turso参照・外部タイマー・夜間独立reader不変。
 - 次の改修はPC/SPロスター・開始時刻矛盾時の独立原本保持と局所認定、馬場/調教その他未取得項目の補完、夜間readerとの整合、取得結果から原因特定→修正→復旧の自己修正ループ実証、実取得原本による項目完全性評価。正式固定25閉鎖0/25、99未審査面不変、全装置監査完了とは扱わない。旧11:57枠の成功を#199の実開催実証と混同禁止。次回起動runの実行pinおよび原本・項目単位証拠を照合すること。
+
+
+## 140. E43-FIELD-INDEPENDENCE-02 PR #199 本番反映確認
+- 初回配備HEAD855d9e61538fa0029d49a300e461eed507668ee8 は再利用証跡検査でPR本文のUnverified boundary欠落（初期イベント）により不合格。本文を補完し、同一treeの再検査HEAD759a4fdd338b824ce070deb8e8308f56a3d7bd2c、tree1ff8990dcaa2da22bbb982ad859032ac0ee3a8e2、6/6成功（46218844489,46218844482,46218844474,46218844484,46218844494,46218844488）。
+- PR#199 merge済み、main24f0bf26fd05dd2801bc7970df86cadfc62e486b、同一treeおよびobserver・aux・handoff・selectorの候補e6a6e209d4bff1d47d91e693c6d80ef920f05304へのpinを独立GET確認。次はロスター競合時の独立証拠保全。固定25リスク正式閉鎖0、実取得完全性未認定。
