@@ -177,9 +177,18 @@ def main():
         raise ValueError("auxiliary_live_window_or_authorization")
     # Use the latest authenticated morning slot, but do not block live work
     # merely because it was not available. All HTTP still follows fresh links.
-    from diagnostics.kyoto_impl39_aux_gap_recovery import load_prior,RecoveryTransport,repair
+    from diagnostics.kyoto_impl39_aux_gap_recovery import load_prior,RecoveryTransport,repair,empty_prior,REPO
     recovery_enabled=day=="20261129"
-    prior=load_prior(day,repo,key,rid) if recovery_enabled else None
+    prior=None
+    if recovery_enabled:
+        if repo!=REPO or not str(rid).isdigit():raise ValueError("aux_recovery_identity")
+        try:
+            prior=load_prior(day,repo,key,rid)
+        except Exception as exc:
+            # Prior archive access is optional; keep the authorized fresh
+            # racecard/track capture even if that independent path fails.
+            prior=empty_prior()
+            prior["errors"].append({"lane":"prior","error_class":type(exc).__name__})
     starts=prior["starts"] if recovery_enabled else prior_starts(day,repo,key)
     client=build_opener(NoRedirect(),HTTPCookieProcessor(CookieJar()))
     pacer=RequestPacer(min_gap_seconds=2.0)

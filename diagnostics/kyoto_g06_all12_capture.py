@@ -68,7 +68,8 @@ def _verify_saved_channel(folder, *, verified_start_utc):
 def run_twelve(root, *, records, authorized_live_http=False, runner=None,
                request_pacer=None,openers=None,claim_client=None,claim_slot=None,
                claim_owner=None,claim_now_epoch=None,claim_clock=None,
-               capture_deadline_monotonic=None,monotonic_clock=None,before_race=None):
+               capture_deadline_monotonic=None,monotonic_clock=None,before_race=None,
+               market_primary_by_race=None):
     """records: 12 entries indexed 1..12; missing links explicitly None.
 
     Requires a fresh output directory. Every valid record carries an existing
@@ -91,6 +92,10 @@ def run_twelve(root, *, records, authorized_live_http=False, runner=None,
         raise SourceChainError("invalid_before_race_callback")
     if claim_clock is not None and not callable(claim_clock):
         raise SourceChainError("remote_claim_clock_invalid")
+    if market_primary_by_race is not None:
+        if (not isinstance(market_primary_by_race,dict) or not set(market_primary_by_race)<=set(range(1,13))
+                or claim_client is not None or runner is not None):
+            raise SourceChainError("g06_market_primary_scope_invalid")
     if claim_client is not None and (not authorized_live_http or runner is not None):
         raise SourceChainError("remote_claims_live_default_collector_only")
     if claim_client is not None and (
@@ -176,12 +181,15 @@ def run_twelve(root, *, records, authorized_live_http=False, runner=None,
                     results.append(entry)
                     continue
             if before_race is not None:before_race(item)
+            family_primary=(market_primary_by_race or {}).get(race)
+            if family_primary is not None:
+                entry["market_primary"]=dict(family_primary)
             receipt=collector(output,primary_channel=item["primary_channel"],
                 verified_start_utc=item["verified_start_utc"],
                 active_runners=item["active_runners"],race_spec=spec,
                 authorized_live_http=authorized_live_http,
                 expected_named_runners=item["expected_named_runners"],
-                **({"shared_pacer":request_pacer,"openers":openers} if runner is None else {}))
+                **({"shared_pacer":request_pacer,"openers":openers,**({"market_primary":family_primary} if family_primary is not None else {})} if runner is None else {}))
             entry["state"]=receipt.get("state","UNKNOWN")
             entry["selected_channel"]=receipt.get("selected_channel")
             if entry["selected_channel"] in ("PC","SP"):
@@ -223,7 +231,7 @@ def run_twelve(root, *, records, authorized_live_http=False, runner=None,
                         # Decide per missing market, using the exact observed
                         # link and local failure evidence, not blanket PC priority.
                         from diagnostics.kyoto_market_recovery_source_order import recovery_order
-                        order=recovery_order(missing,item["primary_channel"],market_link_proof,attempts)
+                        order=recovery_order(missing,(family_primary or {}).get(missing,item["primary_channel"]),market_link_proof,attempts)
                         entry.setdefault("per_market_source_order",{})[missing]=order
                         for channel in order["channels"]:
                             if capture_deadline_monotonic is not None and budget_clock()>=capture_deadline_monotonic:

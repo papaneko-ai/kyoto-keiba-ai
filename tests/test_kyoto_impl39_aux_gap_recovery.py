@@ -91,6 +91,79 @@ class AuxGap(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             result=capture_hybrid(d,primary_channel="PC",race_spec=bound,verified_start_utc=END,active_runners=row["active_runners"],expected_named_runners=row["expected_named_runners"],authorized_live_http=True,now_utc=STAMP,openers={"PC":t,"SP":t},shared_pacer=t.pacer,capture_fn=stub)
         self.assertEqual(result["selected_channel"],"SP");self.assertEqual(c.calls,[pc,sp]);self.assertEqual(s["requests"],17)
+    def test_archive_budget_interleaves_pc_sp_and_auxiliary(self):
+        from diagnostics.kyoto_impl39_aux_gap_recovery import prior_archive_order
+        observed=[(8,"pc"),(8,"sp"),(7,"pc"),(7,"sp"),(10,"auxiliary"),(9,"auxiliary"),(6,"pc")]
+        order=prior_archive_order(observed)
+        self.assertEqual(order[:3],[(10,"auxiliary"),(8,"pc"),(8,"sp")])
+        self.assertEqual(set(order),set(observed))
+        self.assertEqual(prior_archive_order([]),[])
+
+    def test_market_path_proof_selects_each_family_and_rejects_conflicts(self):
+        from diagnostics.kyoto_impl39_aux_gap_recovery import market_primary_plan
+        import copy
+        day="20261129";pc="https://www.jra.go.jp/JRADB/accessD.html?CNAME=pw01dde01082026050601"+day+"%2FAA"
+        sp="https://app.jra.jp/JRADB/accessD.html?CNAME=sw01dde01082026050601"+day+"%2FAA"
+        spec=ObservedRaceSpec(day,1,"2026-11-29_KYOTO_1R","\u4eac\u90fd",pc,sp,normal_sales_open(date(2026,11,29)).isoformat())
+        records={1:{"race_spec":spec,"verified_start_utc":END,"primary_channel":"PC"}}
+        row={"roster_digest":"a","named_roster_digest":"b","start_utc":END,"horses":{"1":{},"2":{}}}
+        roster={"1":{"runners":[{"number":1},{"number":2}]}}
+        def slot(ch,m,rid):
+            return {"day":day,"run_id":str(rid),"races":{"1":{**row,"markets":{m:{"channel":ch,"cancelled_horses":[],"sha256":"a"*64,"utc":STAMP,"pair_count":1}}}}}
+        prior={"slots":[slot("PC","bracket_quinella",7)],"sp_slots":[slot("SP","quinella",8)]}
+        def plan(p):return market_primary_plan(records,{"1":row},roster,p,day,lambda:STAMP)[1]
+        self.assertEqual(plan(prior)["primary"],{"quinella":"SP","bracket_quinella":"PC"})
+        self.assertFalse(plan(prior)["evidence"]["quinella"]["performance_advantage_proven"])
+        reverse={"slots":[slot("PC","quinella",7)],"sp_slots":[slot("SP","bracket_quinella",8)]}
+        self.assertEqual(plan(reverse)["primary"],{"quinella":"PC","bracket_quinella":"SP"})
+        both={"slots":[slot("PC","quinella",7)],"sp_slots":[slot("SP","quinella",8)]}
+        self.assertEqual(plan(both)["primary"]["quinella"],"PC")
+        self.assertEqual(plan({})["primary"],{"quinella":"PC","bracket_quinella":"PC"})
+        for mutate in (
+            lambda p:p["sp_slots"][0].update(day="20261128"),
+            lambda p:p["sp_slots"][0]["races"]["1"].update(named_roster_digest="conflict"),
+            lambda p:p["sp_slots"][0]["races"]["1"].update(pc_context_state="PC_SP_ROSTER_OR_START_DISAGREEMENT"),
+            lambda p:p["sp_slots"][0]["races"]["1"]["markets"]["quinella"].update(cancelled_horses=[1]),
+            lambda p:p["sp_slots"][0]["races"]["1"]["markets"]["quinella"].update(utc=END),
+            lambda p:p["sp_slots"][0]["races"]["1"]["markets"]["quinella"].update(sha256="bad"),
+        ):
+            bad=copy.deepcopy(prior);mutate(bad)
+            self.assertEqual(plan(bad)["primary"]["quinella"],"PC")
+        self.assertEqual(market_primary_plan(records,{"1":row},roster,prior,day,lambda:END),{})
+        from dataclasses import replace
+        records[1]["race_spec"]=replace(spec,sp_racecard_url="")
+        self.assertEqual(plan(prior)["primary"]["quinella"],"PC")
+
+    def test_live_hybrid_executes_split_and_bidirectional_market_primary(self):
+        from unittest.mock import patch
+        from pathlib import Path
+        day="20261129"
+        pc="https://www.jra.go.jp/JRADB/accessD.html?CNAME=pw01dde01082026050601"+day+"%2FAA"
+        sp="https://app.jra.jp/JRADB/accessD.html?CNAME=sw01dde01082026050601"+day+"%2FAA"
+        spec=ObservedRaceSpec(day,1,"2026-11-29_KYOTO_1R","\u4eac\u90fd",pc,sp,normal_sales_open(date(2026,11,29)).isoformat())
+        for route in ({"quinella":"SP","bracket_quinella":"PC"},{"quinella":"PC","bracket_quinella":"SP"},{"quinella":"SP","bracket_quinella":"SP"},{"quinella":"PC","bracket_quinella":"PC"}):
+            calls=[];proved=set()
+            def capture(out,**kw):
+                channel=kw["channel"];targets=kw["requested_markets"];calls.append((channel,targets))
+                self.assertTrue(all(route[m]==channel for m in targets))
+                proved.update(targets)
+                Path(out).mkdir()
+                (Path(out)/"official_racecard.html").write_bytes(b"fixture")
+                return {"channel":channel,"race_id":spec.race_id,"state":"SOURCE_FROZEN" if len(targets)==2 else "PARTIAL_MARKET_ORIGINALS_CAPTURED","pre_race_prices_accepted":len(targets)==2,"requested_markets":list(targets)}
+            def recovered(*args,**kw):
+                return {"markets":{m:{"state":"VERIFIED" if m in proved else "MISSING"} for m in route}}
+            with tempfile.TemporaryDirectory() as d,patch("diagnostics.jra_one_shot_market_capture.capture",side_effect=capture),patch("diagnostics.kyoto_g06_item_level_recovery.recover_saved_markets",side_effect=recovered):
+                result=capture_hybrid(d,primary_channel="PC",race_spec=spec,verified_start_utc=END,active_runners=((1,1),(2,2)),authorized_live_http=True,now_utc=STAMP,market_primary=route)
+            self.assertEqual(proved,set(route))
+            self.assertEqual(result["route_basis"]["market_primary"],route)
+            self.assertEqual(len(calls),len(set(route.values())))
+        # Global access refusal cannot be evaded merely because another family
+        # had selected the other channel.
+        for code in (401,403,429):
+            with tempfile.TemporaryDirectory() as d,patch("diagnostics.jra_one_shot_market_capture.capture",return_value={"channel":"PC","race_id":spec.race_id,"state":"CAPTURE_BLOCKED","reason":"HTTP Error "+str(code)}) as f:
+                capture_hybrid(d,primary_channel="PC",race_spec=spec,verified_start_utc=END,active_runners=((1,1),(2,2)),authorized_live_http=True,now_utc=STAMP,market_primary={"quinella":"PC","bracket_quinella":"SP"})
+                f.assert_called_once()
+
     def test_exact_prior_pair_skip_and_conflicts(self):
         item={"verified_start_utc":END}
         row={"roster_digest":"a","named_roster_digest":"b","start_utc":END}

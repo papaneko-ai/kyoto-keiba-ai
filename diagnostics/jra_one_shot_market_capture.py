@@ -609,7 +609,7 @@ def capture(out,*,channel,verified_start_utc,active_runners,now_utc=None,opener=
 def capture_hybrid(out, *, primary_channel, verified_start_utc, active_runners,
                    race_spec, authorized_live_http=False, now_utc=None,
                    openers=None, capture_fn=None, expected_named_runners=None,
-                   independent_crosscheck=False,shared_pacer=None):
+                   independent_crosscheck=False,shared_pacer=None,market_primary=None):
     """Use the existing official PC/SP capturer; try other source once on error.
 
     Source-only diagnostic: never allows wagers, prediction promotion or
@@ -639,6 +639,18 @@ def capture_hybrid(out, *, primary_channel, verified_start_utc, active_runners,
                      "sp_end_to_end_gain_pct":measured["sp_end_to_end_gain_pct"]}
     if primary_channel not in ("PC", "SP"):
         raise SourceChainError("invalid_primary_channel")
+    first_targets=None
+    if market_primary is not None:
+        if (not isinstance(market_primary,dict) or set(market_primary)!=set(MARKET_FAMILIES)
+                or any(ch not in ("PC","SP") for ch in market_primary.values())
+                or capture_fn is not None or independent_crosscheck):
+            raise SourceChainError("invalid_market_primary_plan")
+        spec.validate(require_channels=tuple(sorted(set(market_primary.values()))))
+        if primary_channel not in market_primary.values():
+            primary_channel=market_primary[MARKET_FAMILIES[0]]
+        first_targets=tuple(m for m in MARKET_FAMILIES if market_primary[m]==primary_channel)
+        route_basis.update(selection="PER_MARKET_AUTHENTICATED_PATH_PLAN",
+                           market_primary=dict(market_primary),first_requested_markets=list(first_targets))
     # A functioning official channel must not be blocked by the absence
     # of the *other* independently observed link. Validate the usable path
     # first; only attempt fallback after the other official link is known.
@@ -704,7 +716,7 @@ def capture_hybrid(out, *, primary_channel, verified_start_utc, active_runners,
                         saved_racecard_original=has_saved_original,
                         reason=type(exc).__name__+":"+str(exc)[:160],
                         receipt_path=str(channel_dir/"receipt.json"))
-    first=one(primary_channel)
+    first=one(primary_channel,first_targets)
     outcomes.append(first)
     # Do not turn publication/permission/cutoff refusals into a second GET.
     fallback_allowed={"CAPTURE_BLOCKED",

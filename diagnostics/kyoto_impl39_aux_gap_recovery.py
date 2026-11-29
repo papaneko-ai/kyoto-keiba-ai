@@ -26,10 +26,73 @@ INITIAL_SECONDS=180
 TOTAL_SECONDS=300
 RECOVERY_SECONDS=120
 MARKETS=("quinella","bracket_quinella")
+def empty_prior():
+    return {"starts":{},"profiles":{},"slots":[],"errors":[],"sp_links":{},"sp_slots":[]}
+
+def prior_archive_order(observed):
+    """Give every observed lane an opportunity within the existing 45s budget.
+    Latest within each lane; no all-PC-before-SP queue. PC before SP for the
+    same morning run lets the existing independent mobile parser reuse context.
+    """
+    lanes={lane:sorted({rid for rid,ch in observed if ch==lane},reverse=True)
+           for lane in ("pc","sp","auxiliary")}
+    order=sorted(lanes,key=lambda lane:(-(lanes[lane][0] if lanes[lane] else 0),
+                                        ("pc","sp","auxiliary").index(lane)))
+    return [(lanes[lane][i],lane) for i in range(max(map(len,lanes.values()),default=0))
+            for lane in order if i<len(lanes[lane])]
+
+def market_primary_plan(records,current,roster,prior,day,clock):
+    """A proven same-race path can guide a missing market, independently of
+    the other market. No missing archive is treated as a failed source; no
+    source speed/coverage superiority is inferred from unequal observations.
+    The caller supplies revalidated authenticated original observations.
+    """
+    out={}
+    for n,item in records.items():
+        row=current.get(str(n))
+        if item is None or row is None:continue
+        spec=item["race_spec"]
+        incumbent=item["primary_channel"]
+        links={"PC":bool(spec.pc_racecard_url),"SP":bool(spec.sp_racecard_url)}
+        routes={};support={}
+        try:
+            now=_utc(clock());cutoff=_utc(item["verified_start_utc"])
+            if spec.race_day!=day or spec.race_number!=n or now>=cutoff:continue
+            cancelled=sorted(h["number"] for h in roster[str(n)]["runners"] if h.get("cancelled") is True)
+            for market in MARKETS:
+                evidence={"PC":[],"SP":[]}
+                for slot in [*prior.get("slots",[]),*prior.get("sp_slots",[])]:
+                    try:
+                        if slot["day"]!=day or not str(slot["run_id"]).isdigit() or int(slot["run_id"])<=0:continue
+                        old=slot["races"][str(n)]
+                        if old.get("pc_context_state") or any(old.get(k)!=row.get(k) for k in ("named_roster_digest","start_utc")):continue
+                        if old.get("roster_digest")!=row.get("roster_digest") and old.get("numbers")!=sorted(int(x) for x in row["horses"]):continue
+                        m=old["markets"][market];channel=m["channel"]
+                        if channel not in links or not links[channel] or m["cancelled_horses"]!=cancelled:continue
+                        stamp=_utc(m["utc"])
+                        if stamp.strftime("%Y%m%d")!=day or not stamp<cutoff or stamp>now:continue
+                        if not re.fullmatch(r"[0-9a-f]{64}",m["sha256"]) or type(m["pair_count"]) is not int or m["pair_count"]<=0:continue
+                        ev={"run_id":str(slot["run_id"]),"sha256":m["sha256"],"utc":stamp.isoformat()}
+                        if ev not in evidence[channel]:evidence[channel].append(ev)
+                    except (KeyError,ValueError,TypeError,AttributeError,OverflowError):continue
+                known=[c for c in ("PC","SP") if evidence[c]]
+                chosen=known[0] if len(known)==1 else incumbent
+                if not links.get(chosen):
+                    chosen=next((c for c in ("PC","SP") if links[c]),None)
+                if chosen is None:break
+                routes[market]=chosen
+                support[market]={"channel":chosen,"proofs":{c:sorted(evidence[c],key=lambda x:(x["utc"],x["run_id"],x["sha256"])) for c in evidence},
+                    "reason":"ONLY_ONE_AUTHENTICATED_SAME_RACE_PATH_PROVED" if len(known)==1 else "KEEP_INCUMBENT_NO_COMPARABLE_ADVANTAGE",
+                    "performance_advantage_proven":False}
+            if set(routes)==set(MARKETS):
+                out[n]={"primary":routes,"evidence":support}
+        except (KeyError,ValueError,TypeError,AttributeError,OverflowError):continue
+    return out
+
 def load_prior(day,repo,key,run_id,*,monotonic=time.monotonic):
     from diagnostics.kyoto_impl25_c12_all_runs_handoff import WEEKENDS,_date,run_name_matches
     from diagnostics.kyoto_impl30_auxiliary_refresh import WORKFLOW,NAME
-    result={"starts":{},"profiles":{},"slots":[],"errors":[],"sp_links":{}}
+    result=empty_prior()
     if day!=DAY or repo!=REPO or not str(run_id).isdigit():
         raise ValueError("aux_recovery_identity")
     end=monotonic()+45
@@ -56,9 +119,8 @@ def load_prior(day,repo,key,run_id,*,monotonic=time.monotonic):
                     if lane=="pc":observed.append((r["id"],"sp"))
         except Exception as exc:result["errors"].append({"lane":lane,"error_class":type(exc).__name__})
     conflicts=set()
-    # Existing PC/auxiliary evidence first; optional SP discovery uses only
-    # remaining time in the same 45-second archive budget.
-    for rid,lane in sorted(observed,key=lambda x:(x[1]=="sp",-x[0])):
+    # Interleave authenticated lanes rather than starving SP behind all PC.
+    for rid,lane in prior_archive_order(observed):
         if monotonic()>=end:break
         try:
             arts=api(f"repos/{repo}/actions/runs/{rid}/artifacts?per_page=100")
@@ -73,11 +135,18 @@ def load_prior(day,repo,key,run_id,*,monotonic=time.monotonic):
                     from diagnostics.kyoto_impl31_sp_saved_roster_audit import assess_checked
                     post=check_originals(raw,day=day,channel="SP")
                     links={}
-                    assess_checked(raw,day,post,observed_links=links)
+                    checked=assess_checked(raw,day,post,observed_links=links)
                     for race,urls in links.items():
                         known=result["sp_links"].setdefault(race,{})
                         for url,stamp in urls.items():
                             if url not in known or _utc(stamp)<_utc(known[url]):known[url]=stamp
+                    try:
+                        from diagnostics.kyoto_impl39_sp_market_union import assess,context
+                        slot=assess(raw,day,rid,post,checked,context(result["slots"],day))
+                        if slot["day"]==day and slot["run_id"]==str(rid):
+                            result["sp_slots"].append(slot)
+                    except Exception as exc:
+                        result["errors"].append({"run_id":rid,"lane":"sp_market_replay","error_class":type(exc).__name__})
                     continue
                 slot=extract_slot(raw,day,rid)
                 if slot["day"]!=day or slot["run_id"]!=str(rid):raise ValueError("prior_slot_identity")
@@ -88,7 +157,9 @@ def load_prior(day,repo,key,run_id,*,monotonic=time.monotonic):
                     else:result["starts"][n]=start
                 try:
                     for k,item in candidates(raw,day,rid).items():
-                        result["profiles"].setdefault(k,item)
+                        existing=result["profiles"].get(k)
+                        if existing is None or _utc(item["captured_at_utc"])>_utc(existing["captured_at_utc"]):
+                            result["profiles"][k]=item
                 except (OSError,ValueError,KeyError,TypeError):pass
         except Exception as exc:result["errors"].append({"run_id":rid,"error_class":type(exc).__name__})
     for n in conflicts:result["starts"].pop(n,None)
@@ -261,6 +332,11 @@ def repair(root,*,day,prior,transport,clock):
         out["market_target_races"]=[n for n,v in missing.items() if v is not None]
         out["sp_link_bound_races"]=[n for n,v in missing.items() if v is not None and v["race_spec"].sp_racecard_url]
         out["profile_reserve_plan"]=plan_profile_reserve(records,current["races"],roster,prior,transport,day,clock)
+        try:
+            plans=market_primary_plan(missing,current["races"],roster,prior,day,clock)
+        except Exception as exc:
+            plans={};out["market_route_error_class"]=type(exc).__name__
+        out["market_primary_plans"]=plans
         if out["market_target_races"] and not transport.state["refused"]:
             stage=root/"g06_unsealed"
             def before_race(item):
@@ -269,7 +345,8 @@ def repair(root,*,day,prior,transport,clock):
                 out["markets_attempted"]=True
                 summary=run_twelve(stage,records=missing,authorized_live_http=True,
                     before_race=before_race,openers={"PC":transport,"SP":transport},request_pacer=transport.pacer,
-                    capture_deadline_monotonic=transport.market_end,monotonic_clock=transport.monotonic)
+                    capture_deadline_monotonic=transport.market_end,monotonic_clock=transport.monotonic,
+                    market_primary_by_race={n:p["primary"] for n,p in plans.items()})
                 out["paired_market_races"]=summary["verified_dual_market_races"]
             except Exception as exc:out["market_error_class"]=type(exc).__name__
             finally:

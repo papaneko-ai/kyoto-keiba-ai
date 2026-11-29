@@ -1245,7 +1245,7 @@
     "diagnostics/jra_odds_source_archive.py": "892c0a7d72890167444c13381f24db26370f3494",
     "diagnostics/jra_official_link_repair.py": "b6f451910e0052047bd884dacd99c01df800e715",
     "diagnostics/jra_official_market_navigation.py": "6695312d0de3afa1f539bf0f03c0302e76fd40a2",
-    "diagnostics/jra_one_shot_market_capture.py": "03b3d19ebe78ce83c74b6f509391d39851b96512",
+    "diagnostics/jra_one_shot_market_capture.py": "f8d7628ce902e0264ad38a299840e1e832a633fb",
     "diagnostics/jra_pc_sp_benchmark.py": "68b93993c7c67b231153a4a6052d36a9ef3763eb",
     "diagnostics/jra_source_router.py": "d7eae104adecd60374ac0b6cc9ee622f9e47df95",
     "diagnostics/kyoto_p1_nov14_official_one_shot_nav.py": "0aa2e6e53cb78f317d77c001ce55e101f45b8c50",
@@ -2188,5 +2188,49 @@
       }
     ],
     "reason": "Isolate local market transport failures; preserve global refusal/cutoff boundaries; use observed alternate link only, independently check missing market. No risk closure or new actual acquisition credit."
+  },
+  "impl44_market_primary_reopen": {
+    "prior_ledger_blob": "288d433b975349afbb33a5fc2165f52d24de973d",
+    "sources": [
+      {
+        "source": "diagnostics/jra_one_shot_market_capture.py",
+        "old_blob": "03b3d19ebe78ce83c74b6f509391d39851b96512",
+        "new_blob": "f8d7628ce902e0264ad38a299840e1e832a633fb",
+        "added_functions": [],
+        "reopened_functions": [
+          "verified_roster_from_snapshot",
+          "verify_live_racecard_roster",
+          "exact_odds_action",
+          "observed_next_market_action",
+          "http_fetch",
+          "prepare_empty_original_directory",
+          "persist_original_once",
+          "persist_receipt_once",
+          "capture",
+          "capture_hybrid",
+          "isolated_market_failure"
+        ],
+        "review_status": "UNREVIEWED_INDEPENDENT_FMEA",
+        "closed_risks": 0
+      }
+    ],
+    "additional_changed_sources": [
+      {
+        "source": "diagnostics/kyoto_impl39_aux_gap_recovery.py",
+        "new_blob": "d6cd17d0f27f35fc042e9a17299c9b5beb7d65e4",
+        "review_status": "UNREVIEWED_INDEPENDENT_FMEA"
+      },
+      {
+        "source": "diagnostics/kyoto_impl30_auxiliary_refresh.py",
+        "new_blob": "8849f751040be4c79e1b313da0591fcc53e4fd81",
+        "review_status": "UNREVIEWED_INDEPENDENT_FMEA"
+      },
+      {
+        "source": "diagnostics/kyoto_g06_all12_capture.py",
+        "new_blob": "ef23b14713bb4c30682fc327370b641ffac31f0a",
+        "review_status": "UNREVIEWED_INDEPENDENT_FMEA"
+      }
+    ],
+    "reason": "Runtime family-specific path plan from authenticated originals and fair bounded archive retrieval, optional archive lookup no longer vetoes fresh capture. Not matched performance calibration; no risk closed."
   }
 }
