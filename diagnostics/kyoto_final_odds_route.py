@@ -13,7 +13,7 @@ from urllib.error import HTTPError,URLError
 from urllib.parse import urlsplit
 import json,re
 from bs4 import BeautifulSoup
-from diagnostics.jra_one_shot_market_capture import exact_odds_action,observed_next_market_action
+from diagnostics.jra_one_shot_market_capture import ACTION,exact_odds_action,observed_next_market_action
 from diagnostics.jra_market_source_chain import _html_race_identity
 from diagnostics.jra_official_market_navigation import find_market_links,MarketNavigationError
 from diagnostics.jra_odds_phase import source_odds_phase
@@ -37,8 +37,29 @@ def seed_from_result(raw,meta,day,race):
     soup=BeautifulSoup(raw.decode("cp932",errors="strict"),"html.parser")
     if not soup.title or "レース結果" not in soup.get_text(" ",strip=True):
         raise FinalOddsRejected("result_source_title")
-    token=exact_odds_action(raw,"PC",race_day=day,race_number=race)
-    scoped=bool(re.fullmatch(r"pw151ouS[0-9]+"+f"{race:02d}{day}"+r"Z/[A-Za-z0-9]+",token))
+    # Archived result pages use a dedicated button, not the pre-race
+    # race_related_link container. Bind only its observed token; reject
+    # unexpected odds actions, different race/date, and ambiguity.
+    pattern=r"pw151ouS[0-9]+"+f"{race:02d}{day}"+r"Z/[A-Za-z0-9]+"
+    dedicated=set()
+    other=set()
+    for a in soup.select("a"):
+        if a.get_text(" ",strip=True)!="オッズ":continue
+        action=ACTION.search(a.get("onclick",""))
+        if action is None:continue
+        token=action.group(2)
+        if {"btn-def","btn-sm","blue","btn-block"}.issubset(a.get("class",[])):
+            dedicated.add(token)
+        else:other.add(token)
+    if dedicated:
+        if len(dedicated)!=1 or not all(re.fullmatch(pattern,t) for t in dedicated):
+            raise FinalOddsRejected("result_odds_button_identity_or_ambiguity")
+        token=next(iter(dedicated))
+        if any(not re.fullmatch(r"pw15oli00/[A-Za-z0-9]+",t) for t in other-{token}):
+            raise FinalOddsRejected("result_odds_other_action_ambiguous")
+    else:
+        token=exact_odds_action(raw,"PC",race_day=day,race_number=race)
+    scoped=bool(re.fullmatch(pattern,token))
     return {"day":day,"race":race,"channel":"PC","origin":"https://"+u.netloc,
         "result_url":meta["source_url"],"seed_sha256":meta["sha256"],
         "seed_utc":t.isoformat(),"action":token,"direct_race_action":scoped}
