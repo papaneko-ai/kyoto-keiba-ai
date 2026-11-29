@@ -1,0 +1,101 @@
+name: E45 independently replay semantic day coverage from actual originals
+on:
+  push:
+    branches: ['proof/impl45-semantic-day-replay-20261129']
+    paths: ['.github/workflows/impl45-semantic-day-replay-proof.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ARCHIVE_KEY: ${{ secrets.KYOTO_JRA_ARCHIVE_AES256_HEX }}
+      KYOTO_TARGET_DAY: '20261129'
+      KYOTO_WEEKEND_HTTP_APPROVED: 'NO'
+      KYOTO_AUX_HTTP_APPROVED: 'NO'
+      KYOTO_POSTRACE_HTTP_APPROVED: 'NO'
+      KYOTO_CUSHION_HTTP_APPROVED: 'NO'
+      KYOTO_MOISTURE_HTTP_APPROVED: 'NO'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: '9c5b77c30bb0fcf98d92b5526db0920d2c78edd2'
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: '9942f44f080f95820465cea7057f949523dc5988'
+          path: trusted-reader
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 'bd800bc30db60919e274eadac419016c963e77de'
+          path: trusted-workout-reader
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: '301916719e5bc0e3a8e392368434f952c16c05db'
+          path: trusted-cushion-reader
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: '6c22a0e5914d43eef21280512a6b5b8f8b9fa743'
+          path: trusted-moisture-reader
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: '5a16e23d0f2148581dbe0b965d4672b22735602e'
+          path: fixed-risk-source
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11.18'
+      - run: python -m pip install --no-deps beautifulsoup4==4.15.0 soupsieve==4.1.3 typing-extensions==4.16.0 cryptography==46.0.7 cffi==2.1.1 pycparser==3.12
+      - name: Verify exact candidate, last afternoon archive and new daily replay
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '9c5b77c30bb0fcf98d92b5526db0920d2c78edd2'
+          python -m unittest -v tests.test_kyoto_moisture_day_union tests.test_kyoto_semantic_data
+          python diagnostics/kyoto_weekend_closure_review.py --day 20261129 --out review --metadata-only
+          export KYOTO_WORKOUT_READER="$GITHUB_WORKSPACE/trusted-workout-reader"
+          export KYOTO_CUSHION_READER="$GITHUB_WORKSPACE/trusted-cushion-reader"
+          export KYOTO_MOISTURE_READER="$GITHUB_WORKSPACE/trusted-moisture-reader"
+          export KYOTO_FIXED_RISK_REGISTER="$GITHUB_WORKSPACE/fixed-risk-source/docs/diagnostics/KYOTO_REVERSE_FMEA_GAP_REGISTER_20261116.json"
+          cd trusted-reader
+          test "$(git rev-parse HEAD)" = '9942f44f080f95820465cea7057f949523dc5988'
+          PYTHONPATH="$PWD" timeout --signal=TERM --kill-after=5s 900s python ../diagnostics/kyoto_weekend_closure_review.py --day 20261129 --out ../review --use-checkpoint
+          cd ..
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          data=json.loads(Path('review/review.json').read_text())
+          m=data['independent_moisture_day_replay']
+          assert m['historical_field_count']==4
+          assert sum(m['added_prestart_by_field'].values())==0
+          assert not m['source_errors'] and not m['replay_errors']
+          assert m['authenticated_sources'][0]['run_id']==46231227851
+          assert not data.get('coverage_replay_error')
+          assert 46233921159 in [r['id'] for r in data['workflows']['auxiliary-refresh.yml']['runs']]
+          assert len(data['fixed_risks']['rows'])==25
+          sem=data['semantic_data']['families']['body_weight_change_kg']
+          assert data['coverage']['counts']['body_weight_change_kg']=={'expected':150,'verified':123,'unknown_denominator_races':0}
+          assert sem=={'fixed_observed_inventory':151,'verified_value_count':123,'not_applicable_verified':28,'applicable_inventory':123,'resolved_count':151,'unresolved_known_inventory':0,'unknown_denominator_races':0},sem
+          first=data['semantic_weight_replay']['first_start_rows']
+          assert len(first)==27 and {x['race'] for x in first}=={3,6}
+          assert all(x['numeric_credit'] is False and x['value'] is None for x in first)
+          assert not data['semantic_weight_replay']['rejected'] and not data['semantic_weight_replay']['replay_errors']
+          work=json.loads(Path('review/day_item_repair_worklist.json').read_text())
+          assert len(work['semantic_not_applicable_rows'])==27
+          assert not any(x['family']=='body_weight_change_kg' for x in work['repair_rows'])
+          print('SEMANTIC_DAY_PROOF',json.dumps({'body_weight_change':sem,'first_start':len(first),'numeric_credit_added':0,'new_source_http_requests':0},sort_keys=True))
+          print('DAY_MOISTURE_PROOF',json.dumps({'counts':data['coverage']['counts'],'historical_fields':m['historical_field_count'],'added_prestart':m['added_prestart_by_field'],'source_run':46231227851,'latest_aux_run':46233921159,'fixed_risks_closed':0,'new_source_http_requests':0},sort_keys=True))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: impl45-semantic-day-replay-proof
+          path: review/
+          if-no-files-found: error
+          retention-days: 90
