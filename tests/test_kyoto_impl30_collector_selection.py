@@ -102,12 +102,18 @@ class TestSelection(unittest.TestCase):
         self.assertEqual(aux["source"],"109625542d7ea22887fa65d41fbbff3c22838a76")
         self.assertEqual(aux["preflight_run"],46223805727)
         self.assertEqual(aux["artifact_id"],15294718700)
+        from diagnostics.kyoto_impl30_collector_selection import AUXILIARY_MARKET_ITEM_RECOVERY_RECEIPT as item
+        self.assertEqual(item["previous_source"],aux["source"])
+        self.assertEqual(item["source"],"cd4ebdc588c4c17126c8eeeb8a8fe0a10c77e4ce")
+        self.assertEqual(item["preflight_run"],46229291502)
+        self.assertEqual(item["day"],"20261129")
         for name in ("auxiliary-refresh","result-handoff"):
             content=(root/("kyoto-20261128-29-"+name+".yml")).read_text()
-            expected=aux["source"] if name=="auxiliary-refresh" else DEPLOYED_RECEIPT["override"]
-            unexpected=DEPLOYED_RECEIPT["override"] if name=="auxiliary-refresh" else aux["source"]
+            expected=item["source"] if name=="auxiliary-refresh" else DEPLOYED_RECEIPT["override"]
+            unexpected=DEPLOYED_RECEIPT["override"] if name=="auxiliary-refresh" else item["source"]
             self.assertIn(expected,content)
             self.assertNotIn(unexpected,content)
+            self.assertNotIn(aux["source"],content)
             self.assertNotIn(IMPL43_POSITIVE_DEPLOYED_RECEIPT["override"],content)
             self.assertNotIn(IMPL43_NO_CASCADE_DEPLOYED_RECEIPT["override"],content)
             self.assertNotIn(IMPL43_FIELD_INDEPENDENCE_DEPLOYED_RECEIPT["override"],content)
