@@ -13,7 +13,7 @@ from diagnostics.kyoto_meeting_handoff import gather
 from diagnostics.kyoto_impl30_nextday_adaptation import make,accept
 
 REPO=os.environ["GITHUB_REPOSITORY"];KEY=os.environ["ARCHIVE_KEY"];ROOT=Path(os.environ["GITHUB_WORKSPACE"])
-DAY="20261129";PIN="b14fe715b69a13ac506676602a6241b09d43457e"
+DAY="20261129";PIN="4ba3b7116454f0eb1b75a5a243c90cfbce6e31b0"
 PROOF_ID=15305015008
 PROOF_DIGEST="5bbbc0e6cb88036f3b746cd8240c937fbf64ff833c9675fd1dff086c544a61d0"
 def sha(b):return hashlib.sha256(b).hexdigest()
@@ -375,12 +375,74 @@ def postrace_reader():
             "result_pages":12,"payout_meeting_pages":1,"independently_observed_seed_roles":sorted(roles),
             "result_only_pages":len(only),"legacy_compatibility":True,
             "source_network_requests":0,"new_actual_coverage_credit":0,"settlement_authorized":False}
+def reuse_e52():
+    aid=15331647659;rid=46316077767
+    expected="82aaaa55ddc99eb658ba03ff484af11b883007943ae64928d7724c721ac476df"
+    approved="68f24ffb0e2699ff922dc60a330c18c1df222179"
+    run=json.loads(gh(f"actions/runs/{rid}"))
+    assert run["head_sha"]==approved and run["status"]=="completed" and run["conclusion"]=="success"
+    meta=json.loads(gh(f"actions/artifacts/{aid}"));blob=gh(f"actions/artifacts/{aid}/zip")
+    assert meta["workflow_run"]["id"]==rid and meta["digest"]=="sha256:"+expected and sha(blob)==expected
+    with zipfile.ZipFile(io.BytesIO(blob)) as z:
+        assert z.namelist()==["summary.json"]
+        prior=json.loads(z.read("summary.json"))
+    assert prior["collector"]=="b14fe715b69a13ac506676602a6241b09d43457e"
+    assert prior["source_network_requests"]==0 and prior["full_data_acquisition_certified"] is False
+    assert prior["incremental"]["legacy_original_pages"]==16
+    return {"run_id":rid,"artifact_id":aid,"archive_sha256":expected,"approved_head":approved,"scope":"REUSED_APPROVED_INTEGRATED_PROOF"}
+def progressive_handoff():
+    """Real authenticated original replay under deliberately interrupted inventory."""
+    refs=[
+        (46218138450,"pc",15293191028,"43639b09126e5b41dbd5dc570960d549719bc71c7324a48b87808e6fae0691b6"),
+        (46218138450,"sp",15292758159,"49de026887b88b582665f80f8b2c3c0729a7a343ace78c8a8831d4d1471dac0b"),
+        (46231227851,"moisture-research",15298355971,"d56418405594ff9ca771b26b61abdbfbbeab6b25441929f377bd4913bbf8cf3d"),
+    ]
+    arts=[];by_name={};events=[];clock=[0]
+    for rid,lane,aid,expected in refs:
+        m=json.loads(gh(f"actions/artifacts/{aid}"))
+        name=f"kyoto-{lane}-{rid}-{DAY}"
+        assert m["id"]==aid and m["name"]==name and m["workflow_run"]["id"]==rid and m["expired"] is False and m["digest"]=="sha256:"+expected
+        arts.append(m);by_name[name]=(rid,lane,aid,expected)
+    def api(endpoint):
+        if endpoint.endswith("&page=1"):
+            events.append("page1")
+            return {"total_count":101,"artifacts":arts+[{"name":"unrelated"}]*97}
+        if endpoint.endswith("&page=2"):
+            events.append("page2")
+            clock[0]=601
+            raise TimeoutError("deliberately interrupted later inventory")
+        prefix=f"repos/{REPO}/"
+        assert endpoint.startswith(prefix+"actions/runs/")
+        return json.loads(gh(endpoint[len(prefix):]))
+    def download(rid,name,target):
+        wanted,lane,aid,expected=by_name[name]
+        assert rid==wanted
+        original_archive(target,rid,aid,expected,lane)
+        events.append(lane)
+    with patch("socket.socket.connect",side_effect=deny),patch("socket.create_connection",side_effect=deny):
+        report=gather(DAY,repo=REPO,key=KEY,api=api,download=download,clock=lambda:clock[0],deadline=600)
+    assert events==["page1","pc","moisture-research","sp","page2"],events
+    assert not report["github_run_listing_complete"] and not report["all_run_metadata_screened"]
+    assert len(report["archive_receipts"])==3,report["archive_errors"]
+    assert any(e["stage"]=="ARTIFACT_INDEX" for e in report["archive_errors"])
+    t=report["day_source_coverage"]["totals"]
+    counts={m:t[m] for m in ("quinella","bracket_quinella","paired_same_slot_races")}
+    assert counts=={"quinella":7,"bracket_quinella":6,"paired_same_slot_races":6},counts
+    conditions=report["condition_union"]
+    assert len(conditions["observations"])==4 and not any(conditions["prestart_counts"].values())
+    doc=make(report,repo=REPO,run_id=os.environ["GITHUB_RUN_ID"],collector_sha=PIN,key=KEY)
+    mode=accept(doc,report,repo=REPO,run_id=os.environ["GITHUB_RUN_ID"],collector_sha=PIN,key=KEY)
+    assert mode=="MARKET_OR_ROSTER_RECOVERY"
+    return {"authenticated_archives":len(report["archive_receipts"]),"archive_ids":[a[2] for a in refs],
+        "market_counts":counts,"historical_condition_fields":4,"historical_prestart_credit":0,
+        "later_inventory_interrupted":True,"originals_replayed_before_later_page":True,"signed_next_meeting_mode":mode,
+        "source_network_requests":0,"new_actual_coverage_credit":0}
 def main():
     assert subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip()==PIN
     workflows()
-    result={"collector":PIN,"reused_proof":reuse_e51(),"incremental":postrace_reader(),
+    result={"collector":PIN,"reused_proof":reuse_e52(),"incremental":progressive_handoff(),
         "source_network_requests":0,"full_data_acquisition_certified":False}
     out=ROOT/"common-runtime-proof";out.mkdir()
     (out/"summary.json").write_text(json.dumps(result,sort_keys=True)+"\n")
-    print("E52_INCREMENTAL_POSTRACE_PROOF",json.dumps(result,sort_keys=True))
+    print("E53_PROGRESSIVE_HANDOFF_PROOF",json.dumps(result,sort_keys=True))
 if __name__=="__main__":main()
