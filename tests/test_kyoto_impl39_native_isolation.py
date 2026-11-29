@@ -123,6 +123,11 @@ class Isolation(unittest.TestCase):
         anchor='          cd trusted-reader\n          PYTHONPATH="$PWD" timeout'
         self.assertEqual(expected.count(anchor),1)
         expected=expected.replace(anchor,'          cd trusted-reader\n          test "$(git rev-parse HEAD)" = "'+ref+'"\n          PYTHONPATH="$PWD" timeout')
+        # The new module is part of the existing closure workflow's test/run
+        # path filter only. All other approved workflow text remains locked.
+        path_filter="      - 'diagnostics/kyoto_weekend_closure_review.py'\n"
+        self.assertEqual(expected.count(path_filter),2)
+        expected=expected.replace(path_filter,path_filter+"      - 'diagnostics/kyoto_day_item_repair_worklist.py'\n")
         self.assertEqual((ROOT/path).read_text(),expected)
     def test_native_probe(self):
         d=doc("native-scheduler-diagnostic")
