@@ -1,4 +1,4 @@
-name: Impl43 1112 actual SP odds failure
+name: Impl43 1112 actual PC/SP odds phase label audit
 on:
   push:
     branches: ['proof/impl43-1112-market-failure-20261129']
@@ -39,14 +39,14 @@ jobs:
           from diagnostics.kyoto_incident_recovery import read_aes,gh
           from diagnostics.kyoto_forensic_continuity import recover_archive_download
           rid=46214697481
-          aid=15291820664
-          index=gh(f'repos/papaneko-ai/kyoto-keiba-ai/actions/runs/{rid}/artifacts?per_page=100')
-          a=[x for x in index['artifacts'] if x['id']==aid and x['name']==f'kyoto-sp-{rid}-20261129' and not x['expired']]
-          assert len(a)==1
-          root=Path('replay');root.mkdir()
-          cipher,_=recover_archive_download(rid,a[0],root,required_members=('manifest.json','originals.tar.gz.aesgcm'))
-          read_aes('trusted-reader',cipher,root/'raw','20261129',rid,os.environ['ARCHIVE_KEY'])
-          print('AUTHENTICATED',rid,aid)
+          for lane,aid in [('pc',15291810468),('sp',15291820664)]:
+              index=gh(f'repos/papaneko-ai/kyoto-keiba-ai/actions/runs/{rid}/artifacts?per_page=100')
+              a=[x for x in index['artifacts'] if x['id']==aid and x['name']==f'kyoto-{lane}-{rid}-20261129' and not x['expired']]
+              assert len(a)==1
+              root=Path('replay')/lane;root.mkdir(parents=True)
+              cipher,_=recover_archive_download(rid,a[0],root,required_members=('manifest.json','originals.tar.gz.aesgcm'))
+              read_aes('trusted-reader',cipher,root/'raw','20261129',rid,os.environ['ARCHIVE_KEY'])
+              print('AUTHENTICATED',lane,rid,aid)
           PY
       - name: Inspect exact stopped step and actual response structure
         working-directory: collector
