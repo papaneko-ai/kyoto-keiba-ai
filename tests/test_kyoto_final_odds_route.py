@@ -60,6 +60,17 @@ class FinalOdds(unittest.TestCase):
         self.assertTrue(seed_from_result(raw,m,DAY,R)["direct_race_action"])
         with self.assertRaises(FinalOddsRejected):seed_from_result(raw+b"x",m,DAY,R)
         with self.assertRaises(FinalOddsRejected):seed_from_result(raw,m,DAY,2)
+    def test_observed_result_button_and_generic_menu(self):
+        raw=result_source().replace(b'<a onclick=',b'<a class="btn-def btn-sm blue btn-block" onclick=',1)
+        generic=h('<a onclick="doAction(\'/JRADB/accessO.html\',\'pw15oli00/AA\')">オッズ</a>')
+        raw=raw.replace(b'</html>',generic+b'</html>')
+        self.assertTrue(seed_from_result(raw,metadata(raw),DAY,R)["direct_race_action"])
+        wrong=raw.replace(b'pw151ouS12301'+DAY.encode(),b'pw151ouS12302'+DAY.encode())
+        with self.assertRaises(FinalOddsRejected):seed_from_result(wrong,metadata(wrong),DAY,R)
+        conflict=raw.replace(b'</html>',generic.replace(b'pw15oli00',b'pw15other00')+b'</html>')
+        with self.assertRaises(FinalOddsRejected):seed_from_result(conflict,metadata(conflict),DAY,R)
+        extra=raw.replace(b'</html>',raw[raw.index(b'<a class="btn-def'):raw.index(b'</a>')+4].replace(b'Z/AA',b'Z/BB')+b'</html>')
+        with self.assertRaises(FinalOddsRejected):seed_from_result(extra,metadata(extra),DAY,R)
     def test_cancelled_pairs_not_required_or_priced(self):
         raw=h('<html><title>馬連オッズ</title><table class="basic narrow-xy umaren"><tr><td>1</td><td>2</td><td>-</td><td>3</td><td>4.0</td></tr></table><table class="basic narrow-xy umaren"><tr><td>2</td><td>3</td><td>-</td></tr></table></html>')
         out=parse_final_matrix(raw,"quinella",((1,1),(2,2),(3,3)),((1,1),(3,3)))
