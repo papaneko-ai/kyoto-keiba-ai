@@ -217,6 +217,20 @@ POSTRACE_SP_INPUT_RECEIPT={
     "verification_scope":"Authenticated synthetic SP prereace card through new producer entry, invalid key and blocked conflict rejection; no actual Sunday original or live acquisition certification",
 }
 
+# Independent Sunday closure reader only. It preserves the exact earlier
+# refund/result parser and integrates the already validated daytime readers.
+# It does not replace the separately deployed producer or Saturday reader.
+POSTRACE_INDEPENDENT_READER_RECEIPT={
+    "source":"40b2b89db9cb86b2ca940d45a4542ca6cc1eeeb5",
+    "previous_reader_source":POSTRACE_REFUND_RECEIPT["source"],
+    "validated_daytime_source":"bf0504b524291915627ab0998218ce2f5a9e2188",
+    "preflight_run":46219494209,
+    "preflight_job":141210842343,
+    "artifact_id":15293445684,
+    "artifact_sha256":"dceaa4a115be516769f487f5dee67c3038ee9e57083341c58571f6e2c9a4507b",
+    "verification_scope":"Exact combined offline reader preflight; earlier result/refund/runtime source and tests unchanged; prior authenticated refund proof reused for unchanged reader; no live completeness assertion",
+}
+
 def choose_deployed(day,baseline,override,verified,*,repo):
     selected,reason=choose(day,baseline,override,verified)
     receipt=DEPLOYED_RECEIPT

@@ -3,7 +3,7 @@ import copy, subprocess, unittest
 from datetime import datetime,timedelta,timezone
 from pathlib import Path
 import yaml
-from diagnostics.kyoto_impl30_collector_selection import DEPLOYED_RECEIPT,POSTRACE_RECEIPT,POSTRACE_RUNTIME_RECEIPT,POSTRACE_REFUND_RECEIPT,POSTRACE_SP_INPUT_RECEIPT
+from diagnostics.kyoto_impl30_collector_selection import DEPLOYED_RECEIPT,POSTRACE_RECEIPT,POSTRACE_RUNTIME_RECEIPT,POSTRACE_REFUND_RECEIPT,POSTRACE_SP_INPUT_RECEIPT,POSTRACE_INDEPENDENT_READER_RECEIPT
 POSTRACE_PIN=POSTRACE_REFUND_RECEIPT['source']
 POSTRACE_PRODUCER_PIN=POSTRACE_SP_INPUT_RECEIPT['source']
 WORKOUT_PIN="0b66d5941b191af84a3d2f6d3682e00d21b525ad"
@@ -112,10 +112,18 @@ class Isolation(unittest.TestCase):
         # Use its exact immutable text; keep the full-file protection, not a partial check.
         expected=subprocess.check_output(["git","show","cacb274c3918d086bfe4e16b3690ca539716f780:"+path],cwd=ROOT,text=True)
         previous="          ref: '"+POSTRACE_RECEIPT['source']+"'\n          path: trusted-reader"
-        updated="          ref: '"+POSTRACE_PIN+"'\n          path: trusted-reader"
+        rec=POSTRACE_INDEPENDENT_READER_RECEIPT
+        self.assertEqual(rec["previous_reader_source"],POSTRACE_PIN)
+        self.assertNotEqual(rec["source"],POSTRACE_PRODUCER_PIN)
+        ref="${{ env.TARGET_DAY == '20261129' && '"+rec["source"]+"' || '"+POSTRACE_PIN+"' }}"
+        updated="          ref: "+ref+"\n          path: trusted-reader"
         self.assertEqual(expected.count(previous),1)
         self.assertIn("ref: '"+POSTRACE_RECEIPT['source']+"'\n          path: fixed-risk-source",expected)
-        self.assertEqual((ROOT/path).read_text(),expected.replace(previous,updated))
+        expected=expected.replace(previous,updated)
+        anchor='          cd trusted-reader\n          PYTHONPATH="$PWD" timeout'
+        self.assertEqual(expected.count(anchor),1)
+        expected=expected.replace(anchor,'          cd trusted-reader\n          test "$(git rev-parse HEAD)" = "'+ref+'"\n          PYTHONPATH="$PWD" timeout')
+        self.assertEqual((ROOT/path).read_text(),expected)
     def test_native_probe(self):
         d=doc("native-scheduler-diagnostic")
         self.assertEqual(set(d["on"]),{"schedule"})

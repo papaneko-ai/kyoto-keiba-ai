@@ -80,7 +80,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: '37a10cec5a2923c0debf608854e2212ae531062c'
+          ref: ${{ env.TARGET_DAY == '20261129' && '40b2b89db9cb86b2ca940d45a4542ca6cc1eeeb5' || '37a10cec5a2923c0debf608854e2212ae531062c' }}
           path: trusted-reader
           persist-credentials: false
       - uses: actions/checkout@v4
@@ -117,6 +117,7 @@ jobs:
           export KYOTO_CUSHION_READER="$GITHUB_WORKSPACE/trusted-cushion-reader"
           export KYOTO_CUSHION_HTTP_APPROVED=NO
           cd trusted-reader
+          test "$(git rev-parse HEAD)" = "${{ env.TARGET_DAY == '20261129' && '40b2b89db9cb86b2ca940d45a4542ca6cc1eeeb5' || '37a10cec5a2923c0debf608854e2212ae531062c' }}"
           PYTHONPATH="$PWD" timeout --signal=TERM --kill-after=5s 900s python ../diagnostics/kyoto_weekend_closure_review.py --day "$TARGET_DAY" --out ../review --use-checkpoint
       - uses: actions/upload-artifact@v4
         if: always()
