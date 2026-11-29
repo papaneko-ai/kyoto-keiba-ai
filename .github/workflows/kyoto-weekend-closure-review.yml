@@ -20,6 +20,7 @@ on:
     paths:
       - '.github/workflows/kyoto-weekend-closure-review.yml'
       - 'diagnostics/kyoto_weekend_closure_review.py'
+      - 'diagnostics/kyoto_day_item_repair_worklist.py'
       - 'diagnostics/kyoto_day_workout_replay.py'
       - 'diagnostics/kyoto_day_supplemental_replay.py'
       - 'diagnostics/kyoto_repair_control.py'
@@ -31,6 +32,7 @@ on:
     branches: [main]
     paths:
       - 'diagnostics/kyoto_weekend_closure_review.py'
+      - 'diagnostics/kyoto_day_item_repair_worklist.py'
       - 'diagnostics/kyoto_day_workout_replay.py'
       - 'diagnostics/kyoto_day_supplemental_replay.py'
       - 'tests/test_kyoto_weekend_closure_review.py'
