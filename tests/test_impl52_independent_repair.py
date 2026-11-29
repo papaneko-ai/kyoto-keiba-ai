@@ -63,5 +63,6 @@ class IndependentRepair(unittest.TestCase):
             root=Path(tmp);(root/'report.json').write_text(json.dumps(report));(root/'nextday_policy.json').write_text(json.dumps(doc))
         got=recover_signed_history(target,repo=REPO,collector_sha=SHA,key=KEY,api=api,download=download,deadline=118,monotonic=lambda:100)
         self.assertEqual(got,('MARKET_OR_ROSTER_RECOVERY','AUTHENTICATED_MEETING_HANDOFF_101'))
-        self.assertEqual(len(calls),2)
+        self.assertEqual(len(calls),3)
+        self.assertIn('/actions/workflows/kyoto-meeting-handoff.yml/runs?',calls[0])
         self.assertFalse(any('page=2' in s for s in calls))

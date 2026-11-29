@@ -263,12 +263,12 @@ def recover_signed_history(day,*,repo,collector_sha,key,api,download,deadline,mo
     producer revision are rechecked before applying a known bounded mode.
     Incomplete artifact listing or one bad candidate cannot cancel capture.
     """
-    def try_page(candidates,conflicts):
+    def try_page(candidates,conflicts,runs=None):
         for source,rid in sorted(candidates,reverse=True):
             if monotonic()>=deadline:break
             if (source,rid) in conflicts:continue
             try:
-                run=api(f"repos/{repo}/actions/runs/{rid}")
+                run=runs[rid] if runs is not None else api(f"repos/{repo}/actions/runs/{rid}")
                 if (run.get("id")!=rid or run.get("head_repository",{}).get("full_name")!=repo
                     or run.get("head_branch")!="main" or run.get("status")!="completed"
                     or run.get("event") not in ("schedule","workflow_dispatch")
@@ -300,6 +300,69 @@ def recover_signed_history(day,*,repo,collector_sha,key,api,download,deadline,mo
                     return mode,prefix+str(rid)
             except Exception:continue
         return None
+    # Search the dedicated producer, not every unrelated repository artifact.
+    # Its run-name is a discovery hint only: bind the exact run, artifact name,
+    # and original report/policy before applying the unchanged HMAC check.
+    workflow="kyoto-meeting-handoff.yml"
+    workflow_path=".github/workflows/"+workflow
+    blocked=set()
+    seen_runs={}
+    page=1
+    while monotonic()<deadline:
+        try:
+            index=api(f"repos/{repo}/actions/workflows/{workflow}/runs?branch=main&event=workflow_dispatch&per_page=100&page={page}")
+            rows=index["workflow_runs"]
+            if not isinstance(rows,list):break
+        except Exception:break
+        hints={}
+        for run in rows:
+            if not isinstance(run,dict):continue
+            rid=run.get("id")
+            title=run.get("display_title") or run.get("name")
+            m=re.fullmatch(r"kyoto-handoff:([0-9]{8})(?::[^\s:]+(?::[^\s:]+)*)?",title) if isinstance(title,str) else None
+            if (not m or not valid_meeting_day(m[1]) or m[1]>=day
+                or type(rid) is not int or rid<=0
+                or run.get("head_repository",{}).get("full_name")!=repo
+                or run.get("head_branch")!="main" or run.get("status")!="completed"
+                or run.get("event")!="workflow_dispatch"
+                or str(run.get("path","")).split("@",1)[0]!=workflow_path):continue
+            source=m[1]
+            if rid in seen_runs and seen_runs[rid]!=source:
+                blocked.update(((seen_runs[rid],rid),(source,rid)))
+                continue
+            if rid in seen_runs:continue
+            seen_runs[rid]=source
+            hints[(source,rid)]=run
+        for source,rid in sorted(hints,reverse=True):
+            if monotonic()>=deadline:break
+            identity=(source,rid)
+            if identity in blocked:continue
+            name=f"kyoto-handoff-{rid}-{source}"
+            try:
+                inventory=api(f"repos/{repo}/actions/runs/{rid}/artifacts?per_page=100")
+                items=inventory["artifacts"]
+                if not isinstance(items,list):continue
+                matching=[a for a in items if isinstance(a,dict) and a.get("name")==name and a.get("expired") is False]
+                if len(matching)>1:
+                    blocked.add(identity)
+                    continue
+                if len(matching)!=1:continue
+                item=matching[0];aid=item.get("id");wid=item.get("workflow_run")
+                # The run-scoped endpoint binds the artifact when the optional
+                # workflow_run field is absent. If present it must also agree.
+                if type(aid) is not int or aid<=0:continue
+                if wid is not None and (not isinstance(wid,dict) or wid.get("id")!=rid):
+                    blocked.add(identity)
+                    continue
+                decision=try_page({identity:aid},blocked,{rid:hints[identity]})
+                if decision is not None:return decision
+            except Exception:continue
+        total=index.get("total_count")
+        if len(rows)<100 or (type(total) is int and page*100>=total):break
+        page+=1
+    # Compatibility for older handoffs and unavailable dedicated metadata.
+    # No listing failure vetoes baseline acquisition; only authenticated
+    # policy can change the bounded recovery mode.
     tried=set();page=1
     while monotonic()<deadline:
         try:
@@ -307,7 +370,7 @@ def recover_signed_history(day,*,repo,collector_sha,key,api,download,deadline,mo
             rows=index["artifacts"]
             if not isinstance(rows,list):break
         except Exception:break
-        candidates={};conflicts=set()
+        candidates={};conflicts=set(blocked)
         for a in rows:
             if not isinstance(a,dict) or a.get("expired") is not False:continue
             m=re.fullmatch(r"kyoto-handoff-([1-9][0-9]*)-([0-9]{8})",str(a.get("name","")))
