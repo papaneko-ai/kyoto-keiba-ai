@@ -77,7 +77,7 @@ IMPL43_G05_DEPLOYED_RECEIPT={
 }
 
 # Actual Nov29 11:12 current odds caution false rejection, SP identity and individual market preservation.
-DEPLOYED_RECEIPT={
+IMPL43_PHASE_DEPLOYED_RECEIPT={
     "repo":IMPL43_G05_DEPLOYED_RECEIPT["repo"],
     "day":IMPL43_G05_DEPLOYED_RECEIPT["day"],
     "baseline":IMPL43_G05_DEPLOYED_RECEIPT["baseline"],
@@ -90,6 +90,22 @@ DEPLOYED_RECEIPT={
     "original_replay_run":46215397514,
     "original_replay_job":141198229659,
     "validation_scope":"Authenticated 11:12 PC8/8 SP12/12 menu replays: 16 current accepted and 4 true final rejected; wrong race and venue rejected; R9 quinella-only links preserved; three targeted tests plus offline preflight; no live target odds certification or formal risk closure",
+}
+
+# Positive official status-field extraction and isolated market selection.
+DEPLOYED_RECEIPT={
+    "repo":IMPL43_PHASE_DEPLOYED_RECEIPT["repo"],
+    "day":IMPL43_PHASE_DEPLOYED_RECEIPT["day"],
+    "baseline":IMPL43_PHASE_DEPLOYED_RECEIPT["baseline"],
+    "override":"d3272bdbc9043ceb52c1f0a654ba60f996e3ebf3",
+    "parent_override":IMPL43_PHASE_DEPLOYED_RECEIPT["override"],
+    "preflight_run":46215897620,
+    "preflight_job":141199833112,
+    "artifact_id":15292016295,
+    "artifact_sha256":"8cd9967edd06c54e8bc834fbd353e793928ded7d7b38d98a0ed11eb71d2aa43e",
+    "original_replay_run":46215972379,
+    "original_replay_job":141200077032,
+    "validation_scope":"Authenticated PC8/SP12 actual menu status: current16 and final4; unrelated text/action mutations80/80; R9 individual market retained; four targeted tests and exact preflight; no live target odds certification",
 }
 
 # Independently verified evening source and exact original replay.

@@ -32,7 +32,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.race_day == '20261129' && '4393a29b40fc405645b60813ea310200208f9f93' || 'c289c5ec4e6ad322a7e08acf173da3352ed23dba' }}
+          ref: ${{ inputs.race_day == '20261129' && 'd3272bdbc9043ceb52c1f0a654ba60f996e3ebf3' || 'c289c5ec4e6ad322a7e08acf173da3352ed23dba' }}
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
@@ -43,7 +43,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "${{ inputs.race_day == '20261129' && '4393a29b40fc405645b60813ea310200208f9f93' || 'c289c5ec4e6ad322a7e08acf173da3352ed23dba' }}"
+          test "$(git rev-parse HEAD)" = "${{ inputs.race_day == '20261129' && 'd3272bdbc9043ceb52c1f0a654ba60f996e3ebf3' || 'c289c5ec4e6ad322a7e08acf173da3352ed23dba' }}"
           python -m diagnostics.kyoto_impl30_auxiliary_refresh --day "$KYOTO_TARGET_DAY" --out auxiliary_sealed
       - name: Upload encrypted afternoon racecard and track originals only
         id: upload_auxiliary_primary
