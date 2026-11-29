@@ -368,3 +368,29 @@ MOISTURE_ORIGINAL_REVIEW_RECEIPT={
     "prestart_credit":0,
     "publication_time_verified":False,
 }
+
+# E46 current-condition structural reader repair. Immutable collectors and
+# earlier reader receipts remain unchanged. Actual parser proof is not a
+# full-day or next-meeting acquisition certificate.
+CURRENT_CONDITION_READER_RECEIPTS={
+    "20261128":{
+        "previous_reader":"37a10cec5a2923c0debf608854e2212ae531062c",
+        "reader":"db094265669fb1e1bdfd8bce189f0a63ef988490",
+        "parser_blob":"aea2636eea34e982ea3ddba6ec42fa4d1169aa69",
+        "actual_parser_proof_run":46246836477,
+        "actual_parser_proof_job":141295789652,
+        "actual_parser_proof_artifact":15303374816,
+        "actual_parser_proof_sha256":"f41b9d62c04bd23892e1b08fa83a65f387132850c423a517eaac67defcf3b9b6",
+        "verified_prestart_observations":6,
+    },
+    "20261129":{
+        "previous_reader":"9942f44f080f95820465cea7057f949523dc5988",
+        "reader":"4d753107d4c9798f5af29f3705e22dd27f56e676",
+        "parser_blob":"8a7ed83b7009413c920210657aadb9bf1c6b60cb",
+        "actual_parser_proof_run":46246836477,
+        "actual_parser_proof_job":141295789813,
+        "actual_parser_proof_artifact":15305015008,
+        "actual_parser_proof_sha256":"5bbbc0e6cb88036f3b746cd8240c937fbf64ff833c9675fd1dff086c544a61d0",
+        "verified_prestart_observations":91,
+    },
+}
