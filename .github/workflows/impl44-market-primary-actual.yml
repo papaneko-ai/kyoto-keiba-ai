@@ -1,0 +1,123 @@
+name: Impl44 family routing actual saved-source comparison
+on:
+  push:
+    branches: ['proof/impl44-market-primary-actual']
+    paths: ['.github/workflows/impl44-market-primary-actual.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  saved-source-proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ARCHIVE_KEY: ${{ secrets.KYOTO_JRA_ARCHIVE_AES256_HEX }}
+      KYOTO_TARGET_DAY: '20261129'
+      KYOTO_WEEKEND_HTTP_APPROVED: 'NO'
+      KYOTO_AUX_HTTP_APPROVED: 'NO'
+      KYOTO_POSTRACE_HTTP_APPROVED: 'NO'
+      KYOTO_CUSHION_HTTP_APPROVED: 'NO'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: '8303fcd8b90356644a94102c7c56371ce781910b'
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11.18'
+      - run: python -m pip install --no-deps beautifulsoup4==4.15.0 soupsieve==4.1.3 typing-extensions==4.16.0 cryptography==46.0.7 cffi==2.1.1 pycparser==3.12
+      - name: Authenticated original replay and candidate family routes
+        run: |
+          test "$(git rev-parse HEAD)" = '8303fcd8b90356644a94102c7c56371ce781910b'
+          python - <<'PY'
+          import os,io,json,zipfile,subprocess,hashlib,tempfile
+          from pathlib import Path
+          from unittest.mock import patch
+          from diagnostics.kyoto_nov15_encrypted_evidence import decrypt_evidence
+          from diagnostics.kyoto_impl30_day_coverage import extract_slot
+          from diagnostics.kyoto_g03_to_g06_input_adapter import records_from_g03
+          from diagnostics.kyoto_weekend_postflight import check_originals
+          from diagnostics.kyoto_impl31_sp_saved_roster_audit import assess_checked
+          from diagnostics.kyoto_impl39_sp_market_union import assess,context
+          from diagnostics.kyoto_impl39_aux_gap_recovery import empty_prior,market_primary_plan,bind_observed_sp,missing_records
+          from diagnostics.kyoto_g04_all_horse_profiles import _utc
+          repo='papaneko-ai/kyoto-keiba-ai';day='20261129'
+          inputs=[
+              (46205662799,15288175085,'pc','43b70abc77543b28eeecfb67758b314db92dd123930e744783647afb6997954f'),
+              (46205662799,15288085488,'sp','df34b15f1272f0b1ab5fd37daabab2c01fc73919fe4be87ec67d6912fc7ef3d7'),
+              (46210472820,15289746344,'pc','732f0e641fccf6e7ecbe2a82639f1ee090f793177aaaa0220c36c51eb6d3e68e'),
+              (46210472820,15290036042,'sp','a146cf3faa6da8e19648f4cda974e464673c2aadf721362a27dbf25a7864576f'),
+              (46214697481,15291810468,'pc','1b70ef59db7de90258ae4636dcfbf3feeac71eb9a5425b5a66f25f5c949ad04d'),
+              (46214697481,15291820664,'sp','557ab0d494da8d3a88a8ee804cd804b4294f81483d59cfed8bf6845ff1a26763'),
+              (46218138450,15293191028,'pc','43639b09126e5b41dbd5dc570960d549719bc71c7324a48b87808e6fae0691b6'),
+              (46218138450,15292758159,'sp','49de026887b88b582665f80f8b2c3c0729a7a343ace78c8a8831d4d1471dac0b'),
+              (46220809699,15293907230,'auxiliary','12eb4c2a700b4721d7bc19c333490b49d0c15003bdc8884208eed618f93e0282'),
+              (46225234013,15296110902,'auxiliary','e86c05d7515b50835274b119faddee675314bf53e482326852c2dc7dc5a86bdb'),
+              (46229574824,15296769736,'auxiliary','08ea5e33013c690bceb0ca12b27779ca27cd524e5b8eabe852520b1f7d950bd3')]
+          markets=('quinella','bracket_quinella')
+          roots={}
+          def deny(*a,**k):raise AssertionError('source_network_forbidden')
+          with tempfile.TemporaryDirectory() as tmp:
+              for rid,aid,lane,digest in inputs:
+                  meta=json.loads(subprocess.check_output(['gh','api',f'repos/{repo}/actions/runs/{rid}/artifacts?per_page=100'],timeout=20))
+                  a=[x for x in meta['artifacts'] if x['id']==aid and x['name']==f'kyoto-{lane}-{rid}-{day}' and not x['expired'] and x['digest']=='sha256:'+digest]
+                  assert len(a)==1
+                  zraw=subprocess.check_output(['gh','api',f'repos/{repo}/actions/artifacts/{aid}/zip'],timeout=30)
+                  assert hashlib.sha256(zraw).hexdigest()==digest and len(zraw)==a[0]['size_in_bytes']
+                  dest=Path(tmp)/f'{rid}-{lane}';cipher=dest/'cipher';cipher.mkdir(parents=True)
+                  with zipfile.ZipFile(io.BytesIO(zraw)) as z:
+                      files=[i for i in z.infolist() if not i.is_dir()]
+                      assert len(files)==2 and {Path(i.filename).name for i in files}=={'manifest.json','originals.tar.gz.aesgcm'}
+                      for i in files:
+                          assert 0<i.file_size<30000000
+                          (cipher/Path(i.filename).name).write_bytes(z.read(i))
+                  raw=dest/'raw';decrypt_evidence(cipher,raw,key_hex=os.environ['ARCHIVE_KEY'],repo=repo,run_id=str(rid));roots[(rid,lane)]=raw
+              with patch('socket.socket.connect',side_effect=deny),patch('socket.create_connection',side_effect=deny):
+                  prior=empty_prior();paired_comparisons=[];results=[]
+                  for rid in (46205662799,46210472820,46214697481,46218138450):
+                      pc=extract_slot(roots[rid,'pc'],day,rid);prior['slots'].append(pc)
+                      raw=roots[rid,'sp'];post=check_originals(raw,day=day,channel='SP');links={}
+                      checked=assess_checked(raw,day,post,observed_links=links)
+                      for race,urls in links.items():
+                          known=prior['sp_links'].setdefault(race,{})
+                          for url,stamp in urls.items():
+                              if url not in known or _utc(stamp)<_utc(known[url]):known[url]=stamp
+                      sp=assess(raw,day,rid,post,checked,context([pc],day));prior['sp_slots'].append(sp)
+                      agreed=[n for n in pc['races'] if n in sp['races'] and all(pc['races'][n].get(k)==sp['races'][n].get(k) for k in ('named_roster_digest','start_utc'))]
+                      paired_comparisons.append({'run_id':rid,'identity_matched_races':agreed,
+                          'independent_market_paths':{m:{'PC':sorted(n for n,r in pc['races'].items() if r.get('markets',{}).get(m,{}).get('channel')=='PC'),
+                          'SP':sorted(n for n,r in sp['races'].items() if r.get('markets',{}).get(m,{}).get('channel')=='SP')} for m in markets},
+                          'performance_comparison_proved':False})
+                  for rid in (46220809699,46225234013,46229574824):
+                      raw=roots[rid,'auxiliary'];current=extract_slot(raw,day,rid)
+                      rows=json.loads((raw/'g03_receipt.json').read_text())['races']
+                      times=[x['captured_at_utc'] for x in rows.values() if isinstance(x,dict) and x.get('captured_at_utc')]
+                      assert times
+                      when=max(map(_utc,times)).isoformat()
+                      records=records_from_g03(raw,day=day,skip_invalid_races=True)
+                      bound=bind_observed_sp(records,prior,lambda:when)
+                      plans=market_primary_plan(bound,current['races'],rows,prior,day,lambda:when)
+                      missing=missing_records(records,current['races'],prior,rows,lambda:when)
+                      target_plans=market_primary_plan(bind_observed_sp(missing,prior,lambda:when),current['races'],rows,prior,day,lambda:when)
+                      assert all(not e['performance_advantage_proven'] for p in plans.values() for e in p['evidence'].values())
+                      assert all(all(p['primary'][m]=='PC' or bound[n]['race_spec'].sp_racecard_url for m in markets) for n,p in plans.items())
+                      results.append({'run_id':rid,'asof_original_utc':when,'observed_roster_races':sorted(current['races']),
+                          'observed_sp_link_bound_races':[n for n,v in bound.items() if v and v['race_spec'].sp_racecard_url],
+                          'per_family_plans':{str(n):v['primary'] for n,v in plans.items()},
+                          'targeted_gap_plans':{str(n):v['primary'] for n,v in target_plans.items()},
+                          'support':{str(n):{m:{c:len(p['evidence'][m]['proofs'][c]) for c in ('PC','SP')} for m in markets} for n,p in plans.items()}})
+                      prior['slots'].append(current)
+                  result={'scope':'SAVED_ORIGINAL_PATH_COMPARISON_NOT_MATCHED_SPEED_OR_ACTUAL_CAPTURE','source_revision':'8303fcd8b90356644a94102c7c56371ce781910b',
+                          'authenticated_archives':len(roots),'paired_observations':paired_comparisons,'afternoon_counterfactuals':results,
+                          'new_source_http_requests':0,'new_market_credit':0,'performance_advantage_proven':False}
+                  Path('market-path-proof.json').write_text(json.dumps(result,sort_keys=True)+'\n')
+                  print('MARKET_PATH_PROOF',json.dumps(result,sort_keys=True))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: market-primary-actual-proof
+          path: market-path-proof.json
+          if-no-files-found: error
+          retention-days: 90
