@@ -62,9 +62,11 @@ def independent_track(root,day):
                 for k in TRACK+TRACK_EXTRA if replay.get(k) is not None}
     except (OSError,ValueError,KeyError,TypeError,AttributeError):return {}
 
-def extract_slot(root,day,run_id,*,market_planning_only=False):
+def extract_slot(root,day,run_id,*,market_planning_only=False,planning_checkpoint=None):
     """Called inside authenticated decryption scope, no extra downloads/HTTP."""
     if not valid_meeting_day(day) or not str(run_id).isdigit():raise ValueError("slot_identity")
+    if planning_checkpoint is not None and (not market_planning_only or not callable(planning_checkpoint)):
+        raise ValueError("planning_checkpoint_scope")
     root=Path(root)
     track={} if market_planning_only else independent_track(root,day)
     try:
@@ -149,6 +151,13 @@ def extract_slot(root,day,run_id,*,market_planning_only=False):
                     fields["prior_form"]=proof(item["sha256"],item["captured_at_utc"],{
                         k:parsed[k] for k in ("prior_rows","nonfinish_rows","administrative_events","excluded_rows","history_status")})
             except (ValueError,TypeError,KeyError,AttributeError,OSError):pass
+    # Release verified race-start ordering before expensive market matrices
+    # are parsed. An interrupted planning worker can still make a useful
+    # choice without implying that unexamined markets were unavailable.
+    if planning_checkpoint is not None and output:
+        from copy import deepcopy
+        planning_checkpoint({"day":day,"run_id":str(run_id),"races":deepcopy(output),
+            "market_planning_only":True,"market_replay_complete":False})
     bundle=root/"g06_source_bundle.tar.gz"
     if bundle.is_file() and not bundle.is_symlink():
         try:

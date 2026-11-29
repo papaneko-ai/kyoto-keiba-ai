@@ -16,8 +16,10 @@ def _utc(s):
     except (ValueError,TypeError,AttributeError):
         return False
 
-def assess_lane(root,*,day,channel,key,repo,run_id,sp_context=None,planning_only=False):
+def assess_lane(root,*,day,channel,key,repo,run_id,sp_context=None,planning_only=False,planning_checkpoint=None):
     if planning_only and channel!="PC":raise ValueError("planning_requires_pc_original")
+    if planning_checkpoint is not None and (not planning_only or not callable(planning_checkpoint)):
+        raise ValueError("planning_checkpoint_scope")
     root=Path(root)
     result={"channel":channel,"day":day,"state":"NO_ARTIFACT",
             "ciphertext_authenticated":False,
@@ -111,7 +113,11 @@ def assess_lane(root,*,day,channel,key,repo,run_id,sp_context=None,planning_only
             result["source_original_sha_utc_checked"]=True
             if planning_only:
                 from diagnostics.kyoto_impl30_day_coverage import extract_slot
-                result["market_planning_slot"]=extract_slot(source,day,run_id,market_planning_only=True)
+                def checkpoint(slot):
+                    planning_checkpoint({**result,"market_planning_slot":slot,
+                        "state":"RACE_START_PLANNING_ORIGINALS_RECHECKED_ONLY"})
+                result["market_planning_slot"]=extract_slot(source,day,run_id,market_planning_only=True,
+                    planning_checkpoint=checkpoint if planning_checkpoint is not None else None)
                 result["state"]="MARKET_PLANNING_ORIGINALS_RECHECKED_ONLY"
                 return result
             if day=="20261129":

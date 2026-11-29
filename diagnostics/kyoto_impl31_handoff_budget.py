@@ -15,7 +15,7 @@ WORKERS = 6
 METADATA_CAP = 65
 ARTIFACT_CAP = 180
 
-def _worker(kind, day, repo, rid, lane, sp_context=None):
+def _worker(kind, day, repo, rid, lane, sp_context=None,planning_checkpoint=None):
     from diagnostics.kyoto_impl25_c12_all_runs_handoff import _gh, _download, WEEKENDS, _date
     if kind in ('index','metadata','generic-index') and repo != 'papaneko-ai/kyoto-keiba-ai':raise ValueError('metadata_repo_mismatch')
     from diagnostics.kyoto_repair_control import recover_collection
@@ -48,7 +48,7 @@ def _worker(kind, day, repo, rid, lane, sp_context=None):
         if kind in ('lane','plan-pc'):
             from diagnostics.kyoto_weekend_day21_artifact_triage import assess_lane
             _download(rid, f'kyoto-{lane.lower()}-{rid}-{day}', cipher, repo)
-            return assess_lane(cipher, day=day, channel=lane, key=os.environ.get('ARCHIVE_KEY',''), repo=repo, run_id=str(rid),sp_context=sp_context,planning_only=kind=='plan-pc')
+            return assess_lane(cipher, day=day, channel=lane, key=os.environ.get('ARCHIVE_KEY',''), repo=repo, run_id=str(rid),sp_context=sp_context,planning_only=kind=='plan-pc',planning_checkpoint=planning_checkpoint)
         if kind == 'aux':
             from diagnostics.kyoto_nov15_encrypted_evidence import decrypt_evidence
             from diagnostics.kyoto_impl30_day_coverage import extract_slot
@@ -60,6 +60,22 @@ def _worker(kind, day, repo, rid, lane, sp_context=None):
                 raise ValueError('auxiliary_identity')
             return extract_slot(raw, day, rid)
     raise ValueError('unknown_worker_kind')
+
+def _planning_checkpoint(path,day,rid,lane):
+    """Read only the atomic output of the current isolated PC worker."""
+    if lane!="PC" or not path.is_file() or path.is_symlink():return None
+    try:
+        if path.stat().st_size>2_000_000:return None
+        v=json.loads(path.read_text(encoding="utf8"));s=v.get("market_planning_slot",{})
+        if (v.get("channel")!="PC" or v.get("day")!=day or
+            v.get("state")!="RACE_START_PLANNING_ORIGINALS_RECHECKED_ONLY" or
+            v.get("ciphertext_authenticated") is not True or v.get("source_original_sha_utc_checked") is not True or
+            v.get("official_live_market_accepted") is not False or v.get("prediction_ready") is not False or
+            s.get("day")!=day or s.get("run_id")!=str(rid) or s.get("market_planning_only") is not True or
+            s.get("market_replay_complete") is not False or not isinstance(s.get("races"),dict) or not s["races"]):
+            return None
+        return v
+    except (OSError,ValueError,TypeError,AttributeError):return None
 
 def _invoke(task, end, clock=time.monotonic):
     kind, day, repo, rid, lane = task[:5]
@@ -73,6 +89,8 @@ def _invoke(task, end, clock=time.monotonic):
     try:
         with tempfile.TemporaryDirectory(prefix='kyoto_handoff_result_') as tmp:
             out = Path(tmp)/'result.json'
+            def partial():
+                return _planning_checkpoint(out.with_name("planning_checkpoint.json"),day,rid,lane) if kind=="plan-pc" else None
             cmd = [sys.executable,'-m','diagnostics.kyoto_impl31_handoff_budget',kind,day,repo,str(rid),lane,str(out)]
             if context is not None:
                 p=Path(tmp)/'sp_context.json';p.write_text(json.dumps(context,allow_nan=False),encoding='utf8');cmd.append(str(p))
@@ -84,10 +102,13 @@ def _invoke(task, end, clock=time.monotonic):
                     try: os.killpg(proc.pid,signal.SIGKILL)
                     except ProcessLookupError: pass
                     proc.wait()
-                    return {'error_class':'HANDOFF_WORKER_TIMEOUT'}
+                    return partial() or {'error_class':'HANDOFF_WORKER_TIMEOUT'}
                 if proc.returncode != 0 or not out.is_file():
-                    return {'error_class':'HANDOFF_WORKER_FAILED'}
-                return json.loads(out.read_text())
+                    return partial() or {'error_class':'HANDOFF_WORKER_FAILED'}
+                value=json.loads(out.read_text())
+                if kind=="plan-pc" and "market_planning_slot" not in value:
+                    return partial() or value
+                return value
     except Exception as exc:
         return {'error_class':type(exc).__name__}
 
@@ -205,6 +226,12 @@ if __name__=='__main__':
     kind,day,repo,rid,lane,out=sys.argv[1:7]
     try:
         ctx=json.loads(Path(sys.argv[7]).read_text(encoding='utf8')) if len(sys.argv)==8 else None
-        result=_worker(kind,day,repo,int(rid),lane,ctx)
+        def checkpoint(value):
+            path=Path(out).with_name("planning_checkpoint.json")
+            staging=path.with_suffix(".tmp")
+            staging.write_text(json.dumps(value,sort_keys=True,allow_nan=False),encoding="utf8")
+            staging.replace(path)
+        result=_worker(kind,day,repo,int(rid),lane,ctx,
+            planning_checkpoint=checkpoint if kind=="plan-pc" else None)
     except Exception as exc: result={'error_class':type(exc).__name__}
     Path(out).write_text(json.dumps(result,sort_keys=True,allow_nan=False),encoding='utf8')

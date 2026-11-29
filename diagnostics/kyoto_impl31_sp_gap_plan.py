@@ -25,6 +25,7 @@ def plan_from_pc(pc,day,rid,now,previous=None):
     if (pc.get("ciphertext_authenticated") is not True or pc.get("source_original_sha_utc_checked") is not True
         or slot.get("day")!=day or slot.get("run_id")!=str(rid) or not isinstance(slot.get("races"),dict)):
         return None
+    starts_only=slot.get("market_replay_complete") is False
     future={}; gaps={}; urgent={}; expired=[]; unknown=[]
     for n in RACES:
         row=slot["races"].get(str(n),{})
@@ -39,16 +40,17 @@ def plan_from_pc(pc,day,rid,now,previous=None):
             # Evaluation needs a ten-minute margin; acquisition does not.
             # An actual upcoming race with missing market originals retains
             # the opportunity to collect strictly before the verified start.
-            if now<start and row.get('paired_same_slot') is not True:
+            if now<start and (starts_only or row.get('paired_same_slot') is not True):
                 urgent[n]=start
             else:expired.append(n)
             continue
         future[n]=cutoff
-        if row.get("paired_same_slot") is not True:gaps[n]=cutoff
+        if not starts_only and row.get("paired_same_slot") is not True:gaps[n]=cutoff
     if not future and not urgent:return None
     order=lambda d: sorted(d,key=lambda n:(d[n],n))
     mode="GAP_FIRST" if gaps else "START_FIRST"
-    reason="VERIFIED_CURRENT_PC_MARKET_GAPS" if gaps else "VERIFIED_CURRENT_PC_START_ORDER"
+    reason=("VERIFIED_RACE_STARTS_MARKET_REPLAY_INCOMPLETE" if starts_only else
+        "VERIFIED_CURRENT_PC_MARKET_GAPS" if gaps else "VERIFIED_CURRENT_PC_START_ORDER")
     # Only same-day, independently revalidated previous SP feedback on the
     # same still-eligible races may switch to the alternative strategy.
     prior=previous or {}
@@ -77,7 +79,8 @@ def plan_from_pc(pc,day,rid,now,previous=None):
     return {"schema":"kyoto_impl31_sp_gap_plan.v1","day":day,"source_run_id":str(rid),
         "selected_at_utc":now.isoformat(),"mode":mode,"reason":reason,"race_order":races,
         "targets":{str(n):v.isoformat() for n,v in gaps.items()},
-        "urgent_prestart_missing_market_races":order(urgent),
+        "urgent_prestart_missing_market_races":[] if starts_only else order(urgent),
+        **({"urgent_prestart_market_unassessed_races":order(urgent),"market_replay_complete":False} if starts_only else {}),
         "window_seconds":EVALUATION_SECONDS,"previous_measured_targets":comparable,
         "previous_same_day_failed_targets":sorted(failed),
         "official_market_success_claimed":False}
