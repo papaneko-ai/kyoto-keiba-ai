@@ -11,6 +11,7 @@ from pathlib import Path
 from datetime import datetime, timezone, timedelta
 from urllib.parse import urlsplit, parse_qs
 from bs4 import BeautifulSoup
+from diagnostics.kyoto_acquisition_context import valid_meeting_day
 from diagnostics.jra_pc_sp_benchmark import sp_rows
 from diagnostics.kyoto_weekend_postflight import check_originals
 from diagnostics.kyoto_weekend_sp_discovery import observed_kyoto_race_candidates
@@ -114,14 +115,14 @@ def inspect_observed_layout(raw,day,number):
             'roster_sha256':digest(json.dumps(rows,ensure_ascii=False,separators=(',',':')).encode())}
 
 def assess(root,day):
-    if day not in DAYS:raise ValueError('day')
+    if not valid_meeting_day(day):raise ValueError('day')
     root=Path(root)
     return assess_checked(root,day,check_originals(root,day=day,channel='SP'))
 
 def assess_checked(root,day,post,*,observed_links=None):
     # Caller must supply the freshly recomputed postflight result, not a receipt.
     root=Path(root)
-    if day not in DAYS or post.get('day')!=day or post.get('channel')!='SP':raise ValueError('postflight_identity')
+    if not valid_meeting_day(day) or post.get('day')!=day or post.get('channel')!='SP':raise ValueError('postflight_identity')
     verified={x['filename']:x for x in post.get('source_rows',[])}
     anchors={str(n):{} for n in range(1,13)}
     discovery=root/'sp_discovery_receipt.json'

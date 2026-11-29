@@ -5,7 +5,9 @@ one registered roster denominator per race, original SHA/UTC and run ID.
 Dynamic observations may change over time; identical-time disagreements and
 different registered rosters remain conflicts, never silently combined.
 """
-from datetime import date
+from datetime import date,datetime,timezone
+from zoneinfo import ZoneInfo
+from diagnostics.kyoto_acquisition_context import valid_meeting_day
 from hashlib import sha256
 from pathlib import Path
 import json,re,tarfile,tempfile
@@ -62,34 +64,39 @@ def independent_track(root,day):
 
 def extract_slot(root,day,run_id):
     """Called inside authenticated decryption scope, no extra downloads/HTTP."""
-    if day not in DAYS or not str(run_id).isdigit():raise ValueError("slot_identity")
+    if not valid_meeting_day(day) or not str(run_id).isdigit():raise ValueError("slot_identity")
     root=Path(root)
-    track=independent_track(root,day) if day in ("20261128","20261129") else {}
+    track=independent_track(root,day)
     try:
         verified=verify_partial(root,expected_day=day)["verified_race_numbers"]
-        records=records_from_g03(root,day=day,skip_invalid_races=True)
         g03=json.loads((root/"g03_receipt.json").read_text(encoding="utf8"))
     except (OSError,ValueError,KeyError,TypeError):
         if not track:raise
         # Track evidence survives an unrelated racecard failure. No roster
         # or race coverage is inferred from the course-level page.
         return {"day":day,"run_id":str(run_id),"races":{},"independent_track":track}
+    # Market authorization/sales timing is not a condition for the other
+    # independently authenticated fields in the same original.
+    market_input_error=None
+    try:records=records_from_g03(root,day=day,skip_invalid_races=True)
+    except (OSError,ValueError,KeyError,TypeError,AttributeError) as exc:
+        records={}
+        market_input_error=type(exc).__name__
     try:profiles=candidates(root,day,run_id,include_partial=True)
     except (ValueError,TypeError,KeyError,OSError):profiles={}
     output={}
     for race in verified:
-        rec=records[race]
-        if rec is None:continue
         original=g03["races"][str(race)]
         roster=original["runners"]
-        start=rec["verified_start_utc"]
+        start=datetime.fromisoformat(f"{day[:4]}-{day[4:6]}-{day[6:]}T{original['start_time_jst']}:00").replace(tzinfo=ZoneInfo("Asia/Tokyo")).astimezone(timezone.utc).isoformat()
+        named=tuple((h["number"],h["frame"],h["name"]) for h in roster)
         # Link token is part of the identity digest, never exported in plaintext.
         identity=digest([(h["number"],h["frame"],h["name"],h["profile_navigation"]) for h in roster])
         p=root/f"g03_official_racecard_{race:02d}.html"
         raw=p.read_bytes()
         stamp=original["captured_at_utc"]
         src=proof(original["original_sha256"],stamp,identity)
-        row={"roster_digest":identity,"named_roster_digest":digest(rec["expected_named_runners"]),"start_utc":start,"racecard":src,
+        row={"roster_digest":identity,"named_roster_digest":digest(named),"start_utc":start,"racecard":src,
              "horses":{str(h["number"]):{} for h in roster},"track":{},"markets":{}}
         output[str(race)]=row
         try:
@@ -150,7 +157,8 @@ def extract_slot(root,day,run_id):
                             dest.parent.mkdir(parents=True,exist_ok=True)
                             dest.write_bytes(archive.extractfile(member).read(1_500_001))
                 for key,row in output.items():
-                    item=records[int(key)]
+                    item=records.get(int(key))
+                    if item is None:continue
                     try:
                         verified=recover_saved_markets(work/f"r{int(key):02d}",race_spec=item["race_spec"],
                             active_runners=item["active_runners"],verified_start_utc=item["verified_start_utc"])
@@ -163,7 +171,7 @@ def extract_slot(root,day,run_id):
                         row["paired_same_slot"]=verified["both_markets_verified"]
                     except (ValueError,TypeError,KeyError,OSError):continue
         except (ValueError,TypeError,KeyError,OSError,tarfile.TarError):pass
-    return {"day":day,"run_id":str(run_id),"races":output,**({"independent_track":track} if track else {})}
+    return {"day":day,"run_id":str(run_id),"races":output,**({"independent_track":track} if track else {}),**({"market_input_error":market_input_error} if market_input_error else {})}
 
 def _valid_source_proof(p,day,cutoff):
     """Accept source-bound proof, never caller-supplied completion flags."""
@@ -196,7 +204,7 @@ def _roster_signature(x):
 
 def combine(day,slots,*,sp_slots=()):
     """Union by exact roster, never sum slot totals; latest bound observations."""
-    if day not in DAYS:raise ValueError("day_identity")
+    if not valid_meeting_day(day):raise ValueError("day_identity")
     by_id={};rejected=[];conflicts=set()
     for slot in slots:
         rid=str(slot.get("run_id","")) if isinstance(slot,dict) else ""
@@ -231,40 +239,39 @@ def combine(day,slots,*,sp_slots=()):
         races[key]=row
         standalone=False
         standalone_rows=[]
-        if day=="20261129":
-            # Independently proved SP evidence is read even when PC disagrees.
-            # Never infer a roster from a structural-only observation.
-            for slot in sp_slots:
-                p=slot.get("races",{}).get(key)
-                if slot.get("day")!=day or not str(slot.get("run_id","")).isdigit() or not p:continue
-                try:
-                    nums=p["numbers"];card=p["racecard"]
-                    if (card.get("channel")!="SP" or card.get("source_kind")!="INDEPENDENT_SP_PRESTART_ROSTER"
-                        or not 2<=len(nums)<=18 or nums!=list(range(1,len(nums)+1))
-                        or not re.fullmatch(r"[0-9a-f]{64}",p["named_roster_digest"])
-                        or p["roster_digest"]!=digest({"kind":"INDEPENDENT_SP_PRESTART_ROSTER","named_digest":p["named_roster_digest"]})
-                        or card["value_digest"]!=digest(p["roster_digest"]) or not re.fullmatch(r"[0-9a-f]{64}",card["sha256"])
-                        or set(p["horses"])!={str(x) for x in nums} or any(p["horses"].values())
-                        or _utc(card["utc"])>=_utc(p["start_utc"]) or _utc(card["utc"]).strftime("%Y%m%d")!=day):continue
-                    # Only condition proofs from this exact independent card
-                    # are eligible. A bad condition never vetoes its roster.
-                    track={}
-                    source=p.get("track",{})
-                    if isinstance(source,dict):
-                        for field in TRACK:
-                            q=source.get(field)
-                            if not isinstance(q,dict):continue
-                            try:
-                                if (q.get("channel")=="SP" and q.get("source_kind")=="INDEPENDENT_SP_PRESTART_CARD"
-                                    and q.get("sha256")==card["sha256"] and _utc(q["utc"])==_utc(card["utc"])
-                                    and re.fullmatch(r"[0-9a-f]{64}",q["value_digest"])):
-                                    track[field]=q
-                            except (ValueError,TypeError,KeyError,AttributeError):continue
-                    standalone_rows.append((slot["run_id"],{**p,"track":track}))
-                except (KeyError,ValueError,TypeError,AttributeError):continue
-            if not rows:
-                rows=standalone_rows
-                standalone=bool(rows)
+        # Independently proved SP evidence is read even when PC disagrees.
+        # Never infer a roster from a structural-only observation.
+        for slot in sp_slots:
+            p=slot.get("races",{}).get(key)
+            if slot.get("day")!=day or not str(slot.get("run_id","")).isdigit() or not p:continue
+            try:
+                nums=p["numbers"];card=p["racecard"]
+                if (card.get("channel")!="SP" or card.get("source_kind")!="INDEPENDENT_SP_PRESTART_ROSTER"
+                    or not 2<=len(nums)<=18 or nums!=list(range(1,len(nums)+1))
+                    or not re.fullmatch(r"[0-9a-f]{64}",p["named_roster_digest"])
+                    or p["roster_digest"]!=digest({"kind":"INDEPENDENT_SP_PRESTART_ROSTER","named_digest":p["named_roster_digest"]})
+                    or card["value_digest"]!=digest(p["roster_digest"]) or not re.fullmatch(r"[0-9a-f]{64}",card["sha256"])
+                    or set(p["horses"])!={str(x) for x in nums} or any(p["horses"].values())
+                    or _utc(card["utc"])>=_utc(p["start_utc"]) or _utc(card["utc"]).strftime("%Y%m%d")!=day):continue
+                # Only condition proofs from this exact independent card
+                # are eligible. A bad condition never vetoes its roster.
+                track={}
+                source=p.get("track",{})
+                if isinstance(source,dict):
+                    for field in TRACK:
+                        q=source.get(field)
+                        if not isinstance(q,dict):continue
+                        try:
+                            if (q.get("channel")=="SP" and q.get("source_kind")=="INDEPENDENT_SP_PRESTART_CARD"
+                                and q.get("sha256")==card["sha256"] and _utc(q["utc"])==_utc(card["utc"])
+                                and re.fullmatch(r"[0-9a-f]{64}",q["value_digest"])):
+                                track[field]=q
+                        except (ValueError,TypeError,KeyError,AttributeError):continue
+                standalone_rows.append((slot["run_id"],{**p,"track":track}))
+            except (KeyError,ValueError,TypeError,AttributeError):continue
+        if not rows:
+            rows=standalone_rows
+            standalone=bool(rows)
         if not rows:
             row["missing"]=["racecard","roster",*TRACK,*MARKETS,"horse_denominator_unknown","official_result","official_payout"]
             continue
@@ -307,7 +314,7 @@ def combine(day,slots,*,sp_slots=()):
                     if card and p and p["sha256"]==card["sha256"] and _utc(p["utc"])==_utc(card["utc"]):
                         bound.append((x["run_id"],p))
                 result=choose(bound,cutoff)
-                if result["state"]=="MISSING" and day in ("20261128","20261129"):
+                if result["state"]=="MISSING":
                     result=choose([(s["run_id"],p) for s in accepted
                                    if isinstance((p:=s.get("independent_track",{}).get(field)),dict)
                                    and p.get("source_kind")=="OFFICIAL_INDEPENDENT_TRACK_PAGE"],cutoff)
@@ -329,7 +336,7 @@ def combine(day,slots,*,sp_slots=()):
                 totals[f]+=int(result["state"]=="SOURCE_VERIFIED")
                 if result["state"]!="SOURCE_VERIFIED":row["missing"].append(f"horse_{h}:{f}:{result['state']}")
         mobile=[]
-        if day=='20261129' and not standalone:
+        if not standalone:
             for s in sp_slots:
                 p=s.get('races',{}).get(key)
                 try:
@@ -345,7 +352,7 @@ def combine(day,slots,*,sp_slots=()):
                 result=choose([(r,x[section].get(f)) for r,x in rows]+([(r,x["markets"].get(f)) for r,x in mobile] if section=="markets" else []),cutoff)
                 if section=="track" and result["state"]=="MISSING":
                     result=choose([(r,x.get("track",{}).get(f)) for r,x in mobile],cutoff)
-                if section=="track" and result["state"]=="MISSING" and day in ("20261128","20261129"):
+                if section=="track" and result["state"]=="MISSING":
                     # Fill only a missing field; never override a racecard
                     # observation or suppress a same-timestamp conflict.
                     # The existing choose() enforces the race start cutoff.
@@ -361,28 +368,27 @@ def combine(day,slots,*,sp_slots=()):
         row["missing"]+=["official_result","official_payout"]
     # Supplementary moisture observations remain separate from the fixed
     # coverage counters and are never treated as measured publication times.
-    if day in ("20261128","20261129"):
-        for row in races.values():
-            if row.get("state")=="ROSTER_VERIFIED":
-                cutoff=_utc(row["start_utc"])
-            elif row.get("state")=="ROSTER_OR_START_CONFLICT" and row.get("independent_track_cutoff_utc"):
-                cutoff=_utc(row["independent_track_cutoff_utc"])
-            else:continue
-            observations={}
-            for field in TRACK_EXTRA:
-                eligible=[]
-                for slot in accepted:
-                    p=slot.get("independent_track",{}).get(field)
-                    if not p:continue
-                    try:
-                        stamp=_utc(p["utc"])
-                        if stamp.strftime("%Y%m%d")==day and stamp<cutoff and re.fullmatch(r"[0-9a-f]{64}",p["sha256"]):eligible.append((stamp,slot["run_id"],p))
-                    except (ValueError,TypeError,KeyError,AttributeError):continue
-                if not eligible:continue
-                latest=max(x[0] for x in eligible);same=[x for x in eligible if x[0]==latest]
-                if len({x[2]["value_digest"] for x in same})!=1:continue
-                _,rid,p=max(same,key=lambda x:str(x[1]));observations[field]={"state":"SOURCE_VERIFIED", "run_id":rid,**p}
-            row["supplementary_track_observations"]=observations
+    for row in races.values():
+        if row.get("state")=="ROSTER_VERIFIED":
+            cutoff=_utc(row["start_utc"])
+        elif row.get("state")=="ROSTER_OR_START_CONFLICT" and row.get("independent_track_cutoff_utc"):
+            cutoff=_utc(row["independent_track_cutoff_utc"])
+        else:continue
+        observations={}
+        for field in TRACK_EXTRA:
+            eligible=[]
+            for slot in accepted:
+                p=slot.get("independent_track",{}).get(field)
+                if not p:continue
+                try:
+                    stamp=_utc(p["utc"])
+                    if stamp.strftime("%Y%m%d")==day and stamp<cutoff and re.fullmatch(r"[0-9a-f]{64}",p["sha256"]):eligible.append((stamp,slot["run_id"],p))
+                except (ValueError,TypeError,KeyError,AttributeError):continue
+            if not eligible:continue
+            latest=max(x[0] for x in eligible);same=[x for x in eligible if x[0]==latest]
+            if len({x[2]["value_digest"] for x in same})!=1:continue
+            _,rid,p=max(same,key=lambda x:str(x[1]));observations[field]={"state":"SOURCE_VERIFIED", "run_id":rid,**p}
+        row["supplementary_track_observations"]=observations
     return {"schema":"kyoto_impl30_day_source_coverage.v1","day":day,"authenticated_pc_slots":len(accepted),
             "totals":totals,"race_denominator":12,"horse_denominator_complete":totals["racecards"]==12,
             "rejected_pc_slots":rejected,

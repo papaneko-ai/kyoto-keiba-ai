@@ -1,5 +1,6 @@
 """Independent SP market originals fill PC-bound gaps or separately proved SP-only source rosters."""
 from hashlib import sha256
+from diagnostics.kyoto_acquisition_context import valid_meeting_day
 from datetime import datetime,timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -87,7 +88,7 @@ def card_track(raw,sha,stamp):
 def assess(root,day,run_id,post,rosters,pc_context):
     root=Path(root)
     out={"day":day,"run_id":str(run_id),"races":{},"network_requests":0}
-    if day!="20261129" or post.get("day")!=day or post.get("channel")!="SP":return out
+    if not valid_meeting_day(day) or post.get("day")!=day or post.get("channel")!="SP":return out
     verified={x["filename"]:x for x in post.get("source_rows",[])}
     for n in map(str,range(1,13)):
         pc=pc_context.get(n)
@@ -169,7 +170,7 @@ def assess(root,day,run_id,post,rosters,pc_context):
                 if stamp<menu_time:raise ValueError("navigation_time")
                 menu,menu_time=following,stamp
             if not _html_race_identity(menu,day,"京都",number):continue
-            links=find_market_links(menu,expected_race_day=day,expected_race_number=number,expected_host=host,allow_partial=day=="20261129")
+            links=find_market_links(menu,expected_race_day=day,expected_race_number=number,expected_host=host,allow_partial=True)
             if links["source_final_odds_detected"]:continue
             row={**{k:pc[k] for k in ("roster_digest","named_roster_digest","start_utc")},"track":track,"markets":{},"paired_same_slot":False}
             for market in MARKETS:

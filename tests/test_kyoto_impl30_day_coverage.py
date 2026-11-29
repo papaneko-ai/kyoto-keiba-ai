@@ -15,6 +15,33 @@ class ActualOriginalTests(unittest.TestCase):
     setUp=fixture.AllHorseProfile.setUp
     fetch=fixture.AllHorseProfile.fetch
 
+    def test_missing_market_sales_time_cannot_erase_racecard_or_profile(self):
+        capture(root=self.root,day=DAY,fetch=self.fetch,clock=lambda:STAMP,allowed=True)
+        with patch("diagnostics.kyoto_impl30_day_coverage.records_from_g03",side_effect=ValueError("sales opening not known")):
+            slot=extract_slot(self.root,DAY,101)
+        result=combine(DAY,[slot])
+        self.assertEqual(slot["market_input_error"],"ValueError")
+        self.assertEqual(result["totals"]["racecards"],12)
+        self.assertEqual(result["totals"]["profile"],36)
+        self.assertEqual(result["totals"]["prior_form"],36)
+        self.assertEqual(result["totals"]["quinella"],0)
+        self.assertFalse(result["prediction_ready"])
+
+    def test_independent_sp_union_on_unlisted_meeting_dates(self):
+        for day in ("20261128","20270104","20300212"):
+            ymd=f"{day[:4]}-{day[4:6]}-{day[6:]}"
+            stamp=ymd+"T00:01:00+00:00"
+            named=digest(((1,1,"A"),(2,2,"B")))
+            roster=digest({"kind":"INDEPENDENT_SP_PRESTART_ROSTER","named_digest":named})
+            card={**proof("a"*64,stamp,roster),"channel":"SP","source_kind":"INDEPENDENT_SP_PRESTART_ROSTER"}
+            track={**proof("a"*64,stamp,"晴"),"channel":"SP","source_kind":"INDEPENDENT_SP_PRESTART_CARD"}
+            row={"numbers":[1,2],"named_roster_digest":named,"roster_digest":roster,"racecard":card,
+                "start_utc":ymd+"T06:00:00+00:00","horses":{"1":{},"2":{}},"track":{"weather":track},"markets":{}}
+            result=combine(day,[],sp_slots=[{"day":day,"run_id":"101","races":{"1":row}}])
+            self.assertEqual(result["totals"]["racecards"],1)
+            self.assertEqual(result["totals"]["weather"],1)
+            self.assertFalse(result["prediction_ready"])
+
     def test_complementary_profile_originals_are_unioned_not_summed(self):
         other=self.root.parent/"other"
         shutil.copytree(self.root,other)
