@@ -4,6 +4,10 @@ The existing day union is the sole source of data credit. No new source HTTP,
 no raw source values, no fabricated horse counts, no inferred root causes.
 """
 import hashlib,json
+if __package__:
+    from .kyoto_semantic_data import RULES, nonapplicable, sha as is_sha
+else:
+    from kyoto_semantic_data import RULES, nonapplicable, sha as is_sha
 
 SCHEMA="kyoto_day_item_repair_worklist.v1"
 O="two-source-production-observer.yml"; A="auxiliary-refresh.yml"
@@ -19,7 +23,7 @@ ROUTES={"racecard":((O,"pc"),(O,"sp"),(A,"auxiliary")),
         "body_weight_change_kg":((O,"pc"),(O,"sp"),(A,"auxiliary")),
         "workout":((W,"workout"),),
         **{f:((O,"pc"),(O,"sp"),(A,"auxiliary")) for f in TRACK},
-        **{f:((O,"pc"),(O,"sp")) for f in MARKET},
+        **{f:((O,"pc"),(O,"sp"),(A,"auxiliary")) for f in MARKET},
         **{f:((P,"postrace"),) for f in POST},
         "cushion":((C,"cushion"),)}
 ACTIONS={"racecard":"REPLAY_EXACT_CARD_IDENTITY_START_AND_ROSTER",
@@ -63,7 +67,7 @@ def build(report):
         raise ValueError("day_review_race_inventory")
     workflows=report["workflows"]
     route_refs={f:[source_refs(workflows,r) for r in routes] for f,routes in ROUTES.items()}
-    repair=[];verified=[];unknown=[];pending=[];not_applicable=[];semantic_not_applicable=[];seen=set()
+    repair=[];verified=[];unknown=[];pending=[];not_applicable=[];semantic_not_applicable=[];weight_not_applicable=[];applicability=[];rejected_applicability=[];seen=set()
     def add(race,f,horse,state):
         key=cell_key(race,f,horse)
         if key in seen:raise ValueError("duplicate_repair_cell")
@@ -78,6 +82,30 @@ def build(report):
         if state=="NOT_YET_DUE":pending.append(entry)
         elif state=="UNKNOWN_HORSE_DENOMINATOR":unknown.append(entry)
         else:repair.append(entry)
+    def add_exemption(r,a,kind):
+        race=r["race"];f=a["family"];h=a.get("horse");reason=a["reason"];key=cell_key(race,f,h)
+        if key in seen or f not in RULES.get(reason,()):raise ValueError("applicability_identity")
+        if kind=="market":
+            if reason!="OFFICIAL_NONSALE_EXPLICIT_BOTH_SECTIONS" or h is not None:raise ValueError("market_applicability_identity")
+            e=a.get("evidence")
+            if not isinstance(e,list) or not e or any(not isinstance(x,dict) or x.get("state")!="NOT_OFFERED_EXPLICIT_BOTH_SECTIONS" or not is_sha(x.get("archive_sha256")) or not is_sha(x.get("pdf_sha256")) or type(x.get("run_id")) is not int or x["run_id"]<=0 or type(x.get("artifact_id")) is not int or x["artifact_id"]<=0 for x in e):
+                raise ValueError("market_applicability_evidence")
+            proof={"observations":e};target=not_applicable
+        else:
+            if not str(h).isdigit() or not 1<=int(h)<=18:raise ValueError("horse_applicability_identity")
+            proof=a.get("evidence");target=semantic_not_applicable if kind=="semantic" else weight_not_applicable
+            if kind=="semantic":
+                if reason!="OFFICIAL_FIRST_START" or a.get("schema")!="kyoto_semantic_data.v1" or a.get("interpretation")!="VERIFIED_NOT_APPLICABLE" or a.get("numeric_credit") is not False:
+                    raise ValueError("semantic_applicability_identity")
+            else:
+                if reason!="OFFICIAL_PRESTART_CANCELLATION" or r.get("cancellation_status_verified") is not True or not isinstance(proof,dict) or proof.get("state")!="CANCELLATION_STATUS_FROM_REPLAYED_CARD" or proof.get("day")!=day or int(h) not in proof.get("cancelled_horses",[]):
+                    raise ValueError("cancellation_applicability_evidence")
+                card=[x for x in r.get("bound_evidence",[]) if x.get("family")=="racecard"]
+                if len(card)!=1 or any(proof.get(k)!=card[0].get(k) or proof.get(k) is None for k in ("run_id","sha256","utc")):
+                    raise ValueError("cancellation_applicability_card_binding")
+        state=nonapplicable(f,reason,proof)
+        if h is not None:state["horse"]=str(h)
+        seen.add(key);target.append({"race":race,**a});applicability.append({"race":race,**state})
     for r in sorted(rows,key=lambda x:x["race"]):
         race=r["race"]
         if r.get("state")=="NOT_EVALUATED":
@@ -86,18 +114,19 @@ def build(report):
         for f in r.get("unknown_horse_families",[]):
             if f not in HORSE:raise ValueError("unknown_horse_family")
             add(race,f,None,"UNKNOWN_HORSE_DENOMINATOR")
-        for a in r.get("market_not_applicable",[]):
-            f=a["family"];key=cell_key(race,f)
-            if f not in ("bracket_quinella","paired_market_same_slot") or key in seen or a["reason"]!="OFFICIAL_NONSALE_EXPLICIT_BOTH_SECTIONS":
-                raise ValueError("market_applicability_identity")
-            seen.add(key);not_applicable.append({"race":race,**a})
-        for a in r.get("semantic_not_applicable",[]):
-            f=a["family"];h=a.get("horse");key=cell_key(race,f,h)
-            if (f!="body_weight_change_kg" or not str(h).isdigit() or not 1<=int(h)<=18 or key in seen
-                or a.get("reason")!="OFFICIAL_FIRST_START" or a.get("schema")!="kyoto_semantic_data.v1"
-                or a.get("interpretation")!="VERIFIED_NOT_APPLICABLE" or a.get("numeric_credit") is not False):
-                raise ValueError("semantic_applicability_identity")
-            seen.add(key);semantic_not_applicable.append({"race":race,**a})
+        # Applicability failures must be local to the cell.  Preserve unrelated
+        # evidence; a rejected claim must never resolve the affected cell.
+        for kind,field in (("market","market_not_applicable"),("weight","weight_not_applicable"),("semantic","semantic_not_applicable")):
+            for a in r.get(field,[]):
+                try:add_exemption(r,a,kind)
+                except (ValueError,TypeError,KeyError,AttributeError) as exc:
+                    a=a if isinstance(a,dict) else {}
+                    f=a.get("family");h=a.get("horse")
+                    rejected_applicability.append({"race":race,"family":f,"horse":h,"error":str(exc)[:100],"state":"APPLICABILITY_EVIDENCE_UNESTABLISHED"})
+                    if isinstance(f,str) and f in ROUTES and f!="cushion" and ((h is None and f not in HORSE) or (f in HORSE and str(h).isdigit() and 1<=int(h)<=18)):
+                        k=cell_key(race,f,h)
+                        occupied={cell_key(race,x.get("family"),x.get("horse")) for field2 in ("missing","bound_evidence") for x in r.get(field2,[])}
+                        if k not in seen and k not in occupied:add(race,f,h,"APPLICABILITY_EVIDENCE_UNESTABLISHED")
         for m in r.get("missing",[]):
             f=m["family"];h=m.get("horse")
             if f not in ROUTES or f=="cushion" or (h is not None and (f not in HORSE or not str(h).isdigit() or not 1<=int(h)<=18)):
@@ -128,7 +157,8 @@ def build(report):
     return {"schema":SCHEMA,"day":day,"observed_utc":report["observed_utc"],
             "coverage_sha256":sha(coverage),"coverage_counts":coverage.get("counts",{}),
             "route_evidence":route_refs,"repair_rows":repair,"unknown_denominator_rows":unknown,"not_due_rows":pending,
-            "verified_bound_cells":verified,"market_not_applicable_rows":not_applicable,"semantic_not_applicable_rows":semantic_not_applicable,"full_acquisition_certified":False,"automatic_code_promotion":False,"root_causes_closed":0}
+            "verified_bound_cells":verified,"market_not_applicable_rows":not_applicable,"semantic_not_applicable_rows":semantic_not_applicable,"weight_not_applicable_rows":weight_not_applicable,
+            "applicability_rows":applicability,"rejected_applicability_rows":rejected_applicability,"full_acquisition_certified":False,"automatic_code_promotion":False,"root_causes_closed":0}
 
 def compare_slot(worklist,slot_report):
     """Separate other-slot/lane compensation from still unestablished cells.
@@ -137,7 +167,7 @@ def compare_slot(worklist,slot_report):
     if worklist["day"]!=slot_report["day"] or slot_report.get("schema")!="kyoto_incident_item_replay.v1":
         raise ValueError("slot_comparison_identity")
     verified={cell_key(x["race"],x["family"],x.get("horse")):x["proof"] for x in worklist["verified_bound_cells"]}
-    exempt={cell_key(x["race"],x["family"],x.get("horse")):x for x in worklist.get("semantic_not_applicable_rows",[])}
+    exempt={cell_key(x["race"],x["family"],x.get("horse")):x for x in worklist.get("applicability_rows",worklist.get("semantic_not_applicable_rows",[]))}
     results=[]
     for c in slot_report["cells"]:
         if c["state"]!="NOT_INDEPENDENTLY_ESTABLISHED_IN_THIS_ARCHIVE":continue
