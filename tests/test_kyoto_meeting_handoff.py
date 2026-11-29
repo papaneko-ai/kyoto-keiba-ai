@@ -55,6 +55,19 @@ class GenericHandoff(unittest.TestCase):
                 p=Path(args[-1]);(p/"report.json").write_text(json.dumps(report));(p/"nextday_policy.json").write_text(json.dumps(doc))
             with patch("diagnostics.kyoto_impl30_nextday_adaptation.subprocess.check_output",side_effect=policy_api),patch("diagnostics.kyoto_impl30_nextday_adaptation.subprocess.run",side_effect=policy_download):
                 self.assertEqual(recover("20270105",repo=REPO,collector_sha=SHA,key=KEY),("MARKET_OR_ROSTER_RECOVERY","AUTHENTICATED_REUSABLE_HANDOFF_201"))
+    def test_prior_main_workflow_pin_survives_collector_upgrade(self):
+        import base64,hashlib
+        from diagnostics.kyoto_impl30_nextday_adaptation import approved_handoff_signer
+        old="a"*40;new="b"*40;head="c"*40
+        path=".github/workflows/kyoto-meeting-handoff.yml"
+        raw=("jobs:\n  handoff:\n    env:\n      COLLECTOR_SHA: '"+old+"'\n").encode()
+        blob=hashlib.sha1(("blob "+str(len(raw))+"\0").encode()+raw).hexdigest()
+        obj={"encoding":"base64","path":path,"content":base64.b64encode(raw).decode(),"sha":blob}
+        run={"head_sha":head,"path":path,"event":"workflow_dispatch"}
+        self.assertTrue(approved_handoff_signer(run,old,new,REPO,lambda _:obj))
+        self.assertFalse(approved_handoff_signer(run,"d"*40,new,REPO,lambda _:obj))
+        self.assertFalse(approved_handoff_signer(run,old,new,REPO,lambda _:{**obj,"sha":"e"*40}))
+        self.assertFalse(approved_handoff_signer({**run,"path":"other.yml"},old,new,REPO,lambda _:obj))
     def test_archive_index_failure_still_produces_research_receipt(self):
         def unavailable(_):raise TimeoutError("fixture")
         report=gather(DAY,repo=REPO,key=KEY,api=unavailable,download=lambda *a:self.fail("no artifact"))

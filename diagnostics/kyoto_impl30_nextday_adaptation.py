@@ -5,7 +5,7 @@ coverage. Sunday prefers the scheduled run's signed artifact and can use a
 verified main-branch dispatch of the same handoff workflow as recovery.
 Missing or inconsistent evidence preserves baseline; no acquisition veto.
 """
-import argparse,hashlib,hmac,json,os,re,subprocess,tempfile,time
+import argparse,base64,hashlib,hmac,json,os,re,subprocess,tempfile,time
 from pathlib import Path
 from diagnostics.kyoto_acquisition_context import valid_meeting_day
 from diagnostics.kyoto_impl25_c12_all_runs_handoff import run_name_matches
@@ -234,6 +234,27 @@ def accept(doc,report,*,repo,run_id,collector_sha,key):
     if doc!=expected:raise ValueError("policy_context_or_recomputation_mismatch")
     return body["decision"]["mode"]
 
+def approved_handoff_signer(run,signer,collector_sha,repo,api):
+    # A collector upgrade must not invalidate an authenticated prior policy.
+    # Resolve the exact trusted main handoff workflow from its recorded SHA;
+    # do not execute historical code. HMAC and report recomputation follow.
+    if signer in (collector_sha,run.get("head_sha")):return True
+    path=".github/workflows/kyoto-meeting-handoff.yml"
+    head=run.get("head_sha","")
+    if (str(run.get("path","")).split("@",1)[0]!=path
+        or not re.fullmatch(r"[a-f0-9]{40}",head)
+        or run.get("event")!="workflow_dispatch"):return False
+    try:
+        obj=api(f"repos/{repo}/contents/{path}?ref={head}")
+        if obj.get("encoding")!="base64" or obj.get("path")!=path:return False
+        raw=base64.b64decode(obj["content"])
+        if len(raw)>200_000:return False
+        blob=hashlib.sha1(("blob "+str(len(raw))+"\0").encode()+raw).hexdigest()
+        if blob!=obj.get("sha"):return False
+        pins=re.findall(r"(?m)^\s*COLLECTOR_SHA:\s*['\"]?([a-f0-9]{40})['\"]?\s*$",raw.decode("utf8"))
+        return len(pins)==1 and pins[0]==signer
+    except Exception:return False
+
 def recover_signed_history(day,*,repo,collector_sha,key,api,download,deadline,monotonic=time.monotonic):
     """Read existing signed handoffs, including gaps between meeting days.
 
@@ -291,7 +312,7 @@ def recover_signed_history(day,*,repo,collector_sha,key,api,download,deadline,mo
                 # The signer is the currently trusted collector or the exact
                 # authenticated main workflow revision, never a fetched code
                 # instruction. The old pinned pair is handled by legacy replay.
-                if signer not in (collector_sha,run.get("head_sha")):continue
+                if not approved_handoff_signer(run,signer,collector_sha,repo,api):continue
                 mode=accept(doc,report,repo=repo,run_id=rid,collector_sha=signer,key=key)
                 if mode=="BASELINE" and doc["body"]["decision"].get("reason") in {"SOURCE_INDEX_INCOMPLETE","RACE_DENOMINATOR_UNVERIFIED","COVERAGE_COUNTS_DISAGREE"}:
                     continue
