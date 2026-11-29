@@ -50,7 +50,7 @@ jobs:
           assert set(condition['jobs'])=={'cushion','moisture'}
           assert condition['jobs']['moisture']['needs']=='cushion' and 'always()' in condition['jobs']['moisture']['if']
           assert condition['concurrency']['group']==load(r.SOURCE)['concurrency']['group']
-          assert all(j['env']['KYOTO_TARGET_DAY']=='${{ inputs.race_day }}' for j in condition['jobs'].values())
+          assert all(j['env']['KYOTO_TARGET_DAY']==('$'+'{{ inputs.race_day }}') for j in condition['jobs'].values())
           assert 'Kyoto generic meeting source acquisition' in router['on']['workflow_run']['workflows']
           print('ACTUAL_WORKFLOW_ROUTING_CONTRACT_OK; no JRA HTTP or production dispatch')
           PY
