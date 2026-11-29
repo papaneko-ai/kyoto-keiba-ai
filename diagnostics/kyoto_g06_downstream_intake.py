@@ -121,6 +121,8 @@ def prepare_intake(root,*,records):
             row["state"]="PARTIAL_MARKET_INPUT_RETAINED"
         elif row["P4"]["markets"]:
             row["state"]="PARTIAL_MARKET_INPUT_RETAINED"
+        else:
+            row["state"]="ROSTER_ONLY_INPUT_RETAINED"
         output.append(row)
     ready=sum(x["state"]=="G07_P4_INPUTS_AVAILABLE" for x in output)
     result={"schema":"kyoto_g06_g07_p4_p5_p6_source_intake.v1",
