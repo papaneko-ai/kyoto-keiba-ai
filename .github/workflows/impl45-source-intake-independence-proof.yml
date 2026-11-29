@@ -21,7 +21,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: '58248aaea5574609b020db03bfb04c9c1cbd6da7'
+          ref: '66502ffe115eb1d1d620dfb34f600a6644cbf47d'
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
@@ -30,11 +30,11 @@ jobs:
       - name: Verify exact source and source-to-input regression tests
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = '58248aaea5574609b020db03bfb04c9c1cbd6da7'
+          test "$(git rev-parse HEAD)" = '66502ffe115eb1d1d620dfb34f600a6644cbf47d'
           python -m unittest -v tests.test_jra_one_shot_market_capture tests.test_kyoto_g06_item_level_recovery tests.test_kyoto_g06_missing_market_retry tests.test_kyoto_g06_downstream_intake tests.test_kyoto_impl39_aux_gap_recovery
       - name: Record exact candidate
         if: always()
         env:
           RESULT: ${{ job.status }}
         run: |
-          gh api "repos/$GITHUB_REPOSITORY/issues/141/comments" -f body="E45 source-to-intake independence proof: $RESULT. Exact source candidate 58248aaea5574609b020db03bfb04c9c1cbd6da7. Run https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID . Mocked transports and original-byte fixtures, no new JRA HTTP, no deployment or production write."
+          gh api "repos/$GITHUB_REPOSITORY/issues/141/comments" -f body="E45 source-to-intake independence proof: $RESULT. Exact source candidate 66502ffe115eb1d1d620dfb34f600a6644cbf47d. Run https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID . Mocked transports and original-byte fixtures, no new JRA HTTP, no deployment or production write."
