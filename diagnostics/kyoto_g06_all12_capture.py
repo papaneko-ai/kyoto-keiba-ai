@@ -227,7 +227,7 @@ def run_twelve(root, *, records, authorized_live_http=False, runner=None,
                                     {"state":"G06_TIME_BUDGET_RESERVED_FOR_SEALING",
                                      "market":missing,"channel":channel})
                                 break
-                            if not market_link_proof[channel]["observed"]:
+                            if not market_link_proof[channel]["observed"] or missing not in market_link_proof[channel].get("markets",{}):
                                 continue
                             try:
                                 response=recover_one(root=output,channel=channel,

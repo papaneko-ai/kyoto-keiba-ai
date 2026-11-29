@@ -19,6 +19,7 @@ from datetime import date
 from urllib.parse import parse_qs
 
 from diagnostics.jra_official_market_navigation import find_market_links,MarketNavigationError
+from diagnostics.jra_odds_phase import source_final_odds_detected
 from diagnostics.jra_market_source_chain import audit_source_originals,SourceChainError
 from diagnostics.jra_odds_source_archive import aware_utc
 
@@ -291,7 +292,7 @@ def observed_next_market_action(raw, channel, spec, *, step):
     calendar=(f"{d.year}年{d.month}月{d.day}日",f"{d.month}月{d.day}日")
     if not any(x in visible for x in calendar):
         raise SourceChainError("market_navigation_day_not_visible")
-    if "最終オッズ" in visible or "オッズは未発表" in visible:
+    if source_final_odds_detected(raw) or "オッズは未発表" in visible:
         raise SourceChainError("market_navigation_not_live")
     candidates=set()
     for link in soup.select("a"):
@@ -509,7 +510,7 @@ def capture(out,*,channel,verified_start_utc,active_runners,now_utc=None,opener=
         if "今週のオッズは未発表です" in text or "オッズは未発表" in text:
             result["state"]="OFFICIAL_NOT_PUBLISHED"
             return result
-        if "最終オッズ" in text:
+        if source_final_odds_detected(menu["raw"]):
             result["state"]="REJECT_FINAL_ODDS"
             return result
         # Previous workflow stopped at the generic "odds meeting selection".
@@ -519,7 +520,8 @@ def capture(out,*,channel,verified_start_utc,active_runners,now_utc=None,opener=
         for navigation_step in range(3):
             try:
                 markets=find_market_links(menu["raw"],expected_race_day=spec.race_day,
-                    expected_race_number=spec.race_number,expected_host=host)
+                    expected_race_number=spec.race_number,expected_host=host,
+                    allow_partial=spec.race_day=="20261129")
                 break
             except MarketNavigationError:
                 if navigation_step>=2:
@@ -544,7 +546,7 @@ def capture(out,*,channel,verified_start_utc,active_runners,now_utc=None,opener=
                     **{k:v for k,v in menu.items() if k!="raw"}})
                 text=BeautifulSoup(menu["raw"].decode("cp932",errors="replace"),
                                    "html.parser").get_text(" ",strip=True)
-                if "最終オッズ" in text:
+                if source_final_odds_detected(menu["raw"]):
                     result["state"]="REJECT_FINAL_ODDS"
                     return result
                 if "オッズは未発表" in text:
@@ -552,6 +554,7 @@ def capture(out,*,channel,verified_start_utc,active_runners,now_utc=None,opener=
                     return result
         market_originals={};urls={};times={}
         for market in ("quinella","bracket_quinella"):
+            if market not in markets["markets"]:continue
             record=markets["markets"][market]
             link=record["cname"]
             url=record["official_post_url"]
@@ -563,6 +566,10 @@ def capture(out,*,channel,verified_start_utc,active_runners,now_utc=None,opener=
             times[market]=page["captured_at_utc"]
             persist_original_once(folder,f"{market}_original.html",page["raw"],page)
             result["request_receipts"].append({"step":market,**{k:v for k,v in page.items() if k!="raw"}})
+        if len(market_originals)!=2:
+            result["state"]="PARTIAL_MARKET_ORIGINALS_CAPTURED"
+            result["missing_markets"]=[m for m in ("quinella","bracket_quinella") if m not in market_originals]
+            return result
         chain=audit_source_originals(menu["raw"],market_originals,urls,
           race_key=spec.race_id,race_day=spec.race_day,venue=spec.venue,race_number=spec.race_number,
           channel=channel,captured_at_utc=menu["captured_at_utc"],

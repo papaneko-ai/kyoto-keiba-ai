@@ -140,7 +140,7 @@ def assess(root,day,run_id,post,rosters,pc_context):
                 if stamp<menu_time:raise ValueError("navigation_time")
                 menu,menu_time=following,stamp
             if not _html_race_identity(menu,day,"京都",number):continue
-            links=find_market_links(menu,expected_race_day=day,expected_race_number=number,expected_host=host)
+            links=find_market_links(menu,expected_race_day=day,expected_race_number=number,expected_host=host,allow_partial=day=="20261129")
             if links["source_final_odds_detected"]:continue
             row={**{k:pc[k] for k in ("roster_digest","named_roster_digest","start_utc")},"track":track,"markets":{},"paired_same_slot":False}
             for market in MARKETS:

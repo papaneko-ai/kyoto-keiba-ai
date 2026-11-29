@@ -1227,17 +1227,17 @@
     "diagnostics/kyoto_weekend_postflight.py": "390d205ed60dc9b0ded7590598d2db11042f1e3b",
     "diagnostics/kyoto_weekend_day21_triage.py": "a6639d5cab211d37d1eddefaa9bfc5b23901368d",
     "diagnostics/kyoto_nov15_two_original_observer.py": "62053f01c926f722c27f225a5e102654c824555b",
-    "diagnostics/kyoto_sp_observed_source.py": "c7ed6db0259b267c3269b29f5017f46e8ac50a7f",
+    "diagnostics/kyoto_sp_observed_source.py": "ff72f4379b4ed0dc213bede253cf5b4ab99fac23",
     "diagnostics/kyoto_nov15_encrypted_evidence.py": "9442376e481e47667ed3668778ca23adea286925",
     "diagnostics/jra_benchmark_acceptance.py": "edbd6b5b9479fdbf3fc88c7450c0c7ae3260a76f",
-    "diagnostics/jra_market_integrity_gate.py": "e3efc1b45ff18bf6a9cd287cb8b1718cda6f4aa5",
-    "diagnostics/jra_market_source_chain.py": "a6847c1f9ed80dd5a91151dcfcafcde5834ca723",
+    "diagnostics/jra_market_integrity_gate.py": "7e09f70ed881f8859b5e4d5ae9088e7bab1fc741",
+    "diagnostics/jra_market_source_chain.py": "70567e703a7362b435cb03affa7217a220364536",
     "diagnostics/jra_multi_capture_20261106.py": "1566aa2a10b215b267abcce0e37582ee8b36d9d2",
-    "diagnostics/jra_odds_matrix_parser.py": "27f73b3be02a48c98d931b99217f9da4aa741a2f",
-    "diagnostics/jra_odds_source_archive.py": "04ffb7982da138c611ff622a8fba0c0868b618e4",
+    "diagnostics/jra_odds_matrix_parser.py": "13ccf453c00ac27aa41b58dab29717aafe449fa4",
+    "diagnostics/jra_odds_source_archive.py": "8986207dbd4fa445b4bc40bc8f98518ad792d401",
     "diagnostics/jra_official_link_repair.py": "b6f451910e0052047bd884dacd99c01df800e715",
-    "diagnostics/jra_official_market_navigation.py": "1f2f333a8ff86c0ce01a478dd9a8ce362479d105",
-    "diagnostics/jra_one_shot_market_capture.py": "572a54b1f4861b2e9e016b21236a623bad5390bf",
+    "diagnostics/jra_official_market_navigation.py": "78bc0ccbe28c2ae8a9fd5e8b0cfb646beb80acc7",
+    "diagnostics/jra_one_shot_market_capture.py": "db83d9b2363e2c209be3ebdc54f67a9e207db8e7",
     "diagnostics/jra_pc_sp_benchmark.py": "68b93993c7c67b231153a4a6052d36a9ef3763eb",
     "diagnostics/jra_source_router.py": "d7eae104adecd60374ac0b6cc9ee622f9e47df95",
     "diagnostics/kyoto_p1_nov14_official_one_shot_nav.py": "0aa2e6e53cb78f317d77c001ce55e101f45b8c50",
@@ -1250,7 +1250,7 @@
     "diagnostics/kyoto_g03_proof_verify.py": "9eb905f489b050c842b2793bd43e1c5385d77df0",
     "diagnostics/kyoto_g05_conditions.py": "48de9b820c9d815ff7aceed87467c9fa38a4c414",
     "diagnostics/kyoto_g05_official_track.py": "7c4651e3844124c3b9026c6f97bd106d73b7ccbd",
-    "diagnostics/kyoto_g06_missing_market_retry.py": "dbc0006d464216c352ee746429d028ea3826906f"
+    "diagnostics/kyoto_g06_missing_market_retry.py": "5cd6cf1f4aa0035ee1a3b2a77c874ef37b9bf7bd"
   },
   "revision_note": "Impl30 exact source re-enumeration, 29 registered modules compared; changed source functions reopened, not certified. Historical ledger preserved in parent; all 25 risk records unchanged.",
   "previous_source_commit": "7e88a7d4dadcbdc56495f9c5a4b43fd8806c510f",
@@ -2018,5 +2018,67 @@
       }
     ],
     "reason": "Actual authenticated 10:17 SP R3-12 false-negative 10/10; R12 cancellation identity reject reproduced in run46214767076. Align the source chain with the already approved same-channel canonical response host; no live certification."
+  },
+  "impl43_odds_phase_reopen": {
+    "prior_ledger_blob": "8400fbd545f03ca8abb90dbd73b45a73b1674e39",
+    "sources": [
+      {
+        "source": "diagnostics/jra_one_shot_market_capture.py",
+        "old_blob": "572a54b1f4861b2e9e016b21236a623bad5390bf",
+        "new_blob": "db83d9b2363e2c209be3ebdc54f67a9e207db8e7",
+        "review_status": "UNREVIEWED_INDEPENDENT_FMEA",
+        "closed_risks": 0
+      },
+      {
+        "source": "diagnostics/kyoto_sp_observed_source.py",
+        "old_blob": "c7ed6db0259b267c3269b29f5017f46e8ac50a7f",
+        "new_blob": "ff72f4379b4ed0dc213bede253cf5b4ab99fac23",
+        "review_status": "UNREVIEWED_INDEPENDENT_FMEA",
+        "closed_risks": 0
+      },
+      {
+        "source": "diagnostics/jra_official_market_navigation.py",
+        "old_blob": "1f2f333a8ff86c0ce01a478dd9a8ce362479d105",
+        "new_blob": "78bc0ccbe28c2ae8a9fd5e8b0cfb646beb80acc7",
+        "review_status": "UNREVIEWED_INDEPENDENT_FMEA",
+        "closed_risks": 0
+      },
+      {
+        "source": "diagnostics/jra_odds_matrix_parser.py",
+        "old_blob": "27f73b3be02a48c98d931b99217f9da4aa741a2f",
+        "new_blob": "13ccf453c00ac27aa41b58dab29717aafe449fa4",
+        "review_status": "UNREVIEWED_INDEPENDENT_FMEA",
+        "closed_risks": 0
+      },
+      {
+        "source": "diagnostics/jra_market_integrity_gate.py",
+        "old_blob": "e3efc1b45ff18bf6a9cd287cb8b1718cda6f4aa5",
+        "new_blob": "7e09f70ed881f8859b5e4d5ae9088e7bab1fc741",
+        "review_status": "UNREVIEWED_INDEPENDENT_FMEA",
+        "closed_risks": 0
+      },
+      {
+        "source": "diagnostics/jra_odds_source_archive.py",
+        "old_blob": "04ffb7982da138c611ff622a8fba0c0868b618e4",
+        "new_blob": "8986207dbd4fa445b4bc40bc8f98518ad792d401",
+        "review_status": "UNREVIEWED_INDEPENDENT_FMEA",
+        "closed_risks": 0
+      },
+      {
+        "source": "diagnostics/jra_market_source_chain.py",
+        "old_blob": "a6847c1f9ed80dd5a91151dcfcafcde5834ca723",
+        "new_blob": "70567e703a7362b435cb03affa7217a220364536",
+        "review_status": "UNREVIEWED_INDEPENDENT_FMEA",
+        "closed_risks": 0
+      },
+      {
+        "source": "diagnostics/kyoto_g06_missing_market_retry.py",
+        "old_blob": "dbc0006d464216c352ee746429d028ea3826906f",
+        "new_blob": "5cd6cf1f4aa0035ee1a3b2a77c874ef37b9bf7bd",
+        "review_status": "UNREVIEWED_INDEPENDENT_FMEA",
+        "closed_risks": 0
+      }
+    ],
+    "reason": "Authenticated 11:12 production originals: current status and common caution distinguishable; partial observed markets retained; no live odds certification or formal risk closure. Evidence runs 46214977384,46215026171,46215066658."
   }
 }

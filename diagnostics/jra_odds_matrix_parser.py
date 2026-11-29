@@ -2,6 +2,7 @@
 Output contains explicit non-live tag and must pass a separate as-of source gate.
 """
 from bs4 import BeautifulSoup
+from diagnostics.jra_odds_phase import source_final_odds_detected
 from diagnostics.kyoto_cancel_odds_classifier import classify_odds_cell
 from hashlib import sha256
 
@@ -52,5 +53,5 @@ def parse_matrix(raw,market,*,expected_runners=None):
     return {"schema":"jra_pc_market_matrix.v1","market":market,
        "title":title,"source_sha256":sha256(raw).hexdigest(),
        "source_bytes":len(raw),"matrix_dimension":n,"pair_count":len(pairs),
-       "pairs":pairs,"historical_final_detected":"最終オッズ" in txt,
+       "pairs":pairs,"historical_final_detected":source_final_odds_detected(raw),
        "pre_race_quote_accepted":False,"training_ready":False,"prediction_ready":False}

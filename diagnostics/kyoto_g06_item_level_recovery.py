@@ -107,7 +107,7 @@ def recover_saved_markets(folder, *, race_spec,active_runners,verified_start_utc
             if channel=="SP" and race_spec.race_day=="20261129":
                 host=saved_sunday_sp_navigation(directory,steps,race_spec,cutoff)
             links=find_market_links(menu,expected_race_day=race_spec.race_day,
-                expected_race_number=race_spec.race_number,expected_host=host)
+                expected_race_number=race_spec.race_number,expected_host=host,allow_partial=race_spec.race_day=="20261129")
             if links["source_final_odds_detected"]:
                 raise ValueError("final_odds_menu")
             for market in MARKETS:

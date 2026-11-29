@@ -48,7 +48,7 @@ def observed_market_links(root, *, race_spec, verified_start_utc):
                 from diagnostics.kyoto_g06_item_level_recovery import saved_sunday_sp_navigation
                 host=saved_sunday_sp_navigation(folder,steps,race_spec,_utc(verified_start_utc))
             links=find_market_links(raw,expected_race_day=race_spec.race_day,
-                expected_race_number=race_spec.race_number,expected_host=host)
+                expected_race_number=race_spec.race_number,expected_host=host,allow_partial=race_spec.race_day=="20261129")
             if links["source_final_odds_detected"]:
                 raise ValueError("final_odds_detected")
             result[channel]={"observed":True,"reason":"INDEPENDENT_ORIGINAL_VERIFIED",

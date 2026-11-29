@@ -85,9 +85,10 @@ def recover_one(*, root,channel,market,race_spec,active_runners,
         from diagnostics.kyoto_g06_item_level_recovery import saved_sunday_sp_navigation
         host=saved_sunday_sp_navigation(source,steps,race_spec,cutoff)
     links=find_market_links(menu,expected_race_day=race_spec.race_day,
-                            expected_race_number=race_spec.race_number,expected_host=host)
+                            expected_race_number=race_spec.race_number,expected_host=host,allow_partial=race_spec.race_day=="20261129")
     if links["source_final_odds_detected"]:
         raise SourceChainError("final_odds_navigation")
+    if market not in links["markets"]:raise SourceChainError("market_link_not_observed")
     link=links["markets"][market]
     if opener is None and not authorized_live_http:
         raise SourceChainError("live_http_not_authorized_zero_http")

@@ -10,6 +10,7 @@ from pathlib import Path
 import json,time
 from diagnostics.jra_pc_sp_benchmark import observed_sp_race_links_from_saved_navigation
 from diagnostics.jra_one_shot_market_capture import http_fetch, RequestPacer, LIMIT
+from diagnostics.jra_odds_phase import source_final_odds_detected
 
 class SPSourceError(ValueError):
     pass
@@ -161,13 +162,13 @@ def _capture_sp_observed_markets(root, opener, racecard, referer,
         spec=SimpleNamespace(race_day=day,race_number=number)
         for idx in range(3):
             visible=menu.decode("cp932",errors="replace")
-            if "最終オッズ" in visible or "オッズは未発表" in visible:
+            if source_final_odds_detected(menu) or "オッズは未発表" in visible:
                 receipt["sp_market_state"]="FINAL_OR_UNPUBLISHED"
                 return
             try:
                 links=find_market_links(
                     menu,expected_race_day=day,
-                    expected_race_number=number,expected_host=source_host)
+                    expected_race_number=number,expected_host=source_host,allow_partial=day=="20261129")
                 if links["source_final_odds_detected"]:
                     receipt["sp_market_state"]="FINAL_ODDS"
                     return
@@ -194,6 +195,7 @@ def _capture_sp_observed_markets(root, opener, racecard, referer,
         if links is None:
             return
         for market in ("quinella","bracket_quinella"):
+            if market not in links["markets"]:continue
             item=links["markets"][market]
             receipt["network_requests_started"]+=1
             try:

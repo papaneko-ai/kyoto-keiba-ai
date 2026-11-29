@@ -7,6 +7,7 @@ from collections import Counter
 from hashlib import sha256
 from itertools import combinations
 from bs4 import BeautifulSoup
+from diagnostics.jra_odds_phase import source_final_odds_detected
 from diagnostics.kyoto_cancel_odds_classifier import classify_odds_cell,CANCELLED
 from diagnostics.jra_odds_matrix_parser import OddsMatrixError,parse_matrix
 from diagnostics.kyoto_g06_roster_aware_bracket import parse_bracket_with_roster
@@ -98,4 +99,4 @@ def parse_current_market(raw,market,registered,*,racecard=None,racecard_utc=None
                 if cell.state!='CANCELLED' and values[k+1] not in ('-','--','---','発売なし','対象外'):raise OddsMatrixError('ineligible_pair_has_price_or_unknown_state')
                 excluded.append({'pair':list(pair),'original':cell.original,'state':'INELIGIBLE_CONFIRMED_ROSTER'})
     if {tuple(p['pair']) for p in pairs}!=expected:raise OddsMatrixError('eligible_market_incomplete')
-    return {'schema':'kyoto_cancelled_market.v1','source_sha256':sha256(raw).hexdigest(),'pair_count':len(pairs),'pairs':pairs,'excluded_pairs':excluded,'cancelled_horses':sorted(cancelled),'roster_sha256':sha256(racecard).hexdigest(),'historical_final_detected':'最終オッズ' in doc.get_text(' ',strip=True),'prediction_ready':False},active
+    return {'schema':'kyoto_cancelled_market.v1','source_sha256':sha256(raw).hexdigest(),'pair_count':len(pairs),'pairs':pairs,'excluded_pairs':excluded,'cancelled_horses':sorted(cancelled),'roster_sha256':sha256(racecard).hexdigest(),'historical_final_detected':source_final_odds_detected(raw),'prediction_ready':False},active

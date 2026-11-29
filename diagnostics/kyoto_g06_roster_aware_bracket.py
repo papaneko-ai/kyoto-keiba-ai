@@ -9,6 +9,7 @@ from collections import Counter
 from diagnostics.kyoto_cancel_odds_classifier import classify_odds_cell
 from hashlib import sha256
 from bs4 import BeautifulSoup
+from diagnostics.jra_odds_phase import source_final_odds_detected
 from diagnostics.jra_odds_matrix_parser import OddsMatrixError
 
 def parse_bracket_with_roster(raw,active_runners):
@@ -74,5 +75,5 @@ def parse_bracket_with_roster(raw,active_runners):
         "source_sha256":sha256(raw).hexdigest(),"source_bytes":len(raw),
         "matrix_dimension":len(ordered),"eligible_pair_count":len(expected),
         "pair_count":len(pairs),"pairs":pairs,
-        "historical_final_detected":"最終オッズ" in soup.get_text(" ",strip=True),
+        "historical_final_detected":source_final_odds_detected(raw),
         "pre_race_quote_accepted":False,"training_ready":False,"prediction_ready":False}

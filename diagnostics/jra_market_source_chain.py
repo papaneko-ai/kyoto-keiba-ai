@@ -20,6 +20,13 @@ class SourceChainError(ValueError):pass
 def _html_race_identity(raw,day,venue,race):
     soup=BeautifulSoup(raw.decode("cp932",errors="replace"),"html.parser")
     if not re.fullmatch(r"20\d{6}",day):return False
+    # The actual SP odds page has one dedicated date/venue/race/status heading.
+    headings=soup.select("h2.oddsSubTitle")
+    if headings:
+        if len(headings)!=1 or venue!="京都" or not soup.title or "オッズ" not in soup.title.get_text():return False
+        y,mo,d=int(day[:4]),int(day[4:6]),int(day[6:])
+        pattern=fr"{y}年\s*{mo}月\s*{d}日(?:\s*[(（][^()（）]*[)）])?\s*\d+回{re.escape(venue)}\d+日\s*{race}R\s*(?:\d{{1,2}}:[0-5]\d現在オッズ|最終オッズ)"
+        return re.fullmatch(pattern,headings[0].get_text(" ",strip=True)) is not None
     # The actual Nov29 SP racecard separates meeting date/venue and
     # race number into h2.subTitle and h3.titleBox. Reuse the independently
     # proved structural parser only for this observed racecard layout.
