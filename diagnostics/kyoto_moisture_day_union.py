@@ -204,9 +204,9 @@ def build(day,coverage,sources):
             newest=max(c["measurement_utc"] for c in eligible)
             rows=[c for c in eligible if c["measurement_utc"]==newest]
             if len({c["value_pct"] for c in rows})!=1:
-                selected[f]={"state":"CONFLICT","proofs":rows};continue
+                selected[f]={"state":"CONFLICT","proofs":copy.deepcopy(rows)};continue
             p=max(rows,key=lambda c:(c["utc"],int(c["run_id"]),c["sha256"]))
-            selected[f]={"state":"SOURCE_VERIFIED_PRESTART","proof":p}
+            selected[f]={"state":"SOURCE_VERIFIED_PRESTART","proof":copy.deepcopy(p)}
         per_race[n]={"state":"PER_FIELD_REVIEW","start_utc":cutoff.isoformat(),"fields":selected}
     return {"schema":"kyoto_moisture_day_union.v1","day":day,"race_denominator":12,"historical_measurements":historical,
         "historical_field_count":len({x["family"] for x in historical if x["state"]=="OBSERVED"}),
