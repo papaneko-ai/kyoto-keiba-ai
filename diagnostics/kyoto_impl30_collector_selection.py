@@ -61,7 +61,7 @@ IMPL43_ODDS_DEPLOYED_RECEIPT={
 }
 
 # Actual Nov29 G05 recovery and saved SP odds validation alignment.
-DEPLOYED_RECEIPT={
+IMPL43_G05_DEPLOYED_RECEIPT={
     "repo":IMPL43_ODDS_DEPLOYED_RECEIPT["repo"],
     "day":IMPL43_ODDS_DEPLOYED_RECEIPT["day"],
     "baseline":IMPL43_ODDS_DEPLOYED_RECEIPT["baseline"],
@@ -74,6 +74,22 @@ DEPLOYED_RECEIPT={
     "original_replay_run":46214315313,
     "original_replay_job":141194793414,
     "validation_scope":"Authenticated PC/SP R3 debut weights 13/13, SP current track fields and prestart rejection; saved odds replay race context; exact offline preflight; no live acquisition certification",
+}
+
+# Actual Nov29 11:12 current odds caution false rejection, SP identity and individual market preservation.
+DEPLOYED_RECEIPT={
+    "repo":IMPL43_G05_DEPLOYED_RECEIPT["repo"],
+    "day":IMPL43_G05_DEPLOYED_RECEIPT["day"],
+    "baseline":IMPL43_G05_DEPLOYED_RECEIPT["baseline"],
+    "override":"4393a29b40fc405645b60813ea310200208f9f93",
+    "parent_override":IMPL43_G05_DEPLOYED_RECEIPT["override"],
+    "preflight_run":46215365436,
+    "preflight_job":141198129378,
+    "artifact_id":15291537669,
+    "artifact_sha256":"08fdfc73e969d63c1b263050316f54736b65ed53fa6bdb65901e7f3a7113d60d",
+    "original_replay_run":46215397514,
+    "original_replay_job":141198229659,
+    "validation_scope":"Authenticated 11:12 PC8/8 SP12/12 menu replays: 16 current accepted and 4 true final rejected; wrong race and venue rejected; R9 quinella-only links preserved; three targeted tests plus offline preflight; no live target odds certification or formal risk closure",
 }
 
 # Independently verified evening source and exact original replay.
