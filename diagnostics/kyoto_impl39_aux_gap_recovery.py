@@ -222,15 +222,18 @@ def missing_records(records,current,prior,roster,clock):
     result={}
     for n,item in records.items():
         row=current.get(str(n))
-        if not item or not row or _utc(clock())>=_utc(item["verified_start_utc"]):
+        try:
+            if not item or not isinstance(row,dict) or _utc(clock())>=_utc(item["verified_start_utc"]):
+                result[n]=None;continue
+            cancelled=sorted(h["number"] for h in roster[str(n)]["runners"] if h.get("cancelled") is True)
+        except (ValueError,KeyError,TypeError,AttributeError):
             result[n]=None;continue
-        cancelled=sorted(h["number"] for h in roster[str(n)]["runners"] if h.get("cancelled") is True)
         def same(old):
             if not isinstance(old,dict) or old.get("paired_same_slot") is not True:return False
             if any(old.get(k)!=row.get(k) for k in ("roster_digest","named_roster_digest","start_utc")):return False
             try:return all(old["markets"][m]["cancelled_horses"]==cancelled and _utc(old["markets"][m]["utc"])<_utc(row["start_utc"]) for m in MARKETS)
             except (KeyError,TypeError,ValueError):return False
-        result[n]=None if any(same(s["races"].get(str(n))) for s in prior["slots"]) else item
+        result[n]=None if any(same(s["races"].get(str(n))) for s in prior.get("slots",[]) if isinstance(s,dict) and isinstance(s.get("races"),dict)) else item
     return result
 
 def bind_observed_sp(records,prior,clock):
@@ -296,7 +299,12 @@ def plan_profile_reserve(records,current,roster,prior,transport,day,clock):
     for n,item in records.items():
         row=current.get(str(n))
         if not item or not row:continue
-        for h in roster[str(n)]["runners"]:
+        try:runners=roster[str(n)]["runners"]
+        except (KeyError,TypeError,AttributeError):
+            unresolved.add((n,None));continue
+        if not isinstance(runners,list):
+            unresolved.add((n,None));continue
+        for h in runners:
             try:
                 from diagnostics.jra_pending_profile_plan import trusted_url
                 parent="www.jra.go.jp" if item["race_spec"].pc_racecard_url.startswith("https://www.jra.go.jp/") else "jra.jp"
