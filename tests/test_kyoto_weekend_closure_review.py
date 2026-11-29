@@ -88,6 +88,44 @@ class ClosureTests(unittest.TestCase):
    self.assertEqual(result["counts"]["profile"]["unknown_denominator_races"],1)
   bad=copy.deepcopy(d);bad["races"]["1"]["named_roster_digest"]="f"*64
   self.assertEqual(check(bad)["counts"]["racecard"]["verified"],11)
+ def test_sp_track_credit_requires_exact_independently_reopened_cell(self):
+  d=data();r=d["races"]["1"]
+  p={k:r[k] for k in ("roster_digest","named_roster_digest","start_utc")}
+  q={**r["track"]["weather"],"channel":"SP","source_kind":"INDEPENDENT_SP_PRESTART_CARD","run_id":"8"}
+  r["track"]["weather"]=q
+  p["track"]={"weather":{k:v for k,v in q.items() if k not in ("state","run_id")}}
+  source=[{"day":DAY,"run_id":"8","races":{"1":p}}]
+  def evaluate(slots,allowed=(8,)):
+   return coverage_gaps(DAY,d,[1],allowed_sp_market_run_ids=allowed,verified_sp_roster_slots=slots)
+  self.assertEqual(evaluate(source)["counts"]["weather"]["verified"],12)
+  self.assertEqual(evaluate([])["counts"]["weather"]["verified"],11)
+  self.assertEqual(evaluate(source,())["counts"]["weather"]["verified"],11)
+  bad=copy.deepcopy(source);bad[0]["races"]["1"]["track"]["weather"]["sha256"]="f"*64
+  self.assertEqual(evaluate(bad)["counts"]["weather"]["verified"],11)
+  bad=copy.deepcopy(source);bad[0]["races"]["1"]["named_roster_digest"]="f"*64
+  self.assertEqual(evaluate(bad)["counts"]["weather"]["verified"],11)
+ def test_conflict_retains_source_proofs_and_independent_track_not_horse_credit(self):
+  d=data();r=d["races"]["1"]
+  def stripped(v):return {k:x for k,x in v.items() if k not in ("state","run_id")}
+  a={k:r[k] for k in ("roster_digest","named_roster_digest","start_utc")}
+  a.update(run_id="1",origin="PC_OR_AUX",racecard=stripped(r["racecard"]),
+    horses={"1":{"profile":stripped(r["horses"]["1"]["profile"])}},
+    track={"weather":stripped(r["track"]["weather"])},markets={})
+  b=copy.deepcopy(a);b.update(run_id="2",roster_digest="e"*64,start_utc="2026-11-29T04:00:00Z")
+  b["horses"]={"1":{"prior_form":stripped(r["horses"]["1"]["prior_form"])}}
+  d["races"]["1"]={"state":"ROSTER_OR_START_CONFLICT","retained_conflict_sources":[a,b],
+    "independent_track_cutoff_utc":b["start_utc"],"track":{"weather":r["track"]["weather"]}}
+  v=coverage_gaps(DAY,d,[1,2]);q=v["races"][0]
+  self.assertEqual(v["counts"]["weather"]["verified"],12)
+  self.assertEqual(v["counts"]["racecard"]["verified"],11)
+  self.assertEqual(v["counts"]["profile"]["unknown_denominator_races"],1)
+  self.assertEqual(v["counts"]["profile"]["verified"],22)
+  self.assertEqual(len(q["retained_conflict_sources"]),2)
+  self.assertFalse(q["merged_conflict_certified"])
+  self.assertIn("prior_form",[x["family"] for x in q["retained_conflict_sources"][1]["source_bound_cells"]])
+  d["races"]["1"]["track"]["weather"]={**r["track"]["weather"],"sha256":"f"*64}
+  self.assertEqual(coverage_gaps(DAY,d,[1,2])["counts"]["weather"]["verified"],11)
+  self.assertEqual(coverage_gaps(DAY,d,[1])["counts"]["weather"]["verified"],11)
  def test_duplicate_native_and_index(self):
   rs=[run(),run(2)]
   self.assertEqual(slots(DAY,FILE,index(DAY,FILE,{"total_count":2,"workflow_runs":rs}),NOW)[0]["state"],"NATIVE_SLOT_AMBIGUOUS")
@@ -353,6 +391,25 @@ class PostraceIsolationTests(unittest.TestCase):
    v,s,c=self.invoke(**args)
    self.assertEqual(s["state"],"POSTRACE_REPLAY_FAILED_DAYTIME_RETAINED")
    self.assertFalse(v["postrace_history_index_complete"])
+ def test_newest_authenticated_replay_failure_falls_back_to_older_original(self):
+  from diagnostics.kyoto_weekend_closure_review import replay_postrace_isolated
+  calls=[]
+  def download(rid,name,path,repo,timeout):calls.append(("download",rid))
+  def decrypt(src,raw,**kw):raw.mkdir()
+  def replay(raw,**kw):
+   rid=int(kw["current_run"]);calls.append(("replay",rid))
+   if rid==2:raise ValueError("injected")
+   return self.history()
+  def include(c,h,**kw):
+   c["postrace_history_index_complete"]=h["prior_artifact_index_complete"]
+   return c
+  v,s=replay_postrace_isolated(DAY,self.candidates(),data(),{},{}, "key",
+   download=download,decrypt=decrypt,replay=replay,include=include,clock=lambda:0)
+  self.assertEqual(calls,[("download",2),("replay",2),("download",1),("replay",1)])
+  self.assertEqual(s["attempts"][0]["state"],"AUTHENTICATED_REPLAY_FAILED")
+  self.assertEqual(s["state"],"HISTORY_REPLAYED_INCOMPLETE")
+  self.assertFalse(v["postrace_history_index_complete"])
+  self.assertEqual(coverage_gaps(DAY,v,[1,2])["counts"]["racecard"]["verified"],12)
  def test_daytime_checkpoint_has_independent_counts_and_digest(self):
   import tempfile,json,hashlib,os
   from pathlib import Path

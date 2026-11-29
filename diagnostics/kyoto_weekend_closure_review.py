@@ -356,10 +356,13 @@ def coverage_gaps(day,coverage,allowed_run_ids,workout_review=None,allowed_worko
     # Only the exact, independently reopened SP card may establish its own
     # denominator. An SP market-run ID alone is not permission for any roster.
     sp_cards={}
+    sp_rows={}
     if day=="20261129":
         for slot in verified_sp_roster_slots:
             if slot.get("day")!=day or str(slot.get("run_id")) not in set(map(str,allowed_sp_market_run_ids)):continue
             for n,p in slot.get("races",{}).items():
+                if not isinstance(p,dict):continue
+                sp_rows.setdefault(n,[]).append((str(slot["run_id"]),p))
                 card=p.get("racecard",{})
                 if card.get("channel")=="SP" and card.get("source_kind")=="INDEPENDENT_SP_PRESTART_ROSTER":
                     sp_cards.setdefault(n,[]).append((str(slot["run_id"]),p))
@@ -367,7 +370,67 @@ def coverage_gaps(day,coverage,allowed_run_ids,workout_review=None,allowed_worko
     if coverage.get("day")!=day or coverage.get("schema")!="kyoto_impl30_day_source_coverage.v1" or coverage.get("race_denominator")!=12 or set(coverage.get("races",{}))!=set(RACES):raise ValueError("coverage_identity_incomplete")
     allowed=set(map(str,allowed_run_ids))
     allowed_workout=set(map(str,allowed_workout_run_ids))
-    allowed_markets=allowed|set(map(str,allowed_sp_market_run_ids))
+    allowed_sp=set(map(str,allowed_sp_market_run_ids))
+    allowed_markets=allowed|allowed_sp
+    def track_proof_ok(race,row,field,v,cutoff):
+        # SP permission is cell-specific, not a blanket run-ID allowance.
+        if not isinstance(v,dict):return False
+        if v.get("channel")!="SP":
+            return proof_ok(v,cutoff,day,allowed)
+        if field not in TRACK or v.get("source_kind")!="INDEPENDENT_SP_PRESTART_CARD" or not proof_ok(v,cutoff,day,allowed_sp):
+            return False
+        for rid,p in sp_rows.get(race,[]):
+            try:
+                if (rid!=str(v["run_id"]) or p["named_roster_digest"]!=row["named_roster_digest"]
+                    or stamp(p["start_utc"])!=stamp(row["start_utc"])):continue
+                if p["roster_digest"]!=row["roster_digest"] and (p.get("racecard",{}).get("source_kind")!="INDEPENDENT_SP_PRESTART_ROSTER"
+                    or set(p["horses"])!=set(row["horses"])):continue
+                q=p["track"][field]
+                if v=={**q,"state":"SOURCE_VERIFIED","run_id":rid}:return True
+            except (ValueError,KeyError,TypeError,AttributeError):continue
+        return False
+    def conflict_sources(race,row):
+        # Preserve hash-only, source-specific evidence; no incompatible horse
+        # denominators or market observations are certified together.
+        records=[];source_rows=row.get("retained_conflict_sources",[])
+        if not isinstance(source_rows,list):return [],None,[]
+        for x in source_rows:
+            try:
+                rid=str(x["run_id"]);origin=x["origin"];cut=stamp(x["start_utc"])
+                card={**x["racecard"],"state":"SOURCE_VERIFIED","run_id":rid}
+                if (origin not in ("PC_OR_AUX","SP_INDEPENDENT") or cut.strftime("%Y%m%d")!=day
+                    or not is_sha(x["roster_digest"]) or not is_sha(x["named_roster_digest"])
+                    or not proof_ok(card,cut,day,allowed if origin=="PC_OR_AUX" else allowed_sp)):continue
+                if origin=="SP_INDEPENDENT":
+                    if not any(rid==srid and all(x[k]==p[k] for k in ("roster_digest","named_roster_digest"))
+                        and cut==stamp(p["start_utc"]) and x["racecard"]==p["racecard"]
+                        for srid,p in sp_cards.get(race,[])):continue
+                cells=[]
+                def retain(f,v,h=None):
+                    p={**v,"state":"SOURCE_VERIFIED","run_id":rid}
+                    if proof_ok(p,cut,day,{rid}):
+                        cells.append({"family":f,**({"horse":h} if h else {}),
+                            **{k:p[k] for k in ("sha256","utc","value_digest")}})
+                retain("racecard",x["racecard"])
+                for h,fields in sorted(x.get("horses",{}).items()):
+                    if h in tuple(str(n) for n in range(1,19)):
+                        for f in HORSE:
+                            if isinstance(fields.get(f),dict):retain(f,fields[f],h)
+                for section,families in (("track",TRACK),("markets",MARKETS)):
+                    for f in families:
+                        if isinstance(x.get(section,{}).get(f),dict):retain(f,x[section][f])
+                records.append((x,cut,{"run_id":rid,"origin":origin,"roster_digest":x["roster_digest"],
+                    "named_roster_digest":x["named_roster_digest"],"start_utc":cut.isoformat(),
+                    "source_bound_cells":cells,"merged_certified":False}))
+            except (ValueError,KeyError,TypeError,AttributeError):continue
+        records.sort(key=lambda z:(z[2]["origin"],z[2]["run_id"],z[2]["roster_digest"],digest(canon(z[2]))))
+        earliest=None
+        if len(records)==len(source_rows) and len(records)>=2:
+            try:
+                proposed=min(z[1] for z in records)
+                if proposed==stamp(row["independent_track_cutoff_utc"]):earliest=proposed
+            except (ValueError,KeyError,TypeError,AttributeError):pass
+        return [z[2] for z in records],earliest,[z[0] for z in records]
     workout_review=workout_review or {}
     workout_rows=workout_review.get("races",{}) if workout_review.get("day")==day and workout_review.get("schema")=="kyoto_independent_workout_day_replay.v1" else {}
     cancellation_review=cancellation_review or {}
@@ -402,10 +465,29 @@ def coverage_gaps(day,coverage,allowed_run_ids,workout_review=None,allowed_worko
                 except (KeyError,TypeError,ValueError,AttributeError):continue
             roster=verified
         if not roster:
+            retained,earliest,sources=conflict_sources(race,row) if row.get("state")=="ROSTER_OR_START_CONFLICT" else ([],None,[])
             for f in FAMILIES:
-                if f in HORSE:totals[f]["unknown_denominator_races"]+=1
-                else:check(f,False)
-            detail.append({"race":int(race),"state":"ROSTER_OR_START_UNPROVED","missing":missing,"unknown_horse_families":list(HORSE)})
+                if f in HORSE:
+                    totals[f]["unknown_denominator_races"]+=1
+                    continue
+                good=False;v={}
+                if earliest is not None and f in TRACK+EXTRA:
+                    v=row.get("track" if f in TRACK else "supplementary_track_observations",{}).get(f,{})
+                    if v.get("source_kind")=="OFFICIAL_INDEPENDENT_TRACK_PAGE" and v.get("channel")!="SP":
+                        good=proof_ok(v,earliest,day,allowed)
+                    elif f in TRACK:
+                        for x in sources:
+                            try:
+                                q=x["track"][f];c=x["racecard"];rid=str(x["run_id"])
+                                if (v=={**q,"state":"SOURCE_VERIFIED","run_id":rid}
+                                    and q["sha256"]==c["sha256"] and stamp(q["utc"])==stamp(c["utc"])
+                                    and track_proof_ok(race,x,f,v,earliest)):
+                                    good=True;break
+                            except (ValueError,KeyError,TypeError,AttributeError):continue
+                check(f,good,proof=v if good else None)
+            detail.append({"race":int(race),"state":"ROSTER_OR_START_UNPROVED","missing":missing,
+                "unknown_horse_families":list(HORSE),"bound_evidence":bound,
+                "retained_conflict_sources":retained,"merged_conflict_certified":False})
             continue
         card=row.get("racecard",{})
         check("racecard",proof_ok(card,cutoff,day,{card["run_id"]} if standalone else allowed),proof=card)
@@ -429,7 +511,7 @@ def coverage_gaps(day,coverage,allowed_run_ids,workout_review=None,allowed_worko
         for section,keys in (("track",TRACK),("supplementary_track_observations",EXTRA)):
             for f in keys:
                 v=row.get(section,{}).get(f,{})
-                check(f,proof_ok(v,cutoff,day,allowed),proof=v)
+                check(f,track_proof_ok(race,row,f,v,cutoff),proof=v)
         a,b=(row.get("markets",{}).get(f,{}) for f in MARKETS)
         for f,v in zip(MARKETS,(a,b)):check(f,proof_ok(v,cutoff,day,allowed_markets),proof=v)
         cancelled=a.get("cancelled_horses")
@@ -577,7 +659,7 @@ def replay_postrace_isolated(day,metadata,coverage,roster,starts,key,*,download=
                 verified={str(x["run_id"]) for x in evidence if isinstance(x,dict) and "run_id" in x
                     and type(x.get("recomputed_races")) is int and 0<=x["recomputed_races"]<=12 and not x.get("error_class")}
                 if str(rid) not in verified:raise ValueError("postrace_current_replay_unverified")
-                failures={str(x["run_id"]) for x in status["attempts"] if x["state"]=="ORIGINAL_REOPEN_FAILED"}
+                failures={str(x["run_id"]) for x in status["attempts"] if x["state"] in ("ORIGINAL_REOPEN_FAILED","AUTHENTICATED_REPLAY_FAILED")}
                 complete=history.get("prior_artifact_index_complete") is True and failures<=verified
                 # An earlier candidate cannot hide a missing latest revision.
                 history={**history,"prior_artifact_index_complete":complete}
@@ -596,9 +678,12 @@ def replay_postrace_isolated(day,metadata,coverage,roster,starts,key,*,download=
                     combined["postrace_history_index_complete"]=False
                 return combined,status
             except Exception as exc:
+                row.update(state="AUTHENTICATED_REPLAY_FAILED",error_class=type(exc).__name__)
                 status.update(state="POSTRACE_REPLAY_FAILED_DAYTIME_RETAINED",current_archive_run_id=rid,error_class=type(exc).__name__)
-                return baseline,status
-    status["state"]="ALL_POSTRACE_ORIGINAL_REOPENS_FAILED_DAYTIME_RETAINED"
+                # A bad authenticated candidate must not veto an older one.
+                continue
+    if not any(x.get("state")=="AUTHENTICATED_REPLAY_FAILED" for x in status["attempts"]):
+        status["state"]="ALL_POSTRACE_ORIGINAL_REOPENS_FAILED_DAYTIME_RETAINED"
     return baseline,status
 
 def write_daytime_checkpoint(day,out,coverage,allowed,sp_allowed,sp_roster_slots):
