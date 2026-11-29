@@ -204,9 +204,35 @@ class ClosureTests(unittest.TestCase):
   r=run();r["conclusion"]="failure"
   v=slots(DAY,FILE,index(DAY,FILE,{"total_count":1,"workflow_runs":[r]}),NOW)
   self.assertEqual(v[0]["state"],"NATIVE_RUN_UNSUCCESSFUL")
- def test_incomplete_race_inventory(self):
+ def test_incomplete_race_inventory_isolated(self):
   d=data();del d["races"]["12"]
+  got=assess(DAY,d,[1,2])
+  self.assertEqual(got["counts"]["racecard"]["verified"],11)
+  self.assertEqual(got["counts"]["profile"]["unknown_denominator_races"],1)
+  self.assertEqual(len(got["inventory_errors"]),1)
+  self.assertFalse(got["all_reviewed_cells_present"])
+  d["day"]="20261128"
   with self.assertRaises(ValueError):assess(DAY,d,[1,2])
+ def test_invalid_individual_market_never_erases_other_families(self):
+  d=data();base=assess(DAY,d,[1,2])
+  d["races"]["1"]["markets"]["bracket_quinella"]=None
+  result=assess(DAY,d,[1,2])
+  self.assertEqual(result["counts"]["bracket_quinella"]["verified"],11)
+  self.assertEqual(result["counts"]["paired_market_same_slot"]["verified"],11)
+  self.assertEqual(result["counts"]["quinella"],base["counts"]["quinella"])
+  for f in FAMILIES:
+   if f not in ("bracket_quinella","paired_market_same_slot"):self.assertEqual(result["counts"][f],base["counts"][f],f)
+ def test_wrong_type_in_one_horse_or_track_keeps_other_families(self):
+  d=data();d["races"]["1"]["horses"]["1"]["profile"]=None
+  d["races"]["1"]["track"]["dirt_going"]=None
+  d["races"]["1"]["postrace"]["payout"]=None
+  result=assess(DAY,d,[1,2])
+  self.assertEqual(result["counts"]["profile"]["verified"],23)
+  self.assertEqual(result["counts"]["prior_form"]["verified"],24)
+  self.assertEqual(result["counts"]["turf_going"]["verified"],12)
+  self.assertEqual(result["counts"]["dirt_going"]["verified"],11)
+  self.assertEqual(result["counts"]["official_result"]["verified"],12)
+  self.assertEqual(result["counts"]["official_payout"]["verified"],11)
  def test_producer_job_artifact_classification_counterexamples(self):
   from diagnostics.kyoto_job_artifact_state import JOB,classify_artifact,SKIPPED
   for (filename,lane),name in JOB.items():
@@ -588,6 +614,10 @@ class DayItemRepairTests(unittest.TestCase):
    "races":{str(n):{"state":"SOURCE_VERIFIED_PRESTART","run_id":"8"} if n==1 else {"state":"NO_PRESTART_ORIGINAL"} for n in range(1,13)}}
   result=build(r)
   self.assertEqual(len([x for x in result["repair_rows"] if x["family"]=="cushion"]),11)
+  r["independent_cushion_day_replay"]["races"].pop("12")
+  partial=build(r)
+  self.assertTrue(any(x["race"]==1 and x["family"]=="cushion" for x in partial["verified_bound_cells"]))
+  self.assertTrue(any(x["race"]==12 and x["family"]=="cushion" and x["state"]=="REPLAY_UNAVAILABLE" for x in partial["repair_rows"]))
   self.assertTrue(any(x["race"]==1 and x["family"]=="cushion" for x in result["verified_bound_cells"]))
   r.pop("independent_cushion_day_replay")
   result=build(r)
