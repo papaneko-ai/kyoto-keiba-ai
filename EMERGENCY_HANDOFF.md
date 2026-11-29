@@ -848,3 +848,10 @@
 - reader preflight 46219494209 / job141210842343 SUCCESS / artifact15293445684 SHA256 dceaa4a115be516769f487f5dee67c3038ee9e57083341c58571f6e2c9a4507b。以前の実払戻検証は不変のreader部品の証拠として再利用、新reader実開催証明ではない。
 - main側のclosure coverage_gaps(): SP馬場項目をPC許可IDだけで拒否、ロスター競合時に独立取得証拠まで欠落扱い。個別のSP原本証跡・ロスター照合で項目だけ認定し、競合時にハッシュ・UTC・元run別証拠を保持、全候補の最早開始以前に結合できた独立馬場のみ計上。結果再解析が初回の認証済み原本で失敗しても別候補へ進む。履歴不完全時の確定認定禁止は維持。
 - 配備PR #201 HEAD f79a90eedc8f09156d522a743b6246626b8218c5 / tree e0412a6ab1c9e88ee910f3c4fc2d8e12d330c4b6。4ファイルのみ（closure本体・試験・日曜独立reader pin・receipt）。独立夜間producer、土曜reader、日中pin、固定予約、Secrets/Turso不変。PR CI確認後にmerge/main独立照合、実原本完全化と固定25の閉鎖は別。今回の修正方針は§135。
+
+
+## 144. E43-NIGHT-02 PR #201 本番反映・独立照合完了
+- 初回配備HEAD f79a90eedc8f09156d522a743b6246626b8218c5、closure独立試験成功、配備契約46219667680/job141211338840は旧固定readerと新日曜専用pinの不一致で失敗。旧承認workflow全文比較を維持し、許可差分を日曜専用readerとexact SHA検査だけに限定して契約試験を更新。実行コード・readerは変更なし。
+- 最終HEAD177aa6bbb444509760dce41d0f7a49e51632e945、tree a897d9b1441b9377a65aea9ffc968c083f17edb2。CI5/5成功（46219726706,46219726726,46219726729,46219726719,46219726717）。PR#201 merge済み。main7cab55225f7b9716561f692464318fa3eb2cf6e5 / tree同一、parents af68fb6a4022f5eda6e543b6efc5611b82b51cd5/177aa6bbb444509760dce41d0f7a49e51632e945。
+- 独立GET照合: 日曜夜間reader 40b2b89db9cb86b2ca940d45a4542ca6cc1eeeb5、土曜reader 37a10cec5a2923c0debf608854e2212ae531062c、結果取得producer 5820e864abf04f754c5d9046337b9f0aca9aa017、日曜日中 bf0504b524291915627ab0998218ce2f5a9e2188。変更5ファイルのみ。固定予約・Secrets/Turso・通信条件・日中とproducerは維持。
+- 第4段階のコード・配備認定済み、日曜実原本による統合結果の確認は別。次の優先は第5段階、検査件数でなく全必要項目充足・補完実効性・巻添え欠落を評価し、自己修正の原因特定→候補修正→再現検証→復旧を実際の証拠に接続。固定25正式閉鎖0/25、全装置改革完了未認定。§135の原則不変。
