@@ -14,6 +14,9 @@ if __package__:
     from .kyoto_day_item_repair_worklist import build as item_repair_worklist
     from .kyoto_market_applicability import replay_reports,apply as apply_market_applicability
     from .kyoto_sp_weight_union import apply_sp_weights
+    from .kyoto_semantic_data import apply_first_starts, summarize as semantic_summary
+    from .kyoto_semantic_weight_replay import review as review_weight_meaning
+    from .kyoto_moisture_day_union import review as review_moisture, apply as apply_moisture
 else:
     from kyoto_repair_control import recover_collection
     from kyoto_fixed_risk_worklist import worklist, continuity_worklist, continuity_summary
@@ -22,6 +25,9 @@ else:
     from kyoto_day_item_repair_worklist import build as item_repair_worklist
     from kyoto_market_applicability import replay_reports,apply as apply_market_applicability
     from kyoto_sp_weight_union import apply_sp_weights
+    from kyoto_semantic_data import apply_first_starts, summarize as semantic_summary
+    from kyoto_semantic_weight_replay import review as review_weight_meaning
+    from kyoto_moisture_day_union import review as review_moisture, apply as apply_moisture
 
 REPO="papaneko-ai/kyoto-keiba-ai"
 DAYS=("20261128","20261129")
@@ -805,6 +811,24 @@ def review(day,now,out,*,use_checkpoint=False):
         try:
             report["independent_cushion_day_replay"]=review_cushion(day,metadata["cushion-source.yml"],coverage,key,os.environ["KYOTO_CUSHION_READER"])
         except Exception as exc:report["independent_cushion_day_replay_error"]=type(exc).__name__
+        if day=="20261129":
+            try:
+                moisture=review_moisture(day,coverage,key,os.environ["KYOTO_MOISTURE_READER"])
+                merged,added=apply_moisture(report["coverage"],moisture)
+                moisture["added_prestart_by_field"]=added
+                report["independent_moisture_day_replay"]=moisture
+                report["coverage"]=merged
+                (out/"moisture_day_ledger.json").write_bytes(canon(moisture)+b"\n")
+            except Exception as exc:report["independent_moisture_day_replay_error"]=type(exc).__name__
+        # Domain semantics are an independent overlay, never an acquisition gate.
+        try:
+            observed=review_weight_meaning(day,metadata,report["coverage"],coverage,roster,key)
+            conflicts={(x["race"],str(x["horse"])) for x in report.get("sp_weight_union",{}).get("conflicts",[]) if x["family"]=="body_weight_change_kg"}
+            revised,ledger=apply_first_starts(report["coverage"],observed["proofs"],day,allowed|set(sp_allowed),coverage,conflicts)
+            ledger["replay_errors"]=observed["errors"]
+            report["coverage"]=revised
+            report["semantic_weight_replay"]=ledger
+        except Exception as exc:report["semantic_weight_replay_error"]=type(exc).__name__
     except Exception as exc:
         report["coverage_replay_error"]=type(exc).__name__
         if daytime_checkpoint is not None:
@@ -820,6 +844,11 @@ def review(day,now,out,*,use_checkpoint=False):
         report["fixed_risks"]=worklist(report,register.read_bytes())
         (out/"fixed_risk_worklist.json").write_bytes(canon(report["fixed_risks"])+b"\n")
     except Exception as exc:report["fixed_risk_worklist_error"]=type(exc).__name__
+    try:
+        semantics=semantic_summary(report["coverage"])
+        report["semantic_data"]=semantics
+        (out/"semantic_data_ledger.json").write_bytes(canon({"summary":semantics,"weight_replay":report.get("semantic_weight_replay",{})})+b"\n")
+    except Exception as exc:report["semantic_data_error"]=type(exc).__name__
     # Generate only from the independently evaluated day union, not receipt
     # flags or the number of completed diagnostic jobs.
     try:
@@ -863,6 +892,10 @@ def review(day,now,out,*,use_checkpoint=False):
         c=report["independent_cushion_day_replay"]
         summary.append(f"- クッション値独立原本: authenticated={len(c['authenticated_observations'])}, prestart={c['prestart_verified_races']}/12, replay_errors={len(c['replay_errors'])}; separate ledger, no full acquisition credit.")
     elif "independent_cushion_day_replay_error" in report:summary.append("- クッション値独立照合未完: "+report["independent_cushion_day_replay_error"])
+    if "independent_moisture_day_replay" in report:
+        m=report["independent_moisture_day_replay"]
+        summary.append(f"- 含水率独立原本: historical_fields={m['historical_field_count']}/4 / 発走前追加={m['added_prestart_by_field']} / 原本={len(m['authenticated_sources'])} / errors={len(m['replay_errors'])+len(m['source_errors'])}。測定と取得時点を区別。")
+    elif "independent_moisture_day_replay_error" in report:summary.append("- 含水率独立照合未完: "+report["independent_moisture_day_replay_error"])
     if "cancellation_review" in report:
         c=report["cancellation_review"]
         summary.append(f"- 取消馬独立照合: races={len(c['races'])}, replay_errors={len(c['errors'])}; 馬体重・増減のみ対象外（登録馬・他項目の分母は維持）。")
@@ -873,6 +906,10 @@ def review(day,now,out,*,use_checkpoint=False):
             families=sorted({m["family"] for m in r["missing"]})
             if families or r.get("unknown_horse_families"):summary.append(f"- R{r['race']:02d}: {r['state']}: {', '.join(families)}")
     else:summary.append("- 原本再検証未完: "+report.get("coverage_replay_error","UNKNOWN"))
+    if "semantic_data" in report:
+        summary.append("- 意味別充足（固定観測分母・実値・根拠付き非適用・未解決を分離）: "+str(report["semantic_data"]["families"].get("body_weight_change_kg",{})))
+        summary.append("- 意味状態の共通台帳: semantic_data_ledger.json。数値認定は増やさない。")
+    if "semantic_weight_replay_error" in report:summary.append("- 意味状態照合未完: "+report["semantic_weight_replay_error"])
     if "sp_weight_union" in report:
         v=report["sp_weight_union"]
         summary.append(f"- SP当日馬体重の項目別補完: {v['added_by_field']} / 矛盾={len(v['conflicts'])} / 新規通信0")

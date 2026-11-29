@@ -200,6 +200,23 @@ class Isolation(unittest.TestCase):
         self.assertEqual(post["original_replay_run"],46229366408)
         self.assertEqual(expected.count(weight["source"]),2)
         expected=expected.replace(weight["source"],post["source"])
+        # Moisture is an independent read-only historical/day overlay.
+        from diagnostics.kyoto_impl30_collector_selection import MOISTURE_ORIGINAL_REVIEW_RECEIPT as moisture
+        self.assertEqual(moisture["source"],"6c22a0e5914d43eef21280512a6b5b8f8b9fa743")
+        self.assertEqual(moisture["prestart_credit"],0)
+        moisture_filter="      - 'diagnostics/kyoto_sp_weight_union.py'\n"
+        self.assertEqual(expected.count(moisture_filter),2)
+        expected=expected.replace(moisture_filter,moisture_filter+"      - 'diagnostics/kyoto_moisture_day_union.py'\n      - 'tests/test_kyoto_moisture_day_union.py'\n      - '.github/workflows/kyoto-moisture-source.yml'\n")
+        expected=expected.replace("tests.test_kyoto_market_applicability tests.test_kyoto_sp_weight_union\n","tests.test_kyoto_market_applicability tests.test_kyoto_sp_weight_union tests.test_kyoto_moisture_day_union\n")
+        moisture_checkout="      - uses: actions/checkout@v4\n        if: ${{ env.TARGET_DAY == '20261129' }}\n        continue-on-error: true\n        with:\n          ref: '"+moisture["source"]+"'\n          path: trusted-moisture-reader\n          persist-credentials: false\n"
+        self.assertEqual(expected.count(cushion_checkout),1)
+        expected=expected.replace(cushion_checkout,cushion_checkout+moisture_checkout)
+        self.assertEqual(expected.count(cushion_env),1)
+        expected=expected.replace(cushion_env,cushion_env+'          export KYOTO_MOISTURE_READER="$GITHUB_WORKSPACE/trusted-moisture-reader"\n')
+        semantic_filter="      - 'diagnostics/kyoto_moisture_day_union.py'\n"
+        self.assertEqual(expected.count(semantic_filter),2)
+        expected=expected.replace(semantic_filter,semantic_filter+"      - 'diagnostics/kyoto_semantic_data.py'\n      - 'diagnostics/kyoto_semantic_weight_replay.py'\n      - 'tests/test_kyoto_semantic_data.py'\n")
+        expected=expected.replace("tests.test_kyoto_moisture_day_union\n","tests.test_kyoto_moisture_day_union tests.test_kyoto_semantic_data\n")
         self.assertEqual((ROOT/path).read_text(),expected)
     def test_native_probe(self):
         d=doc("native-scheduler-diagnostic")
