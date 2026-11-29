@@ -27,7 +27,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.race_day == '20261129' && '180ab4242d14b36b16c15981e67c3eef3188f02f' || 'c289c5ec4e6ad322a7e08acf173da3352ed23dba' }}
+          ref: ${{ inputs.race_day == '20261129' && 'e6a6e209d4bff1d47d91e693c6d80ef920f05304' || 'c289c5ec4e6ad322a7e08acf173da3352ed23dba' }}
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
