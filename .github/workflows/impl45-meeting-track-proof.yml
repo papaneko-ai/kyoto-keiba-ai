@@ -1,0 +1,158 @@
+name: E45 verify meeting-level track compensation from exact archived original cards
+on:
+  push:
+    branches: ['proof/impl45-meeting-track-originals']
+    paths: ['.github/workflows/impl45-meeting-track-proof.yml']
+permissions:
+  contents: read
+  actions: read
+  pull-requests: write
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ARCHIVE_KEY: ${{ secrets.KYOTO_JRA_ARCHIVE_AES256_HEX }}
+      KYOTO_TARGET_DAY: '20261129'
+      KYOTO_WEEKEND_HTTP_APPROVED: 'NO'
+      KYOTO_AUX_HTTP_APPROVED: 'NO'
+      KYOTO_POSTRACE_HTTP_APPROVED: 'NO'
+      KYOTO_FINAL_ODDS_HTTP_APPROVED: 'NO'
+      KYOTO_CUSHION_HTTP_APPROVED: 'NO'
+      KYOTO_MOISTURE_HTTP_APPROVED: 'NO'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: '2ff3236e6f8811d08626b02f2bc98e558a7e97d9'
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: '9942f44f080f95820465cea7057f949523dc5988'
+          path: trusted-reader
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11.18'
+      - run: python -m pip install --no-deps beautifulsoup4==4.15.0 soupsieve==4.1.3 typing-extensions==4.16.0 cryptography==46.0.7 cffi==2.1.1 pycparser==3.12
+      - name: Reuse prior exact day ledger and replay only authenticated condition source cards
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '2ff3236e6f8811d08626b02f2bc98e558a7e97d9'
+          test "$(git -C trusted-reader rev-parse HEAD)" = '9942f44f080f95820465cea7057f949523dc5988'
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15299924304" > prior-meta.json
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15299924304/zip" > prior-ledger.zip
+          mkdir -p proof
+          cd trusted-reader
+          PYTHONPATH="$PWD" python - <<'PY'
+          import sys,os,copy,json,hashlib,zipfile,tempfile
+          from pathlib import Path
+          from concurrent.futures import ThreadPoolExecutor
+          root=Path.cwd().parent
+          sys.path.insert(0,str(root/'diagnostics'))
+          from kyoto_meeting_track_union import apply,SCOPE
+          from kyoto_semantic_weight_replay import get_archive
+          from kyoto_day_item_repair_worklist import build
+          from diagnostics.kyoto_g03_independent_partial import verify_partial
+          from diagnostics.kyoto_g03_to_g06_input_adapter import records_from_g03
+          from diagnostics.kyoto_g05_conditions import _race_fields
+          from diagnostics.kyoto_impl30_day_coverage import proof,independent_track,digest,combine,TRACK
+          day='20261129';key=os.environ['ARCHIVE_KEY']
+          raw=(root/'prior-ledger.zip').read_bytes()
+          meta=json.loads((root/'prior-meta.json').read_text())
+          assert meta['id']==15299924304 and meta['workflow_run']['id']==46236786923 and meta['expired'] is False
+          assert meta['size_in_bytes']==len(raw) and meta['digest']=='sha256:1fc682f13a72aa87c8a690d2feda80bd970b7c69050762d6d9dd3ca9b2baaed3'
+          assert hashlib.sha256(raw).hexdigest()==meta['digest'][7:]
+          with zipfile.ZipFile(root/'prior-ledger.zip') as z:
+              names=[n for n in z.namelist() if Path(n).name=='review.json']
+              assert len(names)==1
+              prior=json.loads(z.read(names[0]))
+          assert prior['day']==day and not prior.get('coverage_replay_error')
+          checked=prior['coverage'];baseline=copy.deepcopy(checked['counts'])
+          assert baseline['weather']['verified']==12 and baseline['turf_going']['verified']==7 and baseline['dirt_going']['verified']==6,baseline
+          metadata=prior['workflows']
+          tasks=[]
+          for filename,lane in (('two-source-production-observer.yml','pc'),('auxiliary-refresh.yml','auxiliary')):
+              assert metadata[filename]['index_complete'] is True
+              for r in metadata[filename]['runs']:
+                  a=r.get('artifacts',{}).get(lane,{})
+                  if a.get('state')=='PRESENT':
+                      assert len(a['ids'])==1
+                      tasks.append((str(r['id']),lane,a['ids'][0]))
+          assert len(tasks)==8,tasks
+          def extract(task):
+              rid,lane,aid=task
+              try:
+                  with tempfile.TemporaryDirectory(prefix='track_proof_') as d:
+                      folder,archive_sha=get_archive(day,rid,lane,aid,Path(d),key,limit=25)
+                      # Reuse the production G03 independent verifier and exact card parser.
+                      # Deliberately do not reparse profiles, past form, workout or markets.
+                      verified=verify_partial(folder,expected_day=day)['verified_race_numbers']
+                      recs=records_from_g03(folder,day=day,skip_invalid_races=True)
+                      receipt=json.loads((folder/'g03_receipt.json').read_text())
+                      rows={}
+                      for race in verified:
+                          rec=recs[race]
+                          if rec is None:continue
+                          item=receipt['races'][str(race)]
+                          runners=item['runners']
+                          roster_digest=digest([(h['number'],h['frame'],h['name'],h['profile_navigation']) for h in runners])
+                          card=(folder/f'g03_official_racecard_{race:02d}.html').read_bytes()
+                          assert hashlib.sha256(card).hexdigest()==item['original_sha256']
+                          c=proof(item['original_sha256'],item['captured_at_utc'],roster_digest)
+                          track={f:proof(c['sha256'],c['utc'],v) for f,v in _race_fields(card).items() if f in TRACK and v is not None}
+                          rows[str(race)]={'roster_digest':roster_digest,'named_roster_digest':digest(rec['expected_named_runners']),
+                              'start_utc':rec['verified_start_utc'],'racecard':c,'horses':{str(h['number']):{} for h in runners},'track':track,'markets':{}}
+                      return {'day':day,'run_id':rid,'races':rows,'independent_track':independent_track(folder,day)}, {'run_id':rid,'lane':lane,'artifact_id':aid,'archive_sha256':archive_sha,'cards':len(rows)}
+              except Exception as exc:
+                  return None,{'run_id':rid,'lane':lane,'artifact_id':aid,'error_class':type(exc).__name__}
+          with ThreadPoolExecutor(max_workers=4) as pool:
+              pairs=list(pool.map(extract,tasks))
+          sources=[p for s,p in pairs];slots=[s for s,p in pairs if s is not None]
+          assert len(slots)==len(tasks),sources
+          sp=prior['independent_sp_source_coverage']['verified_market_slots']
+          allowed=[int(s['run_id']) for s in slots]
+          allowed_sp=[int(s['run_id']) for s in sp]
+          # Reconstruct only the condition and roster portion of the trusted day union.
+          reconstructed=combine(day,slots,sp_slots=sp)
+          result,ledger=apply(day,checked,reconstructed,slots,sp,allowed=allowed,allowed_sp=allowed_sp)
+          assert checked['counts']==baseline
+          assert result['counts_before_meeting_track_union']==baseline
+          assert len(ledger['added'])>0,ledger
+          assert not ledger['errors']
+          assert all(result['counts'][f]==baseline[f] for f in baseline if f not in TRACK)
+          for x in ledger['added']:
+              assert x['source_race']!=x['race'] and x['utc']<x['target_start_utc']
+              assert x['source_scope']==SCOPE and x['race_time_value_verified'] is False
+              assert x['source_card_sha256']==x['sha256']
+          assert result==apply(day,result,reconstructed,slots,sp,allowed=allowed,allowed_sp=allowed_sp)[0]
+          assert (result,ledger)==apply(day,checked,reconstructed,list(reversed(slots)),list(reversed(sp)),allowed=allowed,allowed_sp=allowed_sp)
+          # Check the new scope survives through the actual repair-worklist interface.
+          out=copy.deepcopy(prior);out['coverage']=result
+          for row in result['races']:
+              for item in row.get('weight_not_applicable',[]):
+                  item.setdefault('evidence',copy.deepcopy(prior['cancellation_review']['races'][str(row['race'])]))
+          work=build(out)
+          scoped=[x for x in work['verified_bound_cells'] if x['proof'].get('source_scope')==SCOPE]
+          assert len(scoped)==len(ledger['added'])
+          assert all(x['proof']['race_time_value_verified'] is False for x in scoped)
+          summary={'candidate':'2ff3236e6f8811d08626b02f2bc98e558a7e97d9','source_artifact':15299924304,'day':day,'originals':sources,
+                   'baseline':{f:baseline[f]['verified'] for f in TRACK},'after':{f:result['counts'][f]['verified'] for f in TRACK},
+                   'added':ledger['added_by_field'],'unresolved':ledger['unresolved'],'proofs':ledger['added'],
+                   'new_source_http_requests':0,'race_time_condition_certified':False,'model_promotion':False}
+          (root/'proof/summary.json').write_text(json.dumps(summary,sort_keys=True,ensure_ascii=False)+'\n')
+          print('MEETING_TRACK_PROOF',json.dumps({k:v for k,v in summary.items() if k not in ('originals','proofs')},sort_keys=True))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: impl45-meeting-track-original-proof
+          path: proof/
+          if-no-files-found: error
+          retention-days: 90
+      - name: Record exact source proof run
+        if: always()
+        env:
+          RESULT: ${{ job.status }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/issues/215/comments" -f body="E45 meeting-track actual-card proof (candidate 2ff3236e6f8811d08626b02f2bc98e558a7e97d9): $RESULT. Run: https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID . Uses prior authenticated day ledger and independently reopens exact card originals; no JRA HTTP or production write."
