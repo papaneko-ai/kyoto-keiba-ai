@@ -102,4 +102,49 @@ class AuxGap(unittest.TestCase):
         self.assertIs(run({**old,"paired_same_slot":False}),item)
         self.assertIs(run({**old,"roster_digest":"different"}),item)
         self.assertIsNone(run(old,END))
+
+    def test_proven_cached_profiles_release_only_unneeded_market_reserve(self):
+        from hashlib import sha256
+        from types import SimpleNamespace
+        from diagnostics.kyoto_impl39_aux_gap_recovery import plan_profile_reserve
+        from diagnostics.jra_pending_profile_plan import trusted_url
+        day="20261129"
+        href="/JRADB/accessU.html?CNAME=pw01dud01012023123456%2FAA"
+        url=trusted_url(href,parent_host="www.jra.go.jp")
+        raw=b"authenticated fixture bytes";d=sha256(raw).hexdigest()
+        row={"roster_digest":"a","named_roster_digest":"b","start_utc":END}
+        proof={"sha256":d,"utc":STAMP,"value_digest":"a"*64}
+        old={**row,"horses":{"1":{"profile":dict(proof),"prior_form":dict(proof)}}}
+        horse={"number":1,"name":"A","profile_navigation":href}
+        prior={"profiles":{(1,1):{"day":day,"name":"A","url":url,"raw":raw,"sha256":d,"captured_at_utc":STAMP,"run_id":"7"}},
+               "slots":[{"day":day,"run_id":"7","races":{"1":old}}]}
+        records={1:{"race_spec":SimpleNamespace(pc_racecard_url="https://www.jra.go.jp/JRADB/accessD.html"),"verified_start_utc":END}}
+        roster={"1":{"runners":[horse]}}
+        def plan(p):
+            c,s,t=self.make()
+            result=plan_profile_reserve(records,{"1":row},roster,p,t,day,lambda:STAMP)
+            return c,s,t,result
+        c,s,t,p=plan(prior)
+        self.assertEqual(p,{"reused_profile_history_proofs":1,"unresolved_profile_history_cells":0,"market_request_cap":MAX_EXTRA,"profile_reserve_active":False})
+        self.assertEqual(t.market_end,t.end)
+        self.assertIn(url,t.profile_cutoffs)
+        for i in range(MAX_EXTRA):t.open(Request(URL))
+        self.assertEqual(len(c.calls),20)
+        with self.assertRaises(ValueError):t.open(Request(URL))
+        import copy
+        for mutate in (
+            lambda x:x["slots"][0]["races"]["1"]["horses"]["1"].pop("prior_form"),
+            lambda x:x["profiles"][(1,1)].update(raw=b"tampered"),
+            lambda x:x["profiles"][(1,1)].update(url="https://example.invalid"),
+            lambda x:x["profiles"][(1,1)].update(captured_at_utc=END),
+            lambda x:x["slots"][0]["races"]["1"].update(named_roster_digest="wrong"),
+            lambda x:x["slots"][0].update(run_id="8"),
+        ):
+            bad=copy.deepcopy(prior);mutate(bad)
+            c,s,t,p=plan(bad)
+            self.assertEqual(p["unresolved_profile_history_cells"],1)
+            self.assertTrue(p["profile_reserve_active"])
+            self.assertEqual(t.market_cap,12)
+            self.assertEqual(t.market_end,t.end-35)
+
 if __name__=="__main__":unittest.main()

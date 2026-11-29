@@ -4,7 +4,8 @@ Preserve the initial 15-call/180-second refresh, same no-redirect client and
 pacer. A separately bounded recovery phase shares refusal state and seals
 the original receipt and G06 bundle. No source request in prior-archive replay.
 """
-import json,subprocess,tempfile,time
+import json,subprocess,tempfile,time,re
+from hashlib import sha256
 from pathlib import Path
 from datetime import timedelta
 from dataclasses import replace
@@ -189,10 +190,64 @@ def bind_observed_sp(records,prior,clock):
         except (SourceChainError,ValueError,TypeError,KeyError,AttributeError):continue
     return result
 
+def cached_profile_proved(prior,row,race,horse,url,day,cutoff,now):
+    """Reserve network only for a genuinely unresolved profile/history.
+    Reuse the already independently replayed slot proofs, not a receipt PASS.
+    Both fields must bind the exact cached bytes, horse, URL, roster and cutoff.
+    The normal G04 capture still independently revalidates every reused item.
+    """
+    try:
+        number=horse["number"]
+        cached=prior["profiles"][(race,number)]
+        raw=cached["raw"];when=_utc(cached["captured_at_utc"])
+        from diagnostics.kyoto_g04_all_horse_profiles import MAX_PROFILE
+        if (cached["day"]!=day or cached["name"]!=horse["name"] or cached["url"]!=url
+            or not re.fullmatch(r"[0-9]+",str(cached["run_id"])) or type(raw) is not bytes
+            or not 0<len(raw)<=MAX_PROFILE or sha256(raw).hexdigest()!=cached["sha256"]
+            or when.strftime("%Y%m%d")!=day or not when<cutoff or when>now):
+            return False
+        for slot in prior["slots"]:
+            if slot.get("day")!=day or str(slot.get("run_id"))!=str(cached["run_id"]):continue
+            old=slot.get("races",{}).get(str(race))
+            if not isinstance(old,dict) or any(old.get(k)!=row.get(k) for k in ("roster_digest","named_roster_digest","start_utc")):continue
+            fields=old["horses"][str(number)]
+            if all(fields[f]["sha256"]==cached["sha256"] and _utc(fields[f]["utc"])==when
+                   and re.fullmatch(r"[0-9a-f]{64}",fields[f]["value_digest"]) for f in ("profile","prior_form")):
+                return True
+    except (KeyError,TypeError,ValueError,AttributeError,OSError):
+        pass
+    return False
+
+def plan_profile_reserve(records,current,roster,prior,transport,day,clock):
+    # Keep the verified URL cutoff for each horse, even for cached items, so
+    # G04 can still try to repair one if its independent recheck fails.
+    proven=set();unresolved=set()
+    for n,item in records.items():
+        row=current.get(str(n))
+        if not item or not row:continue
+        for h in roster[str(n)]["runners"]:
+            try:
+                from diagnostics.jra_pending_profile_plan import trusted_url
+                parent="www.jra.go.jp" if item["race_spec"].pc_racecard_url.startswith("https://www.jra.go.jp/") else "jra.jp"
+                url=trusted_url(h["profile_navigation"],parent_host=parent)
+                cutoff=_utc(item["verified_start_utc"]);now=_utc(clock())
+                if now>=cutoff:continue
+                transport.profile_cutoffs[url]=min(cutoff,transport.profile_cutoffs.get(url,cutoff))
+                key=(n,h["number"])
+                if cached_profile_proved(prior,row,n,h,url,day,cutoff,now):proven.add(key)
+                else:unresolved.add(key)
+            except (ValueError,TypeError,KeyError,AttributeError):continue
+    # The existing total/time/refusal constraints are unchanged. Only release
+    # the old unnecessary reserve if all eligible profile cells are proven.
+    if unresolved:
+        transport.market_cap=12
+        transport.market_end=max(transport.monotonic(),transport.end-35)
+    return {"reused_profile_history_proofs":len(proven),"unresolved_profile_history_cells":len(unresolved),
+            "market_request_cap":transport.market_cap,"profile_reserve_active":bool(unresolved)}
+
 def repair(root,*,day,prior,transport,clock):
     from diagnostics.kyoto_g06_all12_capture import run_twelve
     from diagnostics.kyoto_g06_nested_bundle import bundle_g06,bundle_interrupted_g06,BundleError
-    from diagnostics.jra_pending_profile_plan import trusted_url
     from diagnostics.kyoto_g04_all_horse_profiles import capture
     root=Path(root)
     out={"schema":"kyoto_aux_gap_recovery.v1","prior_slots":len(prior["slots"]),"prior_errors":prior["errors"],"markets_attempted":False,"profiles_attempted":False,"source_only":True}
@@ -205,22 +260,7 @@ def repair(root,*,day,prior,transport,clock):
         missing=bind_observed_sp(missing_records(records,current["races"],prior,roster,clock),prior,clock)
         out["market_target_races"]=[n for n,v in missing.items() if v is not None]
         out["sp_link_bound_races"]=[n for n,v in missing.items() if v is not None and v["race_spec"].sp_racecard_url]
-        # Bind each exact, independently verified profile link to its race
-        # cutoff. Duplicates use the earlier cutoff, never a guessed URL.
-        for n,item in records.items():
-            if not item or str(n) not in current["races"]:continue
-            for h in roster[str(n)]["runners"]:
-                try:
-                    parent="www.jra.go.jp" if item["race_spec"].pc_racecard_url.startswith("https://www.jra.go.jp/") else "jra.jp"
-                    url=trusted_url(h["profile_navigation"],parent_host=parent)
-                    cutoff=_utc(item["verified_start_utc"])
-                    transport.profile_cutoffs[url]=min(cutoff,transport.profile_cutoffs.get(url,cutoff))
-                except (ValueError,TypeError,KeyError):continue
-        # Preserve profile opportunity even if G06 repeatedly fails. A
-        # complete earlier market pair is not fetched again by this phase.
-        if transport.profile_cutoffs:
-            transport.market_cap=12
-            transport.market_end=max(transport.monotonic(),transport.end-35)
+        out["profile_reserve_plan"]=plan_profile_reserve(records,current["races"],roster,prior,transport,day,clock)
         if out["market_target_races"] and not transport.state["refused"]:
             stage=root/"g06_unsealed"
             def before_race(item):
