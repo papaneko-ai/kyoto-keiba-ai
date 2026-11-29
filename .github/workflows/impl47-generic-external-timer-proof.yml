@@ -1,0 +1,24 @@
+name: E47 external reservation adapter offline proof
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'external/kyoto-meeting-timer.mjs'
+      - 'tests/test_kyoto_meeting_timer.mjs'
+      - 'diagnostics/kyoto_meeting_reservation.py'
+      - '.github/workflows/impl47-generic-external-timer-proof.yml'
+permissions:
+  contents: read
+jobs:
+  timer-proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test tests/test_kyoto_meeting_timer.mjs

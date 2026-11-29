@@ -36,6 +36,8 @@ SLOTS = {
     "0 10 * * *": "postrace", "0 12 * * *": "handoff",
     "0 13 * * *": "postrace",
     "30 11 * * *": "workout", "30 22 * * *": "workout",
+    # 08:30 JST: an independent pre-core opportunity for both conditions.
+    "30 23 * * *": "condition",
 }
 VENUES = "札幌|函館|福島|新潟|中山|東京|中京|京都|阪神|小倉"
 RUN_TITLE = re.compile(r"kyoto-meeting:([0-9]{8}):(daytime|PC|SP|auxiliary|postrace)(?::([A-Za-z0-9_-]{1,64}))?")
