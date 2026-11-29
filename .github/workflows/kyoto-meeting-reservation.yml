@@ -21,13 +21,13 @@ on:
       phase:
         type: choice
         required: true
-        options: [daytime, PC, SP, auxiliary, postrace, handoff, condition]
+        options: [daytime, PC, SP, auxiliary, postrace, handoff, condition, final-odds]
       slot_id:
         type: string
         required: true
         description: Exact reservation identity; use utc-HHMM for matching native slot
   workflow_run:
-    workflows: ['Kyoto generic meeting source acquisition']
+    workflows: ['Kyoto generic meeting source acquisition', 'Kyoto generic final market source acquisition']
     types: [completed]
     branches: [main]
 permissions:

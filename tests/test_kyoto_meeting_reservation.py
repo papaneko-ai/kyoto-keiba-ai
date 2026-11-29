@@ -85,6 +85,25 @@ class ReservationTests(unittest.TestCase):
             rows=r.route_opportunities(r.reservation("20270104",phase,"manual"),repo=REPO,
                 calendar=lambda _:{"state":"KYOTO_PLANNED"},list_runs=lambda _:[],dispatch=lambda *_:None)
             self.assertEqual([x["workflow"] for x in rows],[workflow])
+    def test_postrace_and_final_completion_independent_handoff(self):
+        base={"id":321,"head_repository":{"full_name":REPO},"head_branch":"main",
+              "event":"workflow_dispatch","status":"completed","conclusion":"failure"}
+        request=r.trusted_source_handoff({"workflow_run":{**base,"path":".github/workflows/"+r.SOURCE,
+            "display_title":"kyoto-meeting:20270104:postrace:utc-1000"}},REPO)
+        calls=[]
+        def dispatch(f,i):
+            calls.append((f,i))
+            if f==r.HANDOFF:raise OSError()
+        result=r.route_opportunities(request,repo=REPO,calendar=lambda _:self.fail("no calendar"),list_runs=lambda _:[],dispatch=dispatch,from_source_completion=True)
+        self.assertEqual([f for f,_ in calls],[r.HANDOFF,r.FINAL])
+        self.assertEqual(calls[1][1]["parent_run"],"321")
+        self.assertEqual([v["state"] for v in result],["DISPATCH_FAILED","DISPATCH_ACCEPTED_NOT_RUN_PROOF"])
+        request=r.trusted_source_handoff({"workflow_run":{**base,"id":322,"path":".github/workflows/"+r.FINAL,
+            "display_title":"kyoto-final-odds:20270104:source-321"}},REPO)
+        self.assertEqual(request,r.reservation("20270104","handoff","final-322"))
+        calls.clear()
+        result=r.route_opportunities(request,repo=REPO,calendar=lambda _:self.fail("no calendar"),list_runs=lambda _:[],dispatch=lambda f,i:calls.append((f,i)),from_source_completion=True)
+        self.assertEqual([f for f,_ in calls],[r.HANDOFF])
     def test_dispatch_failure_is_not_success(self):
         def broken(*_):raise OSError()
         result=r.route(r.reservation("20270104","SP","recovery-1"),repo=REPO,
