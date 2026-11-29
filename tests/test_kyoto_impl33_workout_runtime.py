@@ -16,7 +16,8 @@ class Runtime(unittest.TestCase):
         self.assertEqual(set(found),{2,3});self.assertEqual(conflicts,{1})
     def test_preview_reused_earliest_identical(self):
         a=source_record(sample(),'2026-11-26T04:00:00Z',URL,'PRIMARY',9);b=dict(a,stamp='2026-11-27T04:00:00+00:00')
-        self.assertEqual(unique_snapshots([b,a]),[a])
+        self.assertEqual(unique_snapshots([b,a,a]),[a,b])
+        self.assertEqual(len(unique_snapshots([a,{**a,'stamp':'2026-11-26T04:00:00Z'}])),1)
     def test_join_preview_without_fake_numbers(self):
         a=source_record(sample(),'2026-11-26T04:00:00Z',URL,'PRIMARY',9)
         o={'roster':{2:'A',5:'B'},'start':'2026-11-28T04:00:00Z'}

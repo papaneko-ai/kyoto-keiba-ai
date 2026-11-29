@@ -256,7 +256,7 @@ def previews(day,key,budget):
     except Exception:pass
     return out
 
-def previous(day,key,budget,*,on_index=lambda x:None):
+def previous(day,key,budget,*,on_index=lambda x:None,on_error=lambda x:None):
     out=[]
     try:
         for r in eligible_runs(budget,day,WORKFLOW):
@@ -278,12 +278,15 @@ def previous(day,key,budget,*,on_index=lambda x:None):
                         on_index({'raw':raw,'stamp':m['captured_utc'],'run_id':rid})
                     except Exception:pass
                     for i,m in enumerate(d['snapshots']):
-                        if m['kind'] not in ('PRIMARY','SECONDARY') or type(m['race']) is not int or not 1<=m['race']<=12:continue
-                        name=f'source_{i:03d}.aesgcm';aad=f'kyoto-workout-runtime-v1|{REPO}|{rid}|{day}|{i}'.encode()
-                        raw=read_snapshot((p/name).read_bytes(),m,key,aad)
-                        out.append(source_record(raw,m['captured_utc'],m['url'],m['kind'],m['race']))
-            except Exception:continue
-    except Exception:pass
+                        try:
+                            if m['kind'] not in ('PRIMARY','SECONDARY') or type(m['race']) is not int or not 1<=m['race']<=12:continue
+                            name=f'source_{i:03d}.aesgcm';aad=f'kyoto-workout-runtime-v1|{REPO}|{rid}|{day}|{i}'.encode()
+                            raw=read_snapshot((p/name).read_bytes(),m,key,aad)
+                            out.append(source_record(raw,m['captured_utc'],m['url'],m['kind'],m['race']))
+                        except Exception as exc:
+                            on_error({'run_id':rid,'snapshot':i,'error_class':type(exc).__name__})
+            except Exception as exc:on_error({'run_id':rid,'error_class':type(exc).__name__})
+    except Exception as exc:on_error({'scope':'workout_history','error_class':type(exc).__name__})
     return out
 
 # Exact existing isolated pre-day capture: reuse only its authenticated bytes.
@@ -348,7 +351,10 @@ class PublicFetch:
         try:return get(url)
         finally:self.last[origin]=time.monotonic()
 
-def identity(x):return x['kind'],x['race'],x['url'],digest(x['raw'])
+# Content equality is not observation identity. Preserve different capture
+# times even when the returned bytes have not changed; only an exact
+# observation can be deduplicated during archive replay.
+def identity(x):return x['kind'],x['race'],x['url'],digest(x['raw']),utc(x['stamp']).isoformat()
 def unique_snapshots(items):
     found={}
     for x in items:
@@ -615,11 +621,12 @@ def record_primary_discovery(out,report,races):
 
 def append_snapshot(out,report,key,x):
     sha=digest(x['raw'])
-    if any((m['kind'],m['race'],m['url'],m['source_sha256'])==(x['kind'],x['race'],x['url'],sha) for m in report['snapshots']):return
+    stamp=utc(x['stamp']).isoformat()
+    if any((m['kind'],m['race'],m['url'],m['source_sha256'],utc(m['captured_utc']).isoformat())==(x['kind'],x['race'],x['url'],sha,stamp) for m in report['snapshots']):return
     i=len(report['snapshots']);day=report['day'];rid=report['run_id']
     aad=f'kyoto-workout-runtime-v1|{REPO}|{rid}|{day}|{i}'.encode()
     sh=seal(out,f'source_{i:03d}.aesgcm',x['raw'],key,aad)
-    report['snapshots'].append({'race':x['race'],'kind':x['kind'],'url':x['url'],'captured_utc':x['stamp'],'source_sha256':sha,'ciphertext_sha256':sh,'archive_aad':aad.decode()})
+    report['snapshots'].append({'race':x['race'],'kind':x['kind'],'url':x['url'],'captured_utc':stamp,'source_sha256':sha,'ciphertext_sha256':sh,'archive_aad':aad.decode()})
     checkpoint(out,report)
 
 def run(day,out,key,rid):
@@ -634,7 +641,7 @@ def run(day,out,key,rid):
     checkpoint(out,report)
     saved_budget=Budget(55)
     prior_indexes=[]
-    items=unique_snapshots(previews(day,key,Budget(30))+previous(day,key,saved_budget,on_index=prior_indexes.append)+preday_saved(day,key,saved_budget))
+    items=unique_snapshots(previews(day,key,Budget(30))+previous(day,key,saved_budget,on_index=prior_indexes.append,on_error=report['archive_errors'].append)+preday_saved(day,key,saved_budget))
     fetch=PublicFetch(Budget(160))
     save=lambda x:append_snapshot(out,report,key,x)
     for x in items:save(x)
