@@ -12,6 +12,7 @@ on:
       - '.github/workflows/kyoto-meeting-workout.yml'
       - '.github/workflows/kyoto-meeting-source.yml'
       - '.github/workflows/kyoto-meeting-handoff.yml'
+      - '.github/workflows/kyoto-official-market-sale-report.yml'
 permissions:
   contents: read
 jobs:
@@ -48,6 +49,10 @@ jobs:
               assert target['on']['workflow_dispatch']['inputs']['race_day']['type']=='string'
               assert 'inputs.slot_id' in target['run-name']
               assert target['permissions']=={'contents':'read','actions':'read'}
+          report=load(r.SALE_REPORT)
+          assert set(report['on']['workflow_dispatch']['inputs'])=={'day'}
+          assert report['on']['workflow_dispatch']['inputs']['day']['type']=='string'
+          assert 'inputs.day' in report['run-name']
           condition=load(r.CONDITION)
           assert set(condition['jobs'])=={'cushion','moisture'}
           assert condition['jobs']['moisture']['needs']=='cushion' and 'always()' in condition['jobs']['moisture']['if']
