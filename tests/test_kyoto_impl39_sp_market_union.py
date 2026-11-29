@@ -143,6 +143,28 @@ class SPUnion(unittest.TestCase):
                 self.assertEqual(only["totals"]["racecards"],1)
                 self.assertEqual(only["totals"]["paired_same_slot_races"],0)
 
+    def test_current_dedicated_weight_fields_and_isolation(self):
+        from diagnostics.kyoto_impl39_sp_market_union import card_weights
+        from datetime import datetime
+        from hashlib import sha256
+        when=datetime.fromisoformat(STAMP.replace("Z","+00:00"))
+        names=((1,1,"馬1"),(2,2,"馬2"),(3,3,"馬3"),(4,4,"馬4"))
+        card=('<table><tr><th class="uma">馬名 / 馬体重</th></tr>'+
+              ''.join(f'<tr><td class="uban">{n}</td><td><a href="/JRADB/accessU.html">{nm}</a><span><span class="batai">{v}</span></span></td></tr>'
+                       for (n,_,nm),v in zip(names,("498kg(-4)","480kg(初出走)","502kg(±0)","未発表")))+
+              '</table>').encode("cp932")
+        def read(raw):return card_weights(raw,names,sha256(raw).hexdigest(),when)
+        got=read(card)
+        self.assertEqual(got["1"]["body_weight_kg"],{**proof(sha256(card).hexdigest(),STAMP,498),"channel":"SP","source_kind":"INDEPENDENT_SP_PRESTART_WEIGHT"})
+        self.assertEqual(got["1"]["body_weight_change_kg"]["value_digest"],digest(-4))
+        self.assertEqual(set(got["2"]),{"body_weight_kg"})
+        self.assertEqual(got["3"]["body_weight_change_kg"]["value_digest"],digest(0))
+        self.assertNotIn("4",got)
+        bad=card.replace(b'498kg(-4)',b'498kg(-4)</span><span class="batai">300kg(+1)')
+        self.assertNotIn("1",read(bad));self.assertIn("2",read(bad))
+        self.assertEqual(read(card.replace("馬体重".encode("cp932"),"負担重量".encode("cp932"))),{})
+        self.assertNotIn("1",read(card.replace("馬1".encode("cp932"),"別馬".encode("cp932"))))
+        self.assertEqual(got,read(card))
     def test_explicit_disabled_market_vs_missing_link_and_registered_frames(self):
         from diagnostics.kyoto_impl39_sp_market_union import market_sale_observation
         from datetime import datetime
