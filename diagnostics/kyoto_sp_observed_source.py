@@ -147,7 +147,7 @@ def _capture_sp_observed_markets(root, opener, racecard, referer,
         find_market_links,MarketNavigationError)
     receipt["sp_odds_originals_verified"]=False
     try:
-        token=exact_odds_action(racecard,"SP")
+        token=exact_odds_action(racecard,"SP",race_day=day,race_number=number)
         seen={token}
         receipt["network_requests_started"]+=1
         page=http_fetch(opener,"SP",f"https://{source_host}/JRADB/accessO.html",

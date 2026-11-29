@@ -921,3 +921,26 @@ class EmptyAlternateSourceMustNeverVerifyRosterTests(unittest.TestCase):
       race_start_utc="2026-11-14T06:45:00Z"),((1,1),(2,2)))
 
 if __name__=="__main__":unittest.main()
+
+
+class RaceScopedOddsActionTests(unittest.TestCase):
+ def page(self,channel,scoped,extra=""):
+  prefix="pw" if channel=="PC" else "sw"
+  def anchor(token):
+   return '<a href="#" onclick="return doAction(\'/JRADB/accessO.html\',\''+token+'\')">オッズ</a>'
+  generic=anchor(prefix+"15oli00/AA")
+  inner="".join(anchor(x) for x in scoped)
+  header=('<div id="race_related_link"><ul><li class="odds">'+inner+'</li></ul></div>' if channel=="PC" else '<div id="raceTitle"><div class="shutubahyoToBtnArea racecard">'+inner+'</div></div>')
+  return html(generic+generic+header+extra)
+ def test_actual_race_header_shape_both_channels(self):
+  for ch,prefix in (("PC","pw"),("SP","sw")):
+   token=prefix+"151ouS308202605080320261129Z/TEST"
+   raw=self.page(ch,[token])
+   with self.assertRaises(SourceChainError):exact_odds_action(raw,ch)
+   self.assertEqual(exact_odds_action(raw,ch,race_day="20261129",race_number=3),token)
+   for invalid in (token.replace("0320261129","0420261129"), token.replace("20261129","20261128"),token.replace(prefix,"sw" if ch=="PC" else "pw")):
+    with self.assertRaises(SourceChainError):exact_odds_action(self.page(ch,[invalid]),ch,race_day="20261129",race_number=3)
+   with self.assertRaises(SourceChainError):exact_odds_action(self.page(ch,[token,token.replace("/TEST","/OTHER")]),ch,race_day="20261129",race_number=3)
+   with self.assertRaises(SourceChainError):exact_odds_action(self.page(ch,[token],'<a onclick="doAction(\'/JRADB/accessO.html\',\''+prefix+'OTHER/AA\')">オッズ</a>'),ch,race_day="20261129",race_number=3)
+ def test_legacy_unique_unchanged(self):
+  self.assertEqual(exact_odds_action(html(LINK),"PC",race_day="20261129",race_number=3),"pw15oli00/6D")

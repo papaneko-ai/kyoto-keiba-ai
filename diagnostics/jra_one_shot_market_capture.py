@@ -228,17 +228,52 @@ def verify_live_racecard_roster(original,channel,spec,active_runners,
             "source_only":True}
 
 
-def exact_odds_action(raw,channel):
+def exact_odds_action(raw,channel,*,race_day=None,race_number=None):
+    """Resolve a race-scoped observed action, never synthesize a token.
+    Preserve the original unambiguous legacy route; when the official page
+    contains both a global menu and a race button, prove the latter by
+    channel, exact race/date suffix and the observed race-header container.
+    """
+    if channel not in ("PC","SP"):
+        raise SourceChainError("unverified_navigation_token")
+    if (race_day is None)!=(race_number is None):
+        raise SourceChainError("invalid_odds_race_context")
+    if race_day is not None and (not isinstance(race_day,str) or
+            not re.fullmatch(r"20\d{6}",race_day) or
+            type(race_number) is not int or not 1<=race_number<=12):
+        raise SourceChainError("invalid_odds_race_context")
     soup=BeautifulSoup(raw.decode("cp932",errors="replace"),"html.parser")
     values=set()
+    scoped=set()
+    prefix="pw" if channel=="PC" else "sw"
+    # Containers independently observed in the actual Nov29 PC and SP pages.
+    selector="#race_related_link li.odds a" if channel=="PC" else "#raceTitle .shutubahyoToBtnArea.racecard a"
+    scoped_nodes={id(a) for a in soup.select(selector)}
     for a in soup.select("a"):
         if a.get_text(" ",strip=True)!="オッズ":continue
         match=ACTION.search(a.get("onclick",""))
-        if match:values.add(match.group(2))
+        if match:
+            token=match.group(2)
+            values.add(token)
+            if id(a) in scoped_nodes:scoped.add(token)
+    if race_day is not None and scoped:
+        # Refuse all unexpected scoped actions, including a different race or
+        # an ambiguous same-race token. Ignore only the proven generic menu.
+        pattern=prefix+r"151ouS[0-9]+"+f"{race_number:02d}{race_day}"+r"Z/[A-Za-z0-9]+"
+        if len(scoped)!=1 or not all(re.fullmatch(pattern,x) for x in scoped):
+            raise SourceChainError("odds_race_scoped_navigation_mismatch")
+        token=next(iter(scoped))
+        if any(not re.fullmatch(prefix+r"15oli00/[A-Za-z0-9]+",x) for x in values-{token}):
+            raise SourceChainError("odds_navigation_ambiguous_or_missing")
+        return token
     if len(values)!=1:raise SourceChainError("odds_navigation_ambiguous_or_missing")
     token=next(iter(values))
-    if (channel=="PC")!=(token.startswith("pw")) or not re.fullmatch(r"[A-Za-z0-9]+/[A-Za-z0-9]+",token):
+    if not re.fullmatch(prefix+r"[A-Za-z0-9]+/[A-Za-z0-9]+",token):
         raise SourceChainError("unverified_navigation_token")
+    # A race-bound token outside the proven race header must not silently
+    # fall back to the old unique-link path.
+    if race_day is not None and re.match(r"(?:pw|sw)151ouS",token):
+        raise SourceChainError("odds_race_scoped_navigation_mismatch")
     return token
 
 def observed_next_market_action(raw, channel, spec, *, step):
@@ -465,7 +500,7 @@ def capture(out,*,channel,verified_start_utc,active_runners,now_utc=None,opener=
                 captured_at_utc=racecard["captured_at_utc"],
                 observed_utc=datetime.now(timezone.utc).isoformat(),
                 verified_start_utc=start.isoformat())
-        token=exact_odds_action(racecard["raw"],channel)
+        token=exact_odds_action(racecard["raw"],channel,race_day=spec.race_day,race_number=spec.race_number)
         menu_url=f"https://{host}/JRADB/accessO.html"
         menu=http_fetch(opener,channel,menu_url,cname=token,referer=source,pacer=pacer)
         persist_original_once(folder,"official_odds_menu.html",menu["raw"],menu)
