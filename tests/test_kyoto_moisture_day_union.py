@@ -49,6 +49,14 @@ class MoistureDay(unittest.TestCase):
         merged,added=apply(c,ledger)
         self.assertEqual(added[FIELDS[0]],11);self.assertEqual(merged["races"][0]["bound_evidence"],c["races"][0]["bound_evidence"])
         self.assertEqual(merged["counts"][FIELDS[0]]["verified"],12)
+    def test_invalid_proof_in_one_cell_preserves_other_fields_and_races(self):
+        ledger=build(NEXT,context(NEXT),[source(NEXT,1)])
+        ledger["races"]["1"]["fields"][FIELDS[0]]["proof"]["sha256"]="invalid"
+        cov=reviewed();merged,added=apply(cov,ledger)
+        self.assertEqual(added[FIELDS[0]],11)
+        self.assertTrue(all(added[f]==12 for f in FIELDS[1:]))
+        self.assertEqual(len(merged["moisture_cell_errors"]),1)
+        self.assertEqual(cov,reviewed())
     def test_invalid_live_day_and_future_measurement_not_promoted(self):
         s=source(DAY,1);self.assertEqual(build(DAY,context(DAY),[s])["historical_field_count"],0)
         s=source(NEXT,1,capture="01:00",measurement="11:00")
