@@ -61,7 +61,7 @@ def recover_one(*, root,channel,market,race_spec,active_runners,
     if receipt.get("state") in ("REJECT_FINAL_ODDS","OFFICIAL_NOT_PUBLISHED",
                                 "CUTOFF_PASSED_NO_HTTP","WAIT_FOR_OFFICIAL_SALES"):
         raise SourceChainError("unsafe_market_phase")
-    from diagnostics.kyoto_g06_item_level_recovery import index_request_steps
+    from diagnostics.kyoto_g06_item_level_recovery import index_request_steps,observed_market_origin
     steps,conflicts,invalid=index_request_steps(receipt)
     if market in conflicts:raise SourceChainError("conflicting_market_original_retained")
     if "racecard" not in steps or "odds_menu" not in steps:
@@ -83,12 +83,9 @@ def recover_one(*, root,channel,market,race_spec,active_runners,
         raise SourceChainError("market_navigation_identity_conflict")
     if _date(steps[chosen]["captured_at_utc"])>=cutoff:
         raise SourceChainError("navigation_not_pre_cutoff")
-    host="sp.jra.jp" if channel=="SP" else ("www.jra.go.jp" if race_spec.race_day in ("20261128","20261129") and race_spec.pc_racecard_url.startswith("https://www.jra.go.jp/") else "jra.jp")
-    if channel=="SP" and race_spec.race_day=="20261129":
-        from diagnostics.kyoto_g06_item_level_recovery import saved_sunday_sp_navigation
-        host=saved_sunday_sp_navigation(source,steps,race_spec,cutoff)
+    host,strict_mobile=observed_market_origin(source,steps,race_spec,cutoff,channel)
     links=find_market_links(menu,expected_race_day=race_spec.race_day,
-                            expected_race_number=race_spec.race_number,expected_host=host,allow_partial=race_spec.race_day=="20261129")
+                            expected_race_number=race_spec.race_number,expected_host=host,allow_partial=True)
     if links["source_final_odds_detected"]:
         raise SourceChainError("final_odds_navigation")
     if market not in links["markets"]:raise SourceChainError("market_link_not_observed")
@@ -103,7 +100,7 @@ def recover_one(*, root,channel,market,race_spec,active_runners,
     # prior receipts, so replay can audit the complete recovery independently.
     evidence=[("racecard","official_racecard.html",racecard),
               ("odds_menu","official_odds_menu.html",_verified_file(source,"official_odds_menu.html",steps["odds_menu"]))]
-    if channel=="SP" and race_spec.race_day=="20261129":
+    if strict_mobile:
         for step in nav:
             name="official_"+step+".html"
             evidence.append((step,name,_verified_file(source,name,steps[step])))

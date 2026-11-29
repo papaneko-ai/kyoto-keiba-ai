@@ -137,12 +137,14 @@ class CanonicalWeekendRecovery(unittest.TestCase):
                 self.assertFalse(assess()["both_markets_verified"])
 
 class SundaySPOrigin(unittest.TestCase):
-    def test_saved_actual_origin_and_related_recovery_paths(self):
+    def exercise_actual_origin_and_related_recovery_paths(self,day):
         from dataclasses import replace
         from unittest.mock import patch
         from diagnostics.kyoto_g06_market_link_evidence import observed_market_links
         from diagnostics.kyoto_g06_missing_market_retry import recover_one
-        day="20261129";iso="2026-11-29";stamp=iso+"T02:00:00Z";start=iso+"T06:45:00Z"
+        iso=day[:4]+"-"+day[4:6]+"-"+day[6:];stamp=iso+"T02:00:00Z";start=iso+"T06:45:00Z"
+        visible=f"{int(day[:4])}年{int(day[4:6])}月{int(day[6:])}日"
+        def redate(raw):return raw.replace(b"20261107",day.encode()).replace("2026年11月7日".encode("cp932"),visible.encode("cp932"))
         for host in ("sp.jra.jp","app.jra.jp"):
             with self.subTest(host=host), tempfile.TemporaryDirectory() as tmp:
                 setup(tmp,"SP",["quinella"])
@@ -152,7 +154,7 @@ class SundaySPOrigin(unittest.TestCase):
                 post=f"https://{host}/JRADB/accessO.html";token="swMenu/A0"
                 for step in rec["request_receipts"]:
                     k=step["step"];name={"racecard":"official_racecard.html","odds_menu":"official_odds_menu.html"}.get(k,k+"_original.html")
-                    raw=(p/name).read_bytes().replace(b"20261107",day.encode()).replace("11月7日".encode("cp932"),"11月29日".encode("cp932"))
+                    raw=redate((p/name).read_bytes())
                     if k=="racecard":
                         raw=raw.replace(b"</body>",'<a onclick="return doAction(\'/JRADB/accessO.html\',\'swMenu/A0\')">オッズ</a></body>'.encode("cp932"))
                     (p/name).write_bytes(raw)
@@ -165,7 +167,7 @@ class SundaySPOrigin(unittest.TestCase):
                 def assess():return recover_saved_markets(tmp,race_spec=spec,active_runners=RUNNERS,verified_start_utc=start)
                 self.assertEqual(assess()["markets"]["quinella"]["selected"]["source_url"],post)
                 self.assertTrue(observed_market_links(tmp,race_spec=spec,verified_start_utc=start)["SP"]["observed"])
-                raw=html("枠連オッズ",B).replace(b"20261107",day.encode()).replace("11月7日".encode("cp932"),"11月29日".encode("cp932"))
+                raw=redate(html("枠連オッズ",B))
                 def mock(client,channel,uri,**kw):
                     self.assertEqual(uri,post)
                     return {"raw":raw,"sha256":sha256(raw).hexdigest(),"bytes":len(raw),"captured_at_utc":stamp,"requested_url":uri,"response_url":uri,"observed_action_token":kw["cname"],"method":"POST"}
@@ -175,7 +177,7 @@ class SundaySPOrigin(unittest.TestCase):
                 self.assertTrue(assess()["both_markets_verified"])
                 import shutil
                 shutil.rmtree(Path(tmp)/"sp_recovery")
-                for field,bad in (("requested_url","https://jra.jp/JRADB/accessO.html"),("response_url","https://example.org/JRADB/accessO.html"),("observed_action_token","swWrong/A0"),("captured_at_utc","2026-11-28T02:00:00Z")):
+                for field,bad in (("requested_url","https://jra.jp/JRADB/accessO.html"),("response_url","https://example.org/JRADB/accessO.html"),("observed_action_token","swWrong/A0"),("captured_at_utc","2026-11-07T02:00:00Z")):
                     st=rec["request_receipts"][1];old=st[field];st[field]=bad;emit()
                     self.assertIsNone(assess()["markets"]["quinella"]["selected"])
                     self.assertFalse(observed_market_links(tmp,race_spec=spec,verified_start_utc=start)["SP"]["observed"])
@@ -184,6 +186,26 @@ class SundaySPOrigin(unittest.TestCase):
                             recover_one(root=tmp,channel="SP",market="bracket_quinella",race_spec=spec,active_runners=RUNNERS,verified_start_utc=start,now_utc=stamp,opener=object())
                         fetch.assert_not_called()
                     st[field]=old;emit()
+
+    def test_same_origin_recovery_on_any_meeting_date(self):
+        for day in ("20261128","20261129","20270104","20270105"):
+            self.exercise_actual_origin_and_related_recovery_paths(day)
+
+class PartialMenuIndependence(unittest.TestCase):
+    def test_missing_other_market_link_does_not_erase_valid_market(self):
+        from tests.test_jra_market_source_chain import TOKEN2
+        with tempfile.TemporaryDirectory() as d:
+            setup(d,"PC",["quinella"])
+            p=Path(d)/"pc"
+            receipt=json.loads((p/"receipt.json").read_text())
+            raw=(p/"official_odds_menu.html").read_bytes().replace(TOKEN2.encode(),b"unrelated")
+            (p/"official_odds_menu.html").write_bytes(raw)
+            for row in receipt["request_receipts"]:
+                if row["step"]=="odds_menu":row.update(bytes=len(raw),sha256=sha256(raw).hexdigest())
+            (p/"receipt.json").write_text(json.dumps(receipt))
+            x=recover_saved_markets(d,race_spec=SPEC,active_runners=RUNNERS,verified_start_utc=START)
+            self.assertEqual(x["markets"]["quinella"]["state"],"VERIFIED")
+            self.assertEqual(x["markets"]["bracket_quinella"]["state"],"PENDING_RECOVERY")
 
 class BatchIntegration(unittest.TestCase):
     def test_batch_keeps_both_saved_markets(self):

@@ -32,5 +32,5 @@ jobs:
       - name: Verify changed paths and no new source requests
         run: |
           python -m compileall -q diagnostics
-          # Reuse prior exact 86-test success for unchanged source paths (46259119115).
-          python -m unittest -v tests.test_kyoto_impl30_postrace_day tests.test_kyoto_impl30_postrace_runtime tests.test_kyoto_impl30_postrace_replay tests.test_kyoto_weekend_retry_guard tests.test_kyoto_impl31_sp_gap_plan
+          # Retain prior source/temporal tests; run affected market paths.
+          python -m unittest -v tests.test_kyoto_g06_item_level_recovery tests.test_kyoto_g06_market_link_evidence tests.test_kyoto_g06_missing_market_retry tests.test_kyoto_g06_all12_capture

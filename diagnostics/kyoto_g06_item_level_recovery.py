@@ -91,6 +91,35 @@ def saved_sunday_sp_navigation(directory,steps,race_spec,cutoff):
         raise ValueError("saved_sp_menu_identity")
     return host
 
+def observed_market_origin(directory,steps,race_spec,cutoff,channel):
+    """Select by observed source role, never by a particular meeting date.
+
+    Retain the historical replay interface for old receipts without complete
+    transport metadata. A modern racecard route must prove its entire saved
+    navigation chain; an incomplete new-host claim cannot downgrade to legacy.
+    """
+    from urllib.parse import urlsplit
+    from diagnostics.kyoto_acquisition_context import official_hosts
+    from diagnostics.kyoto_impl31_sp_saved_roster_audit import exact_mobile_race
+    spec_url=getattr(race_spec,"pc_racecard_url" if channel=="PC" else "sp_racecard_url","") or ""
+    first=steps.get("racecard",{})
+    observed_url=first.get("requested_url","") or ""
+    spec_host=urlsplit(spec_url).hostname
+    observed_host=urlsplit(observed_url).hostname
+    allowed=official_hosts(channel)
+    if any(h and h not in allowed for h in (spec_host,observed_host)):
+        raise ValueError("saved_market_origin_unapproved")
+    if spec_host and observed_host and spec_host!=observed_host:
+        raise ValueError("saved_market_origin_conflict")
+    host=observed_host or spec_host or allowed[0]
+    if channel=="SP":
+        modern=host=="app.jra.jp" or bool(first.get("response_url")) or any(
+            u and exact_mobile_race(u,race_spec.race_day,race_spec.race_number)
+            for u in (spec_url,observed_url))
+        if modern:
+            return saved_sunday_sp_navigation(directory,steps,race_spec,cutoff),True
+    return host,False
+
 def recover_saved_markets(folder, *, race_spec,active_runners,verified_start_utc):
     """Keep individually verified market and time, never equate cross-channel quotes."""
     folder=Path(folder)
@@ -126,11 +155,9 @@ def recover_saved_markets(folder, *, race_spec,active_runners,verified_start_utc
             menu=_read_verified(directory,menu_file,steps[menu_step])
             if not _html_race_identity(menu,race_spec.race_day,race_spec.venue,race_spec.race_number):
                 raise ValueError("menu_identity_mismatch")
-            host="sp.jra.jp" if channel=="SP" else ("www.jra.go.jp" if race_spec.race_day in ("20261128","20261129") and race_spec.pc_racecard_url.startswith("https://www.jra.go.jp/") else "jra.jp")
-            if channel=="SP" and race_spec.race_day=="20261129":
-                host=saved_sunday_sp_navigation(directory,steps,race_spec,cutoff)
+            host,strict_mobile=observed_market_origin(directory,steps,race_spec,cutoff,channel)
             links=find_market_links(menu,expected_race_day=race_spec.race_day,
-                expected_race_number=race_spec.race_number,expected_host=host,allow_partial=race_spec.race_day=="20261129")
+                expected_race_number=race_spec.race_number,expected_host=host,allow_partial=True)
             if links["source_final_odds_detected"]:
                 raise ValueError("final_odds_menu")
             for market in MARKETS:
@@ -144,7 +171,7 @@ def recover_saved_markets(folder, *, race_spec,active_runners,verified_start_utc
                     if _utc(step["captured_at_utc"])>=cutoff or _utc(steps[menu_step]["captured_at_utc"])>=cutoff:
                         raise ValueError("after_start")
                     link=links["markets"][market]
-                    if channel=="SP" and race_spec.race_day=="20261129" and (step.get("response_url")!=link["official_post_url"] or _utc(step["captured_at_utc"]).strftime("%Y%m%d")!=race_spec.race_day or _utc(step["captured_at_utc"])<_utc(steps[menu_step]["captured_at_utc"])):
+                    if strict_mobile and (step.get("response_url")!=link["official_post_url"] or _utc(step["captured_at_utc"]).strftime("%Y%m%d")!=race_spec.race_day or _utc(step["captured_at_utc"])<_utc(steps[menu_step]["captured_at_utc"])):
                         raise ValueError("saved_sp_market_origin_time")
                     if (step.get("requested_url")!=link["official_post_url"] or
                         step.get("observed_action_token")!=link["cname"] or step.get("method")!="POST"):

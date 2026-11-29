@@ -26,7 +26,7 @@ def observed_market_links(root, *, race_spec, verified_start_utc):
                 raise ValueError("receipt_identity_mismatch")
             if receipt.get("state") in ("REJECT_FINAL_ODDS","CUTOFF_PASSED_NO_HTTP","OFFICIAL_NOT_PUBLISHED"):
                 raise ValueError("unsafe_sale_state")
-            from diagnostics.kyoto_g06_item_level_recovery import index_request_steps
+            from diagnostics.kyoto_g06_item_level_recovery import index_request_steps,observed_market_origin
             steps,conflicts,invalid=index_request_steps(receipt)
             nav_steps=sorted((k for k in steps if k.startswith("odds_navigation_")),
                 key=lambda k:int(k.rsplit("_",1)[-1]))
@@ -44,12 +44,9 @@ def observed_market_links(root, *, race_spec, verified_start_utc):
                 raise ValueError("menu_after_race_start")
             if not _html_race_identity(raw,race_spec.race_day,race_spec.venue,race_spec.race_number):
                 raise ValueError("menu_race_identity_mismatch")
-            host="sp.jra.jp" if channel=="SP" else ("www.jra.go.jp" if race_spec.race_day=="20261129" and race_spec.pc_racecard_url.startswith("https://www.jra.go.jp/") else "jra.jp")
-            if channel=="SP" and race_spec.race_day=="20261129":
-                from diagnostics.kyoto_g06_item_level_recovery import saved_sunday_sp_navigation
-                host=saved_sunday_sp_navigation(folder,steps,race_spec,_utc(verified_start_utc))
+            host,_=observed_market_origin(folder,steps,race_spec,_utc(verified_start_utc),channel)
             links=find_market_links(raw,expected_race_day=race_spec.race_day,
-                expected_race_number=race_spec.race_number,expected_host=host,allow_partial=race_spec.race_day=="20261129")
+                expected_race_number=race_spec.race_number,expected_host=host,allow_partial=True)
             if links["source_final_odds_detected"]:
                 raise ValueError("final_odds_detected")
             result[channel]={"observed":True,"reason":"INDEPENDENT_ORIGINAL_VERIFIED",
