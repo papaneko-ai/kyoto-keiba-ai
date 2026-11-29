@@ -33,8 +33,8 @@ jobs:
       KYOTO_TARGET_DAY: ${{ ((github.event.schedule == '15 0 28 11 *' || github.event.schedule == '15 1 28 11 *' || github.event.schedule == '5 2 28 11 *' || github.event.schedule == '50 2 28 11 *' || inputs.race_day == '20261128')) && '20261128' || '20261129' }}
       DEFAULT_COLLECTOR_SHA: '3f4b3d77357745ead05a9f78db34eb6ac2d78637'
       # Emergency Nov29 release: exact immutable SHA verified by existing preflight selector.
-      # Preflight run 46218547450; prior actual original replay 46215972379 reused; PC and SP share this selected SHA.
-      SUNDAY_OVERRIDE_SHA: 'e6a6e209d4bff1d47d91e693c6d80ef920f05304'
+      # Preflight run 46219048367; prior actual original replay 46215972379 reused; PC and SP share this selected SHA.
+      SUNDAY_OVERRIDE_SHA: 'bf0504b524291915627ab0998218ce2f5a9e2188'
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
