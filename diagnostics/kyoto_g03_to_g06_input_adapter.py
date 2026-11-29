@@ -5,6 +5,7 @@ No SP URL is generated from PC. Missing races stay None so peers proceed.
 The adapter is designed to run against the weekend collector's PC originals.
 """
 from __future__ import annotations
+from diagnostics.kyoto_acquisition_context import valid_meeting_day
 from datetime import datetime,date,timezone
 from zoneinfo import ZoneInfo
 from pathlib import Path
@@ -25,7 +26,7 @@ def records_from_g03(original_root,*,day,skip_invalid_races=False,rejections=Non
     if rejections is not None and not isinstance(rejections,dict):
         raise SourceChainError("rejections_report_invalid")
     root=Path(original_root)
-    if not re.fullmatch(r"2026112[1289]",day) or not root.is_dir() or root.is_symlink():
+    if not valid_meeting_day(day) or not root.is_dir() or root.is_symlink():
         raise SourceChainError("g03_day_or_root_invalid")
     receipt=root/"g03_receipt.json"
     if not receipt.is_file() or receipt.is_symlink():

@@ -5,6 +5,7 @@ at or after the independently confirmed race start, or against unofficial hosts.
 Every HTTP response has a separate timestamp, byte count, and SHA-256.
 """
 from __future__ import annotations
+from diagnostics.kyoto_acquisition_context import official_hosts
 from datetime import datetime,timezone,timedelta,date
 from zoneinfo import ZoneInfo
 from pathlib import Path
@@ -103,7 +104,7 @@ class ObservedRaceSpec:
                 elif url in ("",None):
                     raise ValueError("required_observed_racecard_url_missing:"+channel)
                 u=urlsplit(url)
-                hosts=(("jra.jp","www.jra.go.jp") if self.race_day in ("20261128","20261129") else ("jra.jp",)) if channel=="PC" else (("sp.jra.jp","app.jra.jp") if self.race_day in ("20261128","20261129") else ("sp.jra.jp",))
+                hosts=official_hosts(channel)
                 q=parse_qs(u.query,strict_parsing=True)
                 if (u.scheme!="https" or u.hostname not in hosts or u.port is not None
                         or u.username is not None or u.password is not None
@@ -537,7 +538,7 @@ def capture(out,*,channel,verified_start_utc,active_runners,now_utc=None,opener=
             try:
                 markets=find_market_links(menu["raw"],expected_race_day=spec.race_day,
                     expected_race_number=spec.race_number,expected_host=host,
-                    allow_partial=spec.race_day=="20261129")
+                    allow_partial=True)
                 break
             except MarketNavigationError:
                 if navigation_step>=2:

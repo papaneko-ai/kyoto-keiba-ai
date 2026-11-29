@@ -1,5 +1,6 @@
 """G03 official saved-original Kyoto 1-12R roster audit. Never guesses links."""
 from __future__ import annotations
+from diagnostics.kyoto_acquisition_context import valid_meeting_day,official_hosts
 import hashlib, json, re
 from datetime import datetime
 from pathlib import Path
@@ -10,19 +11,20 @@ from diagnostics.jra_official_link_repair import observed_links
 class G03Error(ValueError): pass
 CoverageRejected=G03Error
 
-def links(original, parent, day):
+def links(original, parent, day, *, rejections=None):
     """Only navigate real observed PC Kyoto racecard CNAMEs; never infer a checksum.
 
     JRA's race-selector anchors may have empty labels. Use its actual observed
     2026/11/07 PC navigation token structure, rather than anchor text.
     """
-    if not re.fullmatch(r"20\d{6}",day): raise G03Error("invalid_day")
+    if not valid_meeting_day(day): raise G03Error("invalid_day")
     parent_parts=urlsplit(parent)
-    allowed_hosts=("jra.jp","www.jra.go.jp") if day in ("20261128","20261129") else ("jra.jp",)
+    allowed_hosts=official_hosts("PC")
     if parent_parts.scheme!="https" or parent_parts.hostname not in allowed_hosts or parent_parts.path!="/JRADB/accessD.html" or parent_parts.port is not None or parent_parts.username or parent_parts.password or parent_parts.fragment:
         raise G03Error("untrusted_meeting")
     soup=BeautifulSoup(original.decode("cp932",errors="replace"),"html.parser")
     observed={race:set() for race in range(1,13)}
+    conflicted=set()
     token_re=re.compile(
         r"pw01dde01(?P<venue>08)(?P<year>20\d{2})"
         r"(?P<meeting>\d{2})(?P<meeting_day>\d{2})"
@@ -45,11 +47,16 @@ def links(original, parent, day):
         if label:
             labelled=re.search(r"(?<!\d)(1[0-2]|0?[1-9])\s*(?:R|レース)(?!\d)",label,re.I)
             if labelled and int(labelled.group(1))!=race:
-                raise G03Error("contradictory_race_label")
+                conflicted.add(race)
+                continue
         observed[race].add(url)
-    if any(len(urls)>1 for urls in observed.values()):
-        raise G03Error("ambiguous_race_link")
-    return {race:next(iter(urls)) for race,urls in observed.items() if urls}
+    # A bad link rejects only that race. Independent race links remain usable.
+    if rejections is not None:
+        for race,urls in observed.items():
+            if race in conflicted:rejections[str(race)]="CONTRADICTORY_RACE_LABEL"
+            elif len(urls)>1:rejections[str(race)]="AMBIGUOUS_RACE_LINK"
+            elif not urls:rejections[str(race)]="LINK_NOT_OBSERVED"
+    return {race:next(iter(urls)) for race,urls in observed.items() if len(urls)==1 and race not in conflicted}
 
 def parse(raw, day, race, url, utc):
     stamp=datetime.fromisoformat(utc.replace("Z","+00:00"))
@@ -132,12 +139,13 @@ def audit(day, meeting_original, meeting_url, fetch, utc, output):
     if root.exists() or root.is_symlink() or not root.parent.is_dir(): raise G03Error("output_not_fresh")
     root.mkdir()
     (root/"official_meeting.html").write_bytes(meeting_original)
-    observed=links(meeting_original,meeting_url,day)
+    link_rejections={}
+    observed=links(meeting_original,meeting_url,day,rejections=link_rejections)
     report={"schema":"kyoto_g03_all_races.v1","day":day,"meeting_sha256":hashlib.sha256(meeting_original).hexdigest(),
-            "observed_races":sorted(observed),"races":{},"complete":False,"prediction_ready":False}
+            "observed_races":sorted(observed),"link_rejections":link_rejections,"races":{},"complete":False,"prediction_ready":False}
     for race in range(1,13):
         if race not in observed:
-            report["races"][str(race)]={"state":"LINK_MISSING"};continue
+            report["races"][str(race)]={"state":"LINK_MISSING","reason":link_rejections.get(str(race))};continue
         try:
             raw=fetch(observed[race])
             if type(raw) is not bytes or not 0<len(raw)<=1500000: raise G03Error("invalid_http_original")
@@ -161,22 +169,31 @@ def acquire_all(*,day,root,meeting_raw,meeting_url,fetch,captured_at_utc,allowed
         raise CoverageRejected("fresh_output_directory_required")
     root.mkdir()
     (root/"official_meeting.html").write_bytes(meeting_raw)
-    found=links(meeting_raw,meeting_url,day)
-    order=list(range(1,13)) if race_order is None else list(race_order)
-    if any(type(n) is not int for n in order) or sorted(order)!=list(range(1,13)):
-        raise CoverageRejected("invalid_race_order")
+    link_rejections={}
+    found=links(meeting_raw,meeting_url,day,rejections=link_rejections)
+    order_error=None
+    try:
+        order=list(range(1,13)) if race_order is None else list(race_order)
+        if any(type(n) is not int for n in order) or sorted(order)!=list(range(1,13)):
+            raise ValueError("invalid_optional_race_order")
+    except (ValueError,TypeError):
+        order=list(range(1,13))
+        order_error="OPTIONAL_ORDER_REJECTED_DEFAULT_USED"
     report={"schema":"kyoto_g03_all_races.v1","day":day,"meeting_url":meeting_url,
             "meeting_sha256":hashlib.sha256(meeting_raw).hexdigest(),
-            "observed_races":sorted(found),"races":{},"complete":False,"prediction_ready":False}
+            "observed_races":sorted(found),"link_rejections":link_rejections,"optional_order_error":order_error,"races":{},"complete":False,"prediction_ready":False}
     for race in order:
         if race not in found:
-            report["races"][str(race)]={"state":"OFFICIAL_LINK_NOT_OBSERVED"};continue
+            report["races"][str(race)]={"state":"OFFICIAL_LINK_NOT_OBSERVED","reason":link_rejections.get(str(race))};continue
+        saved={}
         try:
             raw=fetch(found[race])
             if type(raw) is not bytes or not 0<len(raw)<=1500000:raise CoverageRejected("invalid_response")
             filename=f"official_racecard_{race:02d}.html"
             (root/filename).write_bytes(raw)
-            details=parse(raw,day,race,found[race],captured_at_utc())
+            saved={"original_file":filename,"source_url":found[race],"original_sha256":hashlib.sha256(raw).hexdigest(),"original_bytes":len(raw)}
+            saved["captured_at_utc"]=captured_at_utc()
+            details=parse(raw,day,race,found[race],saved["captured_at_utc"])
             report["races"][str(race)]={"state":"ROSTER_AND_START_VERIFIED_OFFLINE",
                     "original_file":filename,"source_url":found[race],"original_sha256":details["sha256"],
                     "runner_count":details["runner_count"],"start_time_jst":details["start_time_jst"],
@@ -184,7 +201,7 @@ def acquire_all(*,day,root,meeting_raw,meeting_url,fetch,captured_at_utc,allowed
                     "runners":details["runners"],"captured_at_utc":details["utc"]}
         except Exception as exc:
             report["races"][str(race)]={"state":"SOURCE_OR_PARSE_FAILED",
-                    "error":type(exc).__name__,"reason":str(exc)[:140]}
+                    "error":type(exc).__name__,"reason":str(exc)[:140],**saved}
     report["missing_races"]=[r for r in range(1,13)
                             if report["races"][str(r)]["state"]!="ROSTER_AND_START_VERIFIED_OFFLINE"]
     report["complete"]=not report["missing_races"]
