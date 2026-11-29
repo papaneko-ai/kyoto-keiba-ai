@@ -13,7 +13,7 @@ from diagnostics.kyoto_meeting_handoff import gather
 from diagnostics.kyoto_impl30_nextday_adaptation import make,accept
 
 REPO=os.environ["GITHUB_REPOSITORY"];KEY=os.environ["ARCHIVE_KEY"];ROOT=Path(os.environ["GITHUB_WORKSPACE"])
-DAY="20261129";PIN="ac4141e20da8ff127399d811c2d04a9618a69c12"
+DAY="20261129";PIN="0bd19efb2a7c90fe114bdd56df2bbcccf718aab7"
 PROOF_ID=15305015008
 PROOF_DIGEST="5bbbc0e6cb88036f3b746cd8240c937fbf64ff833c9675fd1dff086c544a61d0"
 def sha(b):return hashlib.sha256(b).hexdigest()
@@ -737,12 +737,72 @@ def archive_reuse():
         "legacy_report_exact_recomputed":True,"independent_sp_roster_observations_preserved":count,
         "source_network_requests":0,"new_actual_coverage_credit":0,"live_capture_improvement_proved":False}
 
+def reused_semantic_proof():
+    rid=46322890747;aid=15335056640;head="fa1009b9e7bdf1990fd0317301f59e0cc9cb8e1f"
+    expected="f6f65bf8bb665ede61b4fdf160f86235ede5825a34f630a2624a9d63a7d17855"
+    run=json.loads(gh(f"actions/runs/{rid}"))
+    assert run["head_sha"]==head and run["status"]=="completed" and run["conclusion"]=="success"
+    meta=json.loads(gh(f"actions/artifacts/{aid}"));blob=gh(f"actions/artifacts/{aid}/zip")
+    assert meta["workflow_run"]["id"]==rid and meta["digest"]=="sha256:"+expected and sha(blob)==expected
+    with zipfile.ZipFile(io.BytesIO(blob)) as z:
+        assert z.namelist()==["summary.json"];prior=json.loads(z.read("summary.json"))
+    assert prior["collector"]=="b4b39adbc895f4c243cb66d7c5171a4e74372fe2" and prior["source_network_requests"]==0
+    assert prior["incremental"]["numeric_counts"]=={"body_weight_kg":72,"body_weight_change_kg":45}
+    assert len(prior["incremental"]["first_start_evidence"])==27
+    return prior,{"run_id":rid,"artifact_id":aid,"archive_sha256":expected,"head":head}
+
+def semantic_connection(prior):
+    from diagnostics.kyoto_semantic_weight_replay import get_archive
+    # Only verify the newly connected generic handoff, not the four-slot
+    # historical semantic study or the already verified domain rules.
+    run=json.loads(gh("actions/runs/46324076599"))
+    assert run["head_sha"]==PIN and run["status"]=="completed" and run["conclusion"]=="success"
+    rid=46210472820
+    meta=json.loads(gh(f"actions/runs/{rid}"))
+    refs={"pc":(15289746344,"732f0e641fccf6e7ecbe2a82639f1ee090f793177aaaa0220c36c51eb6d3e68e"),
+          "sp":(15290036042,"a146cf3faa6da8e19648f4cda974e464673c2aadf721362a27dbf25a7864576f")}
+    artifacts=[]
+    for lane,(aid,expected) in refs.items():
+        a=json.loads(gh(f"actions/artifacts/{aid}"))
+        assert a["workflow_run"]["id"]==rid and a["digest"]=="sha256:"+expected and a["name"]==f"kyoto-{lane}-{rid}-{DAY}"
+        artifacts.append(a)
+    def api(path):
+        if "/actions/artifacts?" in path:return {"total_count":len(artifacts),"artifacts":artifacts}
+        if path.endswith(f"/actions/runs/{rid}"):return meta
+        raise ValueError("unexpected scope")
+    calls=[]
+    def read(day,r,lane,aid,folder,key):
+        calls.append((r,lane,aid))
+        raw,digest=get_archive(day,r,lane,aid,folder,key,limit=45)
+        assert digest==refs[lane][1]
+        return raw,digest
+    def no_fallback(*args):raise AssertionError("archive fallback unexpected")
+    with patch("socket.socket.connect",side_effect=deny),patch("socket.create_connection",side_effect=deny):
+        report=gather(DAY,repo=REPO,key=KEY,api=api,download=no_fallback,read_archive=read)
+    assert len(calls)==2 and {x[1] for x in calls}=={"pc","sp"}
+    assert not report["archive_errors"],report["archive_errors"]
+    sem=report["weight_semantic_union"]
+    assert sem["schema"]=="kyoto_meeting_weight_semantic_adapter.v1",sem
+    assert sem["source_http_requests"]==0 and not sem["full_acquisition_certified"]
+    first=sem["semantic_weight_replay"]["first_start_rows"]
+    observed={(x["race"],int(x["horse"])) for x in first}
+    expected={(x["race"],x["horse_number"]) for x in prior["incremental"]["first_start_evidence"] if x["run_id"]==rid}
+    assert expected and expected<=observed,(sorted(expected),sorted(observed),sem["semantic_weight_replay"]["replay_errors"])
+    for x in first:
+        assert x["numeric_credit"] is False and x["interpretation"]=="VERIFIED_NOT_APPLICABLE"
+        assert x["evidence"]["artifact_id"] in {v[0] for v in refs.values()}
+    return {"candidate_run_id":46324076599,"candidate_connection_tests":7,"sample_run_id":rid,
+        "sample_archive_ids":[v[0] for v in refs.values()],"prior_sample_first_starts":len(expected),
+        "connected_sample_first_starts":len(observed),"archive_reads":len(calls),"source_network_requests":0,
+        "new_actual_coverage_credit":0,"full_acquisition_certified":False}
+
 def main():
     assert subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip()==PIN
     workflows()
-    result={"collector":PIN,"reused_proof":reuse_e57(),"incremental":archive_reuse(),
+    prior,receipt=reused_semantic_proof()
+    result={"collector":PIN,"reused_semantic_proof":receipt,"incremental":semantic_connection(prior),
         "source_network_requests":0,"full_data_acquisition_certified":False}
     out=ROOT/"common-runtime-proof";out.mkdir()
     (out/"summary.json").write_text(json.dumps(result,sort_keys=True)+"\n")
-    print("E58_ARCHIVE_REUSE_PROOF",json.dumps(result,sort_keys=True))
+    print("SEMANTIC_REUSE_CONNECTION_PROOF",json.dumps(result,sort_keys=True))
 if __name__=="__main__":main()

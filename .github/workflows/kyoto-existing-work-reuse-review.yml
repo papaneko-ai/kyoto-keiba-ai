@@ -45,3 +45,72 @@ jobs:
               raise SystemExit('NEW_REQUIRES_EXISTING_INVENTORY_UPDATE_AND_EXPLICIT_REVIEW')
           print('EXISTING_RESEARCH_REUSE_EVIDENCE_REFERENCED')
           PY
+
+      - name: Read proposed production code and its actual execution pin
+        if: ${{ github.event_name == 'pull_request' }}
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: proposed-main
+          persist-credentials: false
+      - name: Resolve the actual meeting runtime pin from the proposed production workflow
+        if: ${{ github.event_name == 'pull_request' }}
+        id: runtime
+        run: |
+          python - <<'PY'
+          import os,re
+          from pathlib import Path
+          text=Path("proposed-main/.github/workflows/kyoto-meeting-handoff.yml").read_text()
+          pins=re.findall(r"(?m)^\s*COLLECTOR_SHA:\s*'([0-9a-f]{40})'\s*$",text)
+          if len(pins)!=1:raise SystemExit("MEETING_RUNTIME_PIN_UNESTABLISHED")
+          with open(os.environ["GITHUB_OUTPUT"],"a") as f:f.write("pin="+pins[0]+"\n")
+          PY
+      - name: Read the exact runtime code rather than only the research inventory
+        if: ${{ github.event_name == 'pull_request' }}
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.runtime.outputs.pin }}
+          path: proposed-runtime
+          persist-credentials: false
+      - name: Detect regression of reused production semantic authority and its connections
+        if: ${{ github.event_name == 'pull_request' }}
+        run: |
+          python - <<'PY'
+          import ast
+          from pathlib import Path
+          main=Path("proposed-main")
+          runtime=Path("proposed-runtime")
+          canonical=("kyoto_semantic_data.py","kyoto_sp_weight_union.py","kyoto_semantic_weight_replay.py")
+          def normalize(name,text):
+              if name=="kyoto_semantic_weight_replay.py":
+                  # Explicit generic-day binding is the only allowed adapter difference.
+                  text=text.replace("decrypt_evidence(cipher,out,key_hex=key,repo=REPO,run_id=rid,day=day)",
+                                    "decrypt_evidence(cipher,out,key_hex=key,repo=REPO,run_id=rid)")
+              return text
+          def verify(source,target):
+              for name in canonical:
+                  if name not in source or name not in target:raise ValueError("RUNTIME_CANONICAL_MISSING:"+name)
+                  if normalize(name,source[name])!=normalize(name,target[name]):raise ValueError("RUNTIME_CANONICAL_DIVERGENCE:"+name)
+          source={n:(main/"diagnostics"/n).read_text() for n in canonical if (main/"diagnostics"/n).is_file()}
+          target={n:(runtime/"diagnostics"/n).read_text() for n in canonical if (runtime/"diagnostics"/n).is_file()}
+          verify(source,target)
+          for n in canonical:
+              for defective in ({k:v for k,v in target.items() if k!=n},{**target,n:target[n]+"\n# divergent implementation"}):
+                  try:verify(source,defective)
+                  except ValueError:pass
+                  else:raise SystemExit("REUSE_GATE_NEGATIVE_TEST_FAILED")
+          adapter=ast.parse((runtime/"diagnostics/kyoto_meeting_weight_adapter.py").read_text())
+          required={"diagnostics.kyoto_semantic_data":{"apply_first_starts","summarize"},
+                    "diagnostics.kyoto_semantic_weight_replay":{"review"},
+                    "diagnostics.kyoto_sp_weight_union":{"apply_sp_weights"}}
+          for module,functions in required.items():
+              imported={a.name for n in ast.walk(adapter) if isinstance(n,ast.ImportFrom) and n.module==module for a in n.names}
+              calls={n.func.id for n in ast.walk(adapter) if isinstance(n,ast.Call) and isinstance(n.func,ast.Name)}
+              if not functions<=imported&calls:raise SystemExit("CANONICAL_CONNECTION_MISSING:"+module)
+          handoff=ast.parse((runtime/"diagnostics/kyoto_meeting_handoff.py").read_text())
+          if not any(isinstance(n,ast.ImportFrom) and n.module=="diagnostics.kyoto_meeting_weight_adapter" and any(a.name=="overlay" for a in n.names) for n in ast.walk(handoff)):
+              raise SystemExit("HANDOFF_ADAPTER_IMPORT_MISSING")
+          if not any(isinstance(n,ast.Call) and isinstance(n.func,ast.Name) and n.func.id=="overlay" for n in ast.walk(handoff)):
+              raise SystemExit("HANDOFF_ADAPTER_CALL_MISSING")
+          print("REUSE_RUNTIME_CANONICAL_MATCH: three existing authority modules; six negative cases; actual runtime call sites")
+          PY
