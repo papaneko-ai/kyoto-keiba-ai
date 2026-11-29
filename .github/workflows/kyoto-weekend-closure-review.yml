@@ -92,7 +92,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: ${{ env.TARGET_DAY == '20261129' && '32c4824f6e7c96b2b39f67f01203a1a2988f9308' || '37a10cec5a2923c0debf608854e2212ae531062c' }}
+          ref: ${{ env.TARGET_DAY == '20261129' && '9942f44f080f95820465cea7057f949523dc5988' || '37a10cec5a2923c0debf608854e2212ae531062c' }}
           path: trusted-reader
           persist-credentials: false
       - uses: actions/checkout@v4
@@ -139,7 +139,7 @@ jobs:
           export KYOTO_FIXED_RISK_REGISTER="$GITHUB_WORKSPACE/fixed-risk-source/docs/diagnostics/KYOTO_REVERSE_FMEA_GAP_REGISTER_20261116.json"
           export KYOTO_CUSHION_HTTP_APPROVED=NO
           cd trusted-reader
-          test "$(git rev-parse HEAD)" = "${{ env.TARGET_DAY == '20261129' && '32c4824f6e7c96b2b39f67f01203a1a2988f9308' || '37a10cec5a2923c0debf608854e2212ae531062c' }}"
+          test "$(git rev-parse HEAD)" = "${{ env.TARGET_DAY == '20261129' && '9942f44f080f95820465cea7057f949523dc5988' || '37a10cec5a2923c0debf608854e2212ae531062c' }}"
           PYTHONPATH="$PWD" timeout --signal=TERM --kill-after=5s 900s python ../diagnostics/kyoto_weekend_closure_review.py --day "$TARGET_DAY" --out ../review --use-checkpoint
       - uses: actions/upload-artifact@v4
         if: always()

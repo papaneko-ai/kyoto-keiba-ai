@@ -261,6 +261,30 @@ SP_CURRENT_WEIGHT_READER_RECEIPT={
     "verification_scope":"Exact SP reader replay: 36 mass/22 delta observations agreed with PC; R9 current-menu non-sale; no new day credit or full closure.",
 }
 
+POSTRACE_ITEM_READER_RECEIPT={
+    "day":"20261129",
+    "previous_reader_source":"32c4824f6e7c96b2b39f67f01203a1a2988f9308",
+    "source":"9942f44f080f95820465cea7057f949523dc5988",
+    "preflight_run":46229165420,
+    "preflight_artifact_id":15297566538,
+    "preflight_artifact_sha256":"f6b28f1d673cdcc76067343013ff797e8b1b2644a445d910e8f5969e5140d532",
+    "original_replay_run":46229366408,
+    "original_replay_job":141241516788,
+    "original_replay_artifact_id":15297527085,
+    "original_replay_artifact_sha256":"cb76549a76a2c4f4026fcb51cc62572a770427a735e54d736960e41c2190909e",
+    "verification_scope":"Actual prior evening R10/R11 both payout families preserved; injected local bracket failure and missing payout preserve unaffected observations. Explicit finality not established.",
+}
+AUXILIARY_MARKET_ITEM_RECOVERY_RECEIPT={
+    "day":"20261129",
+    "previous_source":"109625542d7ea22887fa65d41fbbff3c22838a76",
+    "source":"cd4ebdc588c4c17126c8eeeb8a8fe0a10c77e4ce",
+    "preflight_run":46229291502,
+    "preflight_job":141241272849,
+    "preflight_artifact_id":15297536971,
+    "preflight_artifact_sha256":"e2d5825daa313b134815b4fcdab2bcd9a2054bd40421e4254d189fb8ed4a6df0",
+    "verification_scope":"Exact offline local transport failure isolation, global refusal preservation, targeted missing-market request and observed per-market recovery order. New actual acquisition not certified.",
+}
+
 def choose_deployed(day,baseline,override,verified,*,repo):
     selected,reason=choose(day,baseline,override,verified)
     receipt=DEPLOYED_RECEIPT

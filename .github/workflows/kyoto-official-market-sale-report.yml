@@ -14,7 +14,6 @@ on:
         type: string
   schedule:
     - cron: '15 1,5 30 11 *'
-    - cron: '15 1,5 6,7 12 *'
 permissions:
   contents: read
 jobs:
@@ -58,7 +57,7 @@ jobs:
           if [ "${{ github.event_name }}" = schedule ]; then
             DAY="$(TZ=Asia/Tokyo date -d yesterday +%Y%m%d)"
           fi
-          case "$DAY" in 20261129|20261205|20261206) ;; *) exit 1;; esac
+          case "$DAY" in 20261129) ;; *) echo 'No approved Kyoto report target for this day'; exit 1;; esac
           python -m diagnostics.kyoto_official_market_sale_report --day "$DAY" --out sealed-report --summary sale-report.json
       - uses: actions/upload-artifact@v4
         if: always()

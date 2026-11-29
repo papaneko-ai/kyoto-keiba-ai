@@ -89,7 +89,7 @@ def replay_reports(day,now,key,*,get=api,download=zip_bytes,read=review):
     out["state"]="REPLAY_COMPLETE" if not out["errors"] else "REPLAY_PARTIAL"
     return out
 
-def apply(coverage,raw_coverage,replay,day):
+def apply(coverage,raw_coverage,replay,day,*,postrace_items=None):
     """Keep gross coverage untouched in the evidence ledger; only explicit
     authenticated non-sale can change the applicable denominator. Conflicts
     never gain credit. This function is called after independent source replay.
@@ -119,6 +119,10 @@ def apply(coverage,raw_coverage,replay,day):
             any(x.get("family")=="bracket_quinella" for s in row.get("retained_conflict_sources",[]) for x in s.get("source_bound_cells",[])) or
             source.get("markets",{}).get("bracket_quinella",{}).get("state")=="SOURCE_VERIFIED" or
             source.get("postrace",{}).get("state") in ("DUAL_PAGE_FINAL_SOURCE_RECONCILED","DUAL_PAGE_OFFICIAL_PUBLISHED_PAYOUT"))
+        if isinstance(postrace_items,dict) and postrace_items.get("day")==day and postrace_items.get("schema")=="kyoto_postrace_item_chains.v1":
+            chain=postrace_items.get("races",{}).get(k,{}).get("bracket_quinella_payout",{})
+            if any(p.get("state") in ("EXPLICIT_FINAL","OFFICIAL_PUBLISHED") and p.get("value",{}).get("payout_per_100") for p in chain.get("observations",[])):
+                positive=True
         if positive or any(s["state"]!=NEG for s in states):
             ledger["conflict_races"].append(n);continue
         if replay.get("index_complete") is not True or replay.get("errors"):continue
