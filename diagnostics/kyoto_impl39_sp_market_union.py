@@ -114,7 +114,18 @@ def assess(root,day,run_id,post,rosters,pc_context):
             named=sp_rows(decoded.encode("cp932"))
             if digest(named)!=pc["named_roster_digest"] or [x[0] for x in named]!=pc["numbers"]:continue
             registered=tuple((n,f) for n,f,_ in named)
-            token=exact_odds_action(card,"SP")
+            # The authenticated, prestart, PC-roster-matched mobile card
+            # contains current conditions independently of its odds route.
+            # Preserve those fields even when the menu or market is absent.
+            track={}
+            if standalone is None:
+                from diagnostics.kyoto_g05_conditions import _race_fields
+                for field,value in _race_fields(card).items():
+                    if value is not None:
+                        track[field]={**proof(card_sha,card_time.isoformat(),value),"channel":"SP","source_kind":"INDEPENDENT_SP_PRESTART_CARD"}
+                if track:
+                    out["races"][n]={**{k:pc[k] for k in ("roster_digest","named_roster_digest","start_utc")},"track":track,"markets":{},"paired_same_slot":False}
+            token=exact_odds_action(card,"SP",race_day=day,race_number=number)
             if token!=rec.get("sp_odds_menu_action"):continue
             menu,menu_time,_=raw_at("official_sp_odds_menu.html")
             if menu_time<card_time:continue
@@ -131,7 +142,7 @@ def assess(root,day,run_id,post,rosters,pc_context):
             if not _html_race_identity(menu,day,"京都",number):continue
             links=find_market_links(menu,expected_race_day=day,expected_race_number=number,expected_host=host)
             if links["source_final_odds_detected"]:continue
-            row={**{k:pc[k] for k in ("roster_digest","named_roster_digest","start_utc")},"markets":{},"paired_same_slot":False}
+            row={**{k:pc[k] for k in ("roster_digest","named_roster_digest","start_utc")},"track":track,"markets":{},"paired_same_slot":False}
             for market in MARKETS:
                 try:
                     raw,stamp,sha=raw_at(f"official_sp_{market}_odds.html")
@@ -147,6 +158,6 @@ def assess(root,day,run_id,post,rosters,pc_context):
             a,b=(row["markets"].get(m) for m in MARKETS)
             row["paired_same_slot"]=bool(a and b and a["cancelled_horses"]==b["cancelled_horses"])
             if standalone is not None:row={**standalone,**row}
-            if row["markets"] or standalone is not None:out["races"][n]=row
+            if row["markets"] or row["track"] or standalone is not None:out["races"][n]=row
         except (KeyError,ValueError,TypeError,OSError,AttributeError,IndexError):continue
     return out

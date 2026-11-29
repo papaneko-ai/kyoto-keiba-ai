@@ -52,6 +52,18 @@ class SPUnion(unittest.TestCase):
                 rec["sp_quinella_captured_at_utc"]=START;emit()
                 self.assertEqual(replay()["races"],{})
                 self.assertEqual(combine(DAY,[],sp_slots=[result])["totals"]["racecards"],0)
+                # Card conditions survive unavailable market menu, only under exact
+                # authenticated same-roster prestart matching.
+                conditions='<div id="raceTitle"><div class="kyosoJoken"><span>天候:曇　ダート:良</span></div></div>'.encode("cp932")
+                save("official_sp_racecard.html","racecard",card.replace(b"<table>",conditions+b"<table>"));emit()
+                bound_conditions=replay()
+                self.assertEqual(set(bound_conditions["races"]["11"]["track"]),{"weather","dirt_going"})
+                merged=combine(DAY,[pc],sp_slots=[bound_conditions])
+                self.assertEqual(merged["totals"]["weather"],1)
+                self.assertEqual(merged["totals"]["dirt_going"],1)
+                self.assertEqual(merged["totals"]["turf_going"],0)
+                self.assertEqual(merged["races"]["11"]["track"]["weather"]["channel"],"SP")
+                save("official_sp_racecard.html","racecard",card);emit()
                 # PC absence must not discard an independently complete prestart SP card.
                 rec["sp_bracket_quinella_action"]=t2
                 rec["sp_quinella_captured_at_utc"]=STAMP

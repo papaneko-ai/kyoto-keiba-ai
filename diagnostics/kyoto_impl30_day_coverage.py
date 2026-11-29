@@ -225,6 +225,8 @@ def combine(day,slots,*,sp_slots=()):
         for section,fields in (("track",TRACK),("markets",MARKETS)):
             for f in fields:
                 result=choose([(r,x[section].get(f)) for r,x in rows]+([(r,x["markets"].get(f)) for r,x in mobile] if section=="markets" else []))
+                if section=="track" and result["state"]=="MISSING":
+                    result=choose([(r,x.get("track",{}).get(f)) for r,x in mobile])
                 if section=="track" and result["state"]=="MISSING" and day in ("20261128","20261129"):
                     # Fill only a missing field; never override a racecard
                     # observation or suppress a same-timestamp conflict.

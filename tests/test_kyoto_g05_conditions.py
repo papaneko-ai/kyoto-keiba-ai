@@ -130,6 +130,12 @@ class G05Tests(unittest.TestCase):
                     f'<th class="horse">{header}</th><th class="jockey">斤量</th><th class="past">前走</th></tr>'
                     +''.join(f'<tr><td class="waku">1</td><td class="num">{number}</td><td class="horse"><div class="name_line">馬名</div><div class="result_line">{nested}</div></td><td class="jockey">56kg</td><td class="past"><div class="result_line"><div class="cell weight">499kg (+9)</div></div><div class="record_unit mt30"><div class="title"><h2>レコード</h2></div><div class="data"><div class="inner"><div class="cell date"><span>芝：不良</span></div></div></div></div></td></tr>' for number,nested in horses)
                     +'</table></html>').encode('cp932')
+        debut='<div class="cell weight">416kg <span class="transition">(初出走)</span></div>'
+        self.assertEqual(_body_weights(raw([('1',debut),('2',debut.replace('416kg ','446kg'))]),[1,2]),{1:(416,None),2:(446,None)})
+        self.assertEqual(_body_weights(raw([('1',debut.replace('初出走','未発表')),('2',debut.replace('416','0'))]),[1,2]),{1:(None,None),2:(None,None)})
+        mobile='<div id="raceTitle"><div class="kyosoJoken"><span>天候:曇　ダート:良</span></div></div>'
+        self.assertEqual(_race_fields(mobile.encode('cp932')),{'weather':'曇','turf_going':None,'dirt_going':'良'})
+        self.assertIsNone(_race_fields(('<div class="record_unit">'+mobile+'</div>').encode('cp932'))['weather'])
         current='<div class="cell weight">480kg <span class="transition">(+4)</span></div>'
         second='<div class="cell weight">501kg <span class="transition">(0)</span></div>'
         r=raw([('1',current),('2',second),('3','')])

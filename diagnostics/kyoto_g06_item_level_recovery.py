@@ -51,7 +51,7 @@ def saved_sunday_sp_navigation(directory,steps,race_spec,cutoff):
     raw=_read_verified(directory,"official_racecard.html",first)
     if not _html_race_identity(raw,race_spec.race_day,race_spec.venue,race_spec.race_number):
         raise ValueError("saved_sp_card_identity")
-    token=exact_odds_action(raw,"SP")
+    token=exact_odds_action(raw,"SP",race_day=race_spec.race_day,race_number=race_spec.race_number)
     nav=sorted(k for k in steps if k.startswith("odds_navigation_"))
     if nav not in ([],["odds_navigation_1"],["odds_navigation_1","odds_navigation_2"]):
         raise ValueError("saved_sp_navigation_gap")

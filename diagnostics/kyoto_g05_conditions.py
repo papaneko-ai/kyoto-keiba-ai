@@ -18,7 +18,7 @@ FIELDS=("weather","turf_going","dirt_going","horse_body_weight_kg",
         "horse_body_weight_change_kg","workout")
 MISSING="NOT_OBSERVED_IN_ARCHIVED_OFFICIAL_SOURCE"
 _DAY=re.compile(r"20[0-9]{6}\Z")
-_MASS=re.compile(r"^([3-6][0-9]{2})\s*(?:kg)?\s*(?:[（(]\s*([+-]?[0-9]{1,2})\s*[）)])?$")
+_MASS=re.compile(r"^([3-6][0-9]{2})\s*(?:kg)?\s*(?:[（(]\s*(?:([+-]?[0-9]{1,2})|初出走)\s*[）)])?$")
 _WX=re.compile(r"天候\s*[:：]?\s*(晴|曇|雨|小雨|雪|小雪)(?![ぁ-んァ-ン一-龥])")
 _GOING=re.compile(r"(芝|ダート|ダ)\s*(?:馬場|コース)?\s*[:：]\s*(良|稍重|重|不良)(?![ぁ-んァ-ン一-龥])")
 _WORKOUT_SOURCE="SOURCE_NOT_INDEPENDENTLY_OBSERVED"
@@ -34,7 +34,7 @@ def _ev(value,reason,sha,captured,filename,*,published=None):
 def _race_fields(raw):
     soup=BeautifulSoup(raw.decode("cp932",errors="replace"),"html.parser")
     # Only dedicated condition blocks count, never prior-performance text.
-    sections=soup.select(".weather, .tenkou, .track-condition, .baba, .race-condition, #weather, #baba, #raceCondition")
+    sections=soup.select(".weather, .tenkou, .track-condition, .baba, .race-condition, #weather, #baba, #raceCondition, #raceTitle .kyosoJoken")
     # The actual record_unit contains historical conditions, not current going.
     strings=[x.get_text(" ",strip=True) for x in sections
              if x.get_text(" ",strip=True) and x.find_parent("table") is None
