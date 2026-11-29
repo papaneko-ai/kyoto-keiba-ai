@@ -49,7 +49,8 @@ def recover_one(*, root,channel,market,race_spec,active_runners,
     if target.exists() or target.is_symlink() or not source.is_dir() or source.is_symlink():
         raise SourceChainError("recovery_destination_exists_or_source_missing")
     now=_date(now_utc) if now_utc else datetime.now(timezone.utc)
-    cutoff=_date(verified_start_utc)-timedelta(minutes=10)
+    # Preserve prestart source originals through race start; prediction freeze is separate.
+    cutoff=_date(verified_start_utc)
     if now>=cutoff:raise SourceChainError("recovery_cutoff_reached_zero_http")
     receipt_path=source/"receipt.json"
     if receipt_path.is_symlink() or not receipt_path.is_file():
