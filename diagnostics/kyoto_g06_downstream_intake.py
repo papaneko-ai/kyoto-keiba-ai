@@ -7,7 +7,7 @@ from __future__ import annotations
 from pathlib import Path
 from hashlib import sha256
 import json
-from diagnostics.kyoto_g06_item_level_recovery import recover_saved_markets,_read_verified
+from diagnostics.kyoto_g06_item_level_recovery import recover_saved_markets,_read_verified,index_request_steps,_utc
 from diagnostics.jra_odds_matrix_parser import parse_matrix
 from diagnostics.kyoto_g06_roster_aware_bracket import parse_bracket_with_roster
 from diagnostics.jra_market_source_chain import SourceChainError
@@ -39,52 +39,80 @@ def prepare_intake(root,*,records):
             row["state"]="OFFICIAL_LINK_UNOBSERVED"
             output.append(row)
             continue
-        spec=item["race_spec"]
-        if spec.race_number!=race or len(item["active_runners"])!=len(item["expected_named_runners"]):
-            raise SourceChainError("input_race_roster_mismatch")
-        verified=recover_saved_markets(root/f"r{race:02d}",race_spec=spec,
-            active_runners=item["active_runners"],
-            verified_start_utc=item["verified_start_utc"])
-        # G07 can consume the externally frozen named roster, but every
-        # horse attribute absent from originals is explicitly unknown.
+        # G07 identity and each P4 market have separate failure boundaries.
+        # A malformed race cannot erase the remaining eleven races.
+        try:
+            spec=item["race_spec"]
+            named=item["expected_named_runners"];active=item["active_runners"]
+            if spec.race_number!=race or len(named)!=len(active) or tuple(tuple(v[:2]) for v in named)!=tuple(tuple(v) for v in active):
+                raise SourceChainError("input_race_roster_mismatch")
+            if any(len(v)!=3 or not isinstance(v[2],str) or not v[2].strip() for v in named):
+                raise SourceChainError("input_named_roster_invalid")
+            _utc(item["verified_start_utc"])
+        except (ValueError,KeyError,TypeError,AttributeError,IndexError) as exc:
+            row.update(state="RACE_IDENTITY_UNESTABLISHED",identity_error_class=type(exc).__name__)
+            output.append(row);continue
         row["G07"]={"state":"ROSTER_IDENTITIES_STAGED_FIELDS_PENDING",
             "horses":[{"number":n,"bracket":b,"name":name,
                        "profile":"MISSING_NOT_IN_G06",
                        "prior_form":"MISSING_NOT_IN_G06",
-                       "workout":"MISSING_NOT_IN_G06"}
-                      for n,b,name in item["expected_named_runners"]]}
+                       "workout":"MISSING_NOT_IN_G06"} for n,b,name in named]}
+        try:
+            verified=recover_saved_markets(root/f"r{race:02d}",race_spec=spec,
+                active_runners=active,verified_start_utc=item["verified_start_utc"])
+        except (ValueError,KeyError,TypeError,AttributeError,IndexError,OSError) as exc:
+            row.update(state="ROSTER_RETAINED_MARKET_REPLAY_UNAVAILABLE",market_replay_error_class=type(exc).__name__)
+            output.append(row);continue
+        row["P4"]["market_errors"]={}
         for market in MARKETS:
-            proof=verified["markets"][market]["selected"]
-            if proof is None:continue
-            channel=proof["channel"]
-            base=root/f"r{race:02d}"
-            file_name=market+"_original.html"
-            dirs=(base/channel.lower(),base/(channel.lower()+"_recovery"))
-            matched=None
-            for directory in dirs:
-                receipt=directory/"receipt.json"
-                if not receipt.is_file() or receipt.is_symlink():continue
-                data=json.loads(receipt.read_text(encoding="utf-8"))
-                steps={x["step"]:x for x in data.get("request_receipts",[])}
-                if market in steps and steps[market].get("sha256")==proof["sha256"]:
-                    matched=(directory,steps[market],steps.get("racecard"));break
-            if matched is None:
-                raise SourceChainError("selected_market_original_not_locatable")
-            directory,step,roster_step=matched
-            raw=_read_verified(directory,file_name,step)
-            from diagnostics.kyoto_impl30_cancelled_market import parse_current_market
-            roster_raw=_read_verified(directory,"official_racecard.html",roster_step)
-            parsed,_=parse_current_market(raw,market,item["active_runners"],racecard=roster_raw,
-                racecard_utc=roster_step["captured_at_utc"],market_utc=step["captured_at_utc"],
-                start_utc=item["verified_start_utc"],day=spec.race_day,race=spec.race_number)
-            if parsed.get("historical_final_detected"):
-                raise SourceChainError("final_prices_cannot_enter_p4")
-            row["P4"]["markets"][market]={
-                "channel":channel,"sha256":sha256(raw).hexdigest(),
-                "captured_at_utc":proof["captured_at_utc"],
-                "original_relative_path":str((directory/file_name).relative_to(root)),
-                "pairs":[{"numbers":list(x["pair"]),"odds":x["odds"]} for x in parsed["pairs"]],
-                "source_url":proof["source_url"],"cancelled_horses":parsed.get("cancelled_horses",[])}
+            try:
+                proof=verified["markets"][market]["selected"]
+                if proof is None:continue
+                channel=proof["channel"]
+                if channel not in ("PC","SP"):raise SourceChainError("selected_market_channel")
+                base=root/f"r{race:02d}"
+                file_name=market+"_original.html"
+                dirs=(base/channel.lower(),base/(channel.lower()+"_recovery"))
+                staged=None;errors=[]
+                for directory in dirs:
+                    try:
+                        receipt=directory/"receipt.json"
+                        if not receipt.is_file() or receipt.is_symlink():continue
+                        data=json.loads(receipt.read_text(encoding="utf-8"))
+                        if data.get("race_id")!=spec.race_id or data.get("channel")!=channel:continue
+                        steps,conflicts,_=index_request_steps(data)
+                        if market in conflicts or market not in steps:continue
+                        step=steps[market]
+                        if step.get("sha256")!=proof["sha256"] or step.get("captured_at_utc")!=proof["captured_at_utc"] or step.get("requested_url")!=proof["source_url"]:continue
+                        roster_step=steps["racecard"]
+                        raw=_read_verified(directory,file_name,step)
+                        from diagnostics.kyoto_impl30_cancelled_market import parse_current_market
+                        roster_raw=_read_verified(directory,"official_racecard.html",roster_step)
+                        parsed,_=parse_current_market(raw,market,active,racecard=roster_raw,
+                            racecard_utc=roster_step["captured_at_utc"],market_utc=step["captured_at_utc"],
+                            start_utc=item["verified_start_utc"],day=spec.race_day,race=spec.race_number)
+                        if parsed.get("historical_final_detected"):raise SourceChainError("final_prices_cannot_enter_p4")
+                        # Prediction eligibility remains separate from original preservation.
+                        from datetime import timedelta
+                        source_time=_utc(proof["captured_at_utc"])
+                        freeze=_utc(item["verified_start_utc"])-timedelta(minutes=10)
+                        staged={"channel":channel,"sha256":sha256(raw).hexdigest(),
+                            "captured_at_utc":proof["captured_at_utc"],
+                            "original_relative_path":str((directory/file_name).relative_to(root)),
+                            "pairs":[{"numbers":list(v["pair"]),"odds":v["odds"]} for v in parsed["pairs"]],
+                            "source_url":proof["source_url"],"cancelled_horses":parsed.get("cancelled_horses",[]),
+                            "prediction_freeze_utc":freeze.isoformat(),
+                            "observed_before_prediction_freeze":source_time<=freeze,
+                            "prediction_time_certified":False}
+                        break
+                    except (ValueError,KeyError,TypeError,IndexError,AttributeError,OSError) as exc:
+                        errors.append({"directory":directory.name,"error_class":type(exc).__name__})
+                if staged is None:
+                    row["P4"]["market_errors"][market]={"state":"SELECTED_ORIGINAL_REPLAY_UNESTABLISHED","attempts":errors}
+                    continue
+                row["P4"]["markets"][market]=staged
+            except (ValueError,KeyError,TypeError,AttributeError,IndexError,OSError) as exc:
+                row["P4"]["market_errors"][market]={"state":"MARKET_REPLAY_UNESTABLISHED","error_class":type(exc).__name__}
         if len(row["P4"]["markets"])==2 and verified["both_markets_verified"]:
             row["P4"]["state"]="SOURCE_MARKETS_STAGED_AWAIT_MODEL_AND_TEMPORAL_RECHECK"
             row["state"]="G07_P4_INPUTS_AVAILABLE"
