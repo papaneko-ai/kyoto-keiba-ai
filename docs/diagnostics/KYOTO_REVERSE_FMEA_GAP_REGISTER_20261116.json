@@ -1227,7 +1227,7 @@
     "diagnostics/kyoto_weekend_postflight.py": "390d205ed60dc9b0ded7590598d2db11042f1e3b",
     "diagnostics/kyoto_weekend_day21_triage.py": "a6639d5cab211d37d1eddefaa9bfc5b23901368d",
     "diagnostics/kyoto_nov15_two_original_observer.py": "62053f01c926f722c27f225a5e102654c824555b",
-    "diagnostics/kyoto_sp_observed_source.py": "5f5804e15d4c7af8b16a78663a0634965e16014f",
+    "diagnostics/kyoto_sp_observed_source.py": "c7ed6db0259b267c3269b29f5017f46e8ac50a7f",
     "diagnostics/kyoto_nov15_encrypted_evidence.py": "9442376e481e47667ed3668778ca23adea286925",
     "diagnostics/jra_benchmark_acceptance.py": "edbd6b5b9479fdbf3fc88c7450c0c7ae3260a76f",
     "diagnostics/jra_market_integrity_gate.py": "e3efc1b45ff18bf6a9cd287cb8b1718cda6f4aa5",
@@ -1237,7 +1237,7 @@
     "diagnostics/jra_odds_source_archive.py": "04ffb7982da138c611ff622a8fba0c0868b618e4",
     "diagnostics/jra_official_link_repair.py": "b6f451910e0052047bd884dacd99c01df800e715",
     "diagnostics/jra_official_market_navigation.py": "1f2f333a8ff86c0ce01a478dd9a8ce362479d105",
-    "diagnostics/jra_one_shot_market_capture.py": "4e579514ec52ed8c7a52aa69bd9c38f1fd22884a",
+    "diagnostics/jra_one_shot_market_capture.py": "572a54b1f4861b2e9e016b21236a623bad5390bf",
     "diagnostics/jra_pc_sp_benchmark.py": "68b93993c7c67b231153a4a6052d36a9ef3763eb",
     "diagnostics/jra_source_router.py": "d7eae104adecd60374ac0b6cc9ee622f9e47df95",
     "diagnostics/kyoto_p1_nov14_official_one_shot_nav.py": "0aa2e6e53cb78f317d77c001ce55e101f45b8c50",
@@ -1971,5 +1971,26 @@
       "diagnostics/kyoto_g06_market_link_evidence.py"
     ],
     "reason": "B01 saved SP exact origin chain; no FMEA closure or live certification"
+  },
+  "impl43_race_scoped_odds_reopen": {
+    "prior_ledger_blob": "525981682c56a87b9a674d942238eabef239e0dc",
+    "sources": [
+      {
+        "source": "diagnostics/jra_one_shot_market_capture.py",
+        "old_blob": "4e579514ec52ed8c7a52aa69bd9c38f1fd22884a",
+        "new_blob": "572a54b1f4861b2e9e016b21236a623bad5390bf",
+        "review_status": "UNREVIEWED_INDEPENDENT_FMEA",
+        "closed_risks": 0
+      },
+      {
+        "source": "diagnostics/kyoto_sp_observed_source.py",
+        "old_blob": "5f5804e15d4c7af8b16a78663a0634965e16014f",
+        "new_blob": "c7ed6db0259b267c3269b29f5017f46e8ac50a7f",
+        "review_status": "UNREVIEWED_INDEPENDENT_FMEA",
+        "closed_risks": 0
+      }
+    ],
+    "reason": "Nov29 actual PC/SP race header action distinguishes global menu; authenticated replay PC10/10 SP12/12 and wrong-race rejection 22/22. No risk closure, no live acquisition certification.",
+    "source_replay_run": 46212119164
   }
 }

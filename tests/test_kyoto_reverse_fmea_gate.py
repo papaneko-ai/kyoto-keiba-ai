@@ -39,7 +39,7 @@ class SourceFirstCoverageTests(unittest.TestCase):
         self.assertIs(result["completeness_demonstrated"],False)
 
     def assert_current_or_reopened(self,source,prior):
-        for key in ("impl37_emergency_source_reopen","impl37_public_form_reopen","impl37_cancelled_number_reopen","impl37_adaptive_repair_reopen","impl37_both_days_aux_reopen","impl37_archive_salvage_reopen","impl37_g05_cancellation_isolation_reopen","impl37_track_canonical_source_reopen","impl37_cross_day_canonical_reopen","impl38_g05_current_layout_reopen","impl38_g05_freshness_reopen","impl38_g05_measurement_binding_reopen","impl39_market_recovery_host_reopen","impl39_independent_sp_market_origin_reopen","impl39_aux_sp_transport_reopen","impl39_saved_sp_origin_reopen"):
+        for key in ("impl37_emergency_source_reopen","impl37_public_form_reopen","impl37_cancelled_number_reopen","impl37_adaptive_repair_reopen","impl37_both_days_aux_reopen","impl37_archive_salvage_reopen","impl37_g05_cancellation_isolation_reopen","impl37_track_canonical_source_reopen","impl37_cross_day_canonical_reopen","impl38_g05_current_layout_reopen","impl38_g05_freshness_reopen","impl38_g05_measurement_binding_reopen","impl39_market_recovery_host_reopen","impl39_independent_sp_market_origin_reopen","impl39_aux_sp_transport_reopen","impl39_saved_sp_origin_reopen","impl43_race_scoped_odds_reopen"):
             rows=[r for r in self.doc[key]["sources"] if r["source"]==source]
             self.assertLessEqual(len(rows),1)
             if rows:
@@ -155,8 +155,27 @@ class SourceFirstCoverageTests(unittest.TestCase):
         self.assertNotEqual(row["old_blob"],row["new_blob"])
         self.assertEqual(row["review_status"],"UNREVIEWED_INDEPENDENT_FMEA")
         self.assertEqual(row["closed_risks"],0)
-        self.assertEqual(row["new_blob"],self.doc["source_git_blob_sha1"][row["source"]])
-        self.assertEqual(row["new_blob"],subprocess.check_output(["git","hash-object",row["source"]],cwd=ROOT,text=True).strip())
+        self.assert_current_or_reopened(row["source"],row["old_blob"])
+        self.assertEqual(len(self.doc["risks"]),25)
+        self.assertTrue(all(not r["remediated"] and not r["test_proven"] for r in self.doc["risks"]))
+
+
+    def test_impl43_race_scoped_odds_reopen_exact_and_no_risk_closure(self):
+        import subprocess
+        receipt=self.doc["impl43_race_scoped_odds_reopen"]
+        self.assertEqual(receipt["prior_ledger_blob"],"525981682c56a87b9a674d942238eabef239e0dc")
+        expected={"diagnostics/jra_one_shot_market_capture.py":"4e579514ec52ed8c7a52aa69bd9c38f1fd22884a",
+                  "diagnostics/kyoto_sp_observed_source.py":"5f5804e15d4c7af8b16a78663a0634965e16014f"}
+        self.assertEqual(len(receipt["sources"]),2)
+        self.assertEqual({r["source"] for r in receipt["sources"]},set(expected))
+        for row in receipt["sources"]:
+            source=row["source"]
+            self.assertEqual(row["old_blob"],expected[source])
+            self.assertNotEqual(row["old_blob"],row["new_blob"])
+            self.assertEqual(row["review_status"],"UNREVIEWED_INDEPENDENT_FMEA")
+            self.assertEqual(row["closed_risks"],0)
+            self.assertEqual(row["new_blob"],self.doc["source_git_blob_sha1"][source])
+            self.assertEqual(row["new_blob"],subprocess.check_output(["git","hash-object",source],cwd=ROOT,text=True).strip())
         self.assertEqual(len(self.doc["risks"]),25)
         self.assertTrue(all(not r["remediated"] and not r["test_proven"] for r in self.doc["risks"]))
 
