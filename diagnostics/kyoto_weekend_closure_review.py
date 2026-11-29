@@ -12,12 +12,16 @@ if __package__:
     from .kyoto_job_artifact_state import classify_artifact, SKIPPED
     from .kyoto_day_supplemental_replay import review_sp, review_cushion, download_closure_archive
     from .kyoto_day_item_repair_worklist import build as item_repair_worklist
+    from .kyoto_market_applicability import replay_reports,apply as apply_market_applicability
+    from .kyoto_sp_weight_union import apply_sp_weights
 else:
     from kyoto_repair_control import recover_collection
     from kyoto_fixed_risk_worklist import worklist, continuity_worklist, continuity_summary
     from kyoto_job_artifact_state import classify_artifact, SKIPPED
     from kyoto_day_supplemental_replay import review_sp, review_cushion, download_closure_archive
     from kyoto_day_item_repair_worklist import build as item_repair_worklist
+    from kyoto_market_applicability import replay_reports,apply as apply_market_applicability
+    from kyoto_sp_weight_union import apply_sp_weights
 
 REPO="papaneko-ai/kyoto-keiba-ai"
 DAYS=("20261128","20261129")
@@ -779,6 +783,19 @@ def review(day,now,out,*,use_checkpoint=False):
             report["cancellation_review"]=cr
         except Exception as exc:report["cancellation_review_error"]=type(exc).__name__
         report["coverage"]=coverage_gaps(day,coverage,allowed,wr,workout_allowed,cr,allowed_sp_market_run_ids=sp_allowed,verified_sp_roster_slots=sp_roster_slots)
+        if day=="20261129":
+            try:
+                merged,weight_ledger=apply_sp_weights(report["coverage"],coverage,sp_roster_slots,sp_allowed,day)
+                report["coverage"]=merged
+                report["sp_weight_union"]=weight_ledger
+            except Exception as exc:report["sp_weight_union_error"]=type(exc).__name__
+        try:
+            sale_replay=replay_reports(day,now,key)
+            report["official_market_sale_replay"]=sale_replay
+            adjusted,applicability=apply_market_applicability(report["coverage"],coverage,sale_replay,day)
+            report["coverage"]=adjusted
+            report["market_applicability"]=applicability
+        except Exception as exc:report["market_applicability_error"]=type(exc).__name__
         try:
             report["independent_cushion_day_replay"]=review_cushion(day,metadata["cushion-source.yml"],coverage,key,os.environ["KYOTO_CUSHION_READER"])
         except Exception as exc:report["independent_cushion_day_replay_error"]=type(exc).__name__
@@ -847,6 +864,14 @@ def review(day,now,out,*,use_checkpoint=False):
             families=sorted({m["family"] for m in r["missing"]})
             if families or r.get("unknown_horse_families"):summary.append(f"- R{r['race']:02d}: {r['state']}: {', '.join(families)}")
     else:summary.append("- 原本再検証未完: "+report.get("coverage_replay_error","UNKNOWN"))
+    if "sp_weight_union" in report:
+        v=report["sp_weight_union"]
+        summary.append(f"- SP当日馬体重の項目別補完: {v['added_by_field']} / 矛盾={len(v['conflicts'])} / 新規通信0")
+    elif "sp_weight_union_error" in report:summary.append("- SP重量照合未完: "+report["sp_weight_union_error"])
+    if "market_applicability" in report:
+        a=report["market_applicability"]
+        summary.append(f"- 公式成績表の非発売証拠: {report['official_market_sale_replay']['state']} / 対象外R={a['non_sale_races']} / 矛盾R={a['conflict_races']} / 発走前オッズ追加認定0")
+    elif "market_applicability_error" in report:summary.append("- 公式非発売照合未完: "+report["market_applicability_error"])
     if "fixed_risks" in report:
         summary.append("- 固定25リスク: 25件の根拠・実行ID・必要証拠をfixed_risk_worklist.jsonへ収録。独立解消認定0/25。")
     else:summary.append("- 固定リスク照合失敗: "+report.get("fixed_risk_worklist_error","UNKNOWN"))

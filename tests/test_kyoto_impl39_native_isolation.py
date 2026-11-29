@@ -3,7 +3,7 @@ import copy, subprocess, unittest
 from datetime import datetime,timedelta,timezone
 from pathlib import Path
 import yaml
-from diagnostics.kyoto_impl30_collector_selection import DEPLOYED_RECEIPT,POSTRACE_RECEIPT,POSTRACE_RUNTIME_RECEIPT,POSTRACE_REFUND_RECEIPT,POSTRACE_SP_INPUT_RECEIPT,POSTRACE_INDEPENDENT_READER_RECEIPT,AUXILIARY_MARKET_BUDGET_RECEIPT
+from diagnostics.kyoto_impl30_collector_selection import DEPLOYED_RECEIPT,POSTRACE_RECEIPT,POSTRACE_RUNTIME_RECEIPT,POSTRACE_REFUND_RECEIPT,POSTRACE_SP_INPUT_RECEIPT,POSTRACE_INDEPENDENT_READER_RECEIPT,AUXILIARY_MARKET_BUDGET_RECEIPT,SP_CURRENT_WEIGHT_READER_RECEIPT
 POSTRACE_PIN=POSTRACE_REFUND_RECEIPT['source']
 POSTRACE_PRODUCER_PIN=POSTRACE_SP_INPUT_RECEIPT['source']
 WORKOUT_PIN="0b66d5941b191af84a3d2f6d3682e00d21b525ad"
@@ -144,6 +144,43 @@ class Isolation(unittest.TestCase):
         risk_env="          export KYOTO_FIXED_RISK_REGISTER=\"$GITHUB_WORKSPACE/fixed-risk-source/docs/diagnostics/KYOTO_REVERSE_FMEA_GAP_REGISTER_20261116.json\"\n"
         self.assertEqual(expected.count(cushion_env),1)
         expected=expected.replace(cushion_env,cushion_env+risk_env)
+        # The day-specific official-report replay is an approved isolated
+        # addition. All old collection pins and other text remain protected.
+        old_day="(github.event_name == 'push' && '20261128')"
+        new_day="(github.event_name == 'push' && (github.ref == 'refs/heads/main' && '20261129' || '20261128'))"
+        self.assertEqual(expected.count(old_day),1)
+        expected=expected.replace(old_day,new_day)
+        old_trigger="  workflow_run:\n    workflows: ['Kyoto Nov28-29 postrace result and payout evidence']"
+        new_trigger="  workflow_run:\n    workflows: ['Kyoto Nov28-29 postrace result and payout evidence', 'Kyoto official day report non-sale evidence']"
+        self.assertEqual(expected.count(old_trigger),1)
+        expected=expected.replace(old_trigger,new_trigger)
+        old_date="startsWith(github.event.workflow_run.created_at, '2026-11-28') || startsWith(github.event.workflow_run.created_at, '2026-11-29')"
+        new_date="(startsWith(github.event.workflow_run.created_at, '2026-11-28') || startsWith(github.event.workflow_run.created_at, '2026-11-29')) || (github.event.workflow_run.name == 'Kyoto official day report non-sale evidence' && startsWith(github.event.workflow_run.created_at, '2026-11-30'))"
+        self.assertEqual(expected.count(old_date),2)
+        expected=expected.replace(old_date,new_date)
+        old_target="(github.event_name == 'workflow_run' && startsWith(github.event.workflow_run.created_at, '2026-11-29') && '20261129')"
+        new_target="(github.event_name == 'workflow_run' && (startsWith(github.event.workflow_run.created_at, '2026-11-29') || startsWith(github.event.workflow_run.created_at, '2026-11-30')) && '20261129')"
+        self.assertEqual(expected.count(old_target),1)
+        expected=expected.replace(old_target,new_target)
+        marker="      - 'diagnostics/kyoto_day_item_repair_worklist.py'\n"
+        self.assertEqual(expected.count(marker),2)
+        expected=expected.replace(marker,marker+"      - 'diagnostics/kyoto_market_applicability.py'\n      - 'diagnostics/kyoto_official_market_sale_report.py'\n      - 'tests/test_kyoto_market_applicability.py'\n")
+        self.assertEqual(expected.count("python -m unittest -v tests.test_kyoto_weekend_closure_review tests.test_kyoto_repair_control tests.test_kyoto_fixed_risk_worklist"),1)
+        expected=expected.replace("python -m unittest -v tests.test_kyoto_weekend_closure_review tests.test_kyoto_repair_control tests.test_kyoto_fixed_risk_worklist","python -m unittest -v tests.test_kyoto_weekend_closure_review tests.test_kyoto_repair_control tests.test_kyoto_fixed_risk_worklist tests.test_kyoto_market_applicability")
+        self.assertEqual(expected.count("      - name: Save independent metadata before original replay"),1)
+        expected=expected.replace("      - name: Save independent metadata before original replay","      - name: Prepare independent official PDF replay without blocking other sources\n        continue-on-error: true\n        run: python -m pip install --no-deps pymupdf==1.26.5\n      - name: Save independent metadata before original replay")
+        sp_filter="      - 'diagnostics/kyoto_market_applicability.py'\n"
+        self.assertEqual(expected.count(sp_filter),2)
+        expected=expected.replace(sp_filter,sp_filter+"      - 'diagnostics/kyoto_sp_weight_union.py'\n      - 'tests/test_kyoto_sp_weight_union.py'\n")
+        self.assertEqual(expected.count("tests.test_kyoto_fixed_risk_worklist tests.test_kyoto_market_applicability"),1)
+        expected=expected.replace("tests.test_kyoto_fixed_risk_worklist tests.test_kyoto_market_applicability","tests.test_kyoto_fixed_risk_worklist tests.test_kyoto_market_applicability tests.test_kyoto_sp_weight_union")
+        weight=SP_CURRENT_WEIGHT_READER_RECEIPT
+        self.assertEqual(weight["previous_reader_source"],rec["source"])
+        self.assertEqual(weight["source"],"32c4824f6e7c96b2b39f67f01203a1a2988f9308")
+        self.assertEqual(weight["preflight_run"],46228036279)
+        self.assertEqual(weight["original_replay_run"],46228065299)
+        self.assertEqual(expected.count(rec["source"]),2)
+        expected=expected.replace(rec["source"],weight["source"])
         self.assertEqual((ROOT/path).read_text(),expected)
     def test_native_probe(self):
         d=doc("native-scheduler-diagnostic")

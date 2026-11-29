@@ -63,7 +63,7 @@ def build(report):
         raise ValueError("day_review_race_inventory")
     workflows=report["workflows"]
     route_refs={f:[source_refs(workflows,r) for r in routes] for f,routes in ROUTES.items()}
-    repair=[];verified=[];unknown=[];pending=[];seen=set()
+    repair=[];verified=[];unknown=[];pending=[];not_applicable=[];seen=set()
     def add(race,f,horse,state):
         key=cell_key(race,f,horse)
         if key in seen:raise ValueError("duplicate_repair_cell")
@@ -86,6 +86,11 @@ def build(report):
         for f in r.get("unknown_horse_families",[]):
             if f not in HORSE:raise ValueError("unknown_horse_family")
             add(race,f,None,"UNKNOWN_HORSE_DENOMINATOR")
+        for a in r.get("market_not_applicable",[]):
+            f=a["family"];key=cell_key(race,f)
+            if f not in ("bracket_quinella","paired_market_same_slot") or key in seen or a["reason"]!="OFFICIAL_NONSALE_EXPLICIT_BOTH_SECTIONS":
+                raise ValueError("market_applicability_identity")
+            seen.add(key);not_applicable.append({"race":race,**a})
         for m in r.get("missing",[]):
             f=m["family"];h=m.get("horse")
             if f not in ROUTES or f=="cushion" or (h is not None and (f not in HORSE or not str(h).isdigit() or not 1<=int(h)<=18)):
@@ -116,7 +121,7 @@ def build(report):
     return {"schema":SCHEMA,"day":day,"observed_utc":report["observed_utc"],
             "coverage_sha256":sha(coverage),"coverage_counts":coverage.get("counts",{}),
             "route_evidence":route_refs,"repair_rows":repair,"unknown_denominator_rows":unknown,"not_due_rows":pending,
-            "verified_bound_cells":verified,"full_acquisition_certified":False,"automatic_code_promotion":False,"root_causes_closed":0}
+            "verified_bound_cells":verified,"market_not_applicable_rows":not_applicable,"full_acquisition_certified":False,"automatic_code_promotion":False,"root_causes_closed":0}
 
 def compare_slot(worklist,slot_report):
     """Separate other-slot/lane compensation from still unestablished cells.
