@@ -829,3 +829,10 @@
 ## 140. E43-FIELD-INDEPENDENCE-02 PR #199 本番反映確認
 - 初回配備HEAD855d9e61538fa0029d49a300e461eed507668ee8 は再利用証跡検査でPR本文のUnverified boundary欠落（初期イベント）により不合格。本文を補完し、同一treeの再検査HEAD759a4fdd338b824ce070deb8e8308f56a3d7bd2c、tree1ff8990dcaa2da22bbb982ad859032ac0ee3a8e2、6/6成功（46218844489,46218844482,46218844474,46218844484,46218844494,46218844488）。
 - PR#199 merge済み、main24f0bf26fd05dd2801bc7970df86cadfc62e486b、同一treeおよびobserver・aux・handoff・selectorの候補e6a6e209d4bff1d47d91e693c6d80ef920f05304へのpinを独立GET確認。次はロスター競合時の独立証拠保全。固定25リスク正式閉鎖0、実取得完全性未認定。
+
+
+## 141. E43-ROSTER-03 ロスター競合時の独立原本維持・配備PR #200
+- #199本番main24f0bf26fd05dd2801bc7970df86cadfc62e486bを基準に、PCロスター競合がSP原本再解析を阻害する処理、統合競合が馬場/馬/市場の原本証跡を消す処理を修正。SPの独立認証が可能な場合に継続し、各ロスター/時点別の証跡を保全。全候補の最早開始より前の真正なrace-bound馬場証拠だけ独立計上。異なる馬や市場を混合しない。
+- exact collector bf0504b524291915627ab0998218ce2f5a9e2188 / tree c20f5b20a578b00b4f9f1a031f550a2625f7b732。preflight 46219048367 / job141209491738 SUCCESS、artifact15293405106 SHA256 a3af7642cd0caad908ca6b0928a173daf401ce2a8ea9664b9453b49c8ad65405。異常注入試験と既存回帰に合格。初回隔離branch名が既存push pattern外で自動CI未起動、同一commitにfix/impl30-nov29-roster-conflict-isolationを作りCI実行済み。
+- 配備PR#200 HEAD6b7d9bf51b26d4d2cf80a360787b546f8c3b8736、tree40620632c00b1cdb0f4aa4be6788fb9964af6b0d、6ファイルのみ。配備CI成功確認後merge、本番pin・tree独立照合。未確認時は本番未反映扱い。
+- 11:57旧#197 run46218138450の取得ログでPCの発走前確認7R、プロフィール93/93（全件先行slot再利用）、馬連/枠連両方6R、SP出馬表12R捕捉を確認。ただし実原本の独立統合確認は未実施。実取得の完全性や今回新候補の実取得成功とは区別。残存は夜間独立reader、取得項目の完全化による評価、未知障害の実復旧連結、全種別実原本確認。25固定リスクの正式解消認定0/25を維持。
