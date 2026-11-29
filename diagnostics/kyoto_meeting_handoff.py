@@ -30,7 +30,7 @@ def fixed_moisture_research(day,rid,item,run,repo):
         and run.get("event")=="push" and run.get("status")=="completed"
         and str(run.get("path","")).split("@",1)[0]==".github/workflows/impl44-moisture-source-proof.yml")
 
-def gather(day,*,repo,key,api,download,next_day=None,clock=time.monotonic,deadline=None,postrace_loader=None,workout_loader=None,read_archive=None):
+def gather(day,*,repo,key,api,download,next_day=None,clock=time.monotonic,deadline=None,postrace_loader=None,workout_loader=None,read_archive=None,prefer_producer_indexes=False):
     require_meeting_day(day)
     if next_day is not None:
         require_meeting_day(next_day)
@@ -61,14 +61,31 @@ def gather(day,*,repo,key,api,download,next_day=None,clock=time.monotonic,deadli
         if not budget_exhausted:
             errors.append({"stage":"ARCHIVE_READ_BUDGET_EXHAUSTED"})
             budget_exhausted=True
-    with tempfile.TemporaryDirectory(prefix="kyoto_generic_handoff_") as tmp:
+    def inventory_pages():
+        if prefer_producer_indexes:
+            from diagnostics.kyoto_meeting_source_index import preferred_artifact_pages
+            try:
+                for rows in preferred_artifact_pages(day,repo,api,errors):
+                    if clock()>=deadline:return
+                    yield True,{"artifacts":rows}
+            except Exception as exc:errors.append({"stage":"PREFERRED_PRODUCER_INDEX","error_class":type(exc).__name__})
+        # Retain the original compatibility path for legacy/isolated archives
+        # and unavailable producer metadata; never download an identical ID twice.
+        p=1
         while clock()<deadline:
             try:
-                response=api(f"repos/{repo}/actions/artifacts?per_page=100&page={page}")
+                response=api(f"repos/{repo}/actions/artifacts?per_page=100&page={p}")
                 rows=response["artifacts"]
                 if not isinstance(rows,list):raise ValueError("artifact_index_shape")
             except Exception as exc:
-                errors.append({"stage":"ARTIFACT_INDEX","error_class":type(exc).__name__});break
+                errors.append({"stage":"ARTIFACT_INDEX","error_class":type(exc).__name__});return
+            yield False,response
+            total=response.get("total_count")
+            if len(rows)<100 or (type(total) is int and p*100>=total):return
+            p+=1
+    with tempfile.TemporaryDirectory(prefix="kyoto_generic_handoff_") as tmp:
+        for preferred,response in inventory_pages():
+            rows=response["artifacts"]
             batch=set()
             for a in rows:
                 if not isinstance(a,dict) or a.get("expired") is not False:continue
@@ -87,9 +104,10 @@ def gather(day,*,repo,key,api,download,next_day=None,clock=time.monotonic,deadli
                     continue
                 seen[ident]={"id":a["id"],"name":a["name"]}
                 batch.add(ident)
-            total=response.get("total_count")
-            if type(total) is int and page*100>=total:index_complete=True
-            elif len(rows)<100:index_complete=(type(total) is int and total<=(page-1)*100+len(rows))
+            if not preferred:
+                total=response.get("total_count")
+                if type(total) is int and page*100>=total:index_complete=True
+                elif len(rows)<100:index_complete=(type(total) is int and total<=(page-1)*100+len(rows))
             # Each family retains its own originals. SP is decrypted now and
             # assessed once after the PC context has been assembled; no repeat
             # network downloads and no dependency on completion of the index.
@@ -145,8 +163,10 @@ def gather(day,*,repo,key,api,download,next_day=None,clock=time.monotonic,deadli
                         raw_entries[ident]=(raw,info)
                 except Exception as exc:
                     errors.append({"run_id":rid,"lane":lane,"stage":"ARCHIVE_REPLAY","error_class":type(exc).__name__})
-            if budget_exhausted or index_complete or len(rows)<100:break
-            page+=1
+            if budget_exhausted:break
+            if not preferred:
+                if index_complete or len(rows)<100:break
+                page+=1
         if not index_complete and clock()>=deadline:mark_budget()
         slots=[slot_entries[k] for k in sorted(slot_entries) if k not in conflicts]
         pc_context=context(slots,day)
@@ -194,6 +214,7 @@ def gather(day,*,repo,key,api,download,next_day=None,clock=time.monotonic,deadli
         except Exception as exc:workout_union={"state":"LOCAL_REPLAY_FAILURE","error_class":type(exc).__name__,"full_data_acquisition_certified":False}
     return {"schema":"kyoto_meeting_handoff.v1","day":day,"next_day":next_day,
         "github_run_listing_complete":index_complete,
+        "producer_index_preferred":prefer_producer_indexes,
         "all_run_metadata_screened":index_complete and not errors,
         "archive_receipts":receipts,"archive_errors":errors,
         "day_source_coverage":coverage,"weight_semantic_union":semantic_weight,
@@ -251,7 +272,7 @@ def main():
     from diagnostics.kyoto_semantic_weight_replay import get_archive
     def read_archive(day,rid,lane,aid,folder,key):
         return get_archive(day,rid,lane,aid,folder,key,limit=timeout(35))
-    report=gather(a.day,repo=repo,key=key,api=api,download=download,next_day=a.next_day,deadline=deadline,postrace_loader=postrace_loader,workout_loader=workout_loader,read_archive=read_archive)
+    report=gather(a.day,repo=repo,key=key,api=api,download=download,next_day=a.next_day,deadline=deadline,postrace_loader=postrace_loader,workout_loader=workout_loader,read_archive=read_archive,prefer_producer_indexes=True)
     a.out.mkdir()
     with (a.out/"report.json").open("x",encoding="utf8") as f:json.dump(report,f,sort_keys=True,ensure_ascii=False)
     sha=subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip()

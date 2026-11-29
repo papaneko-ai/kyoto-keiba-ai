@@ -37,13 +37,21 @@ def _generic_lanes(row,day,repo):
     if len(parts) not in (3,4) or parts[:2]!=["kyoto-meeting",day]:return ()
     return PHASES.get(parts[2],())
 
-def source_run_batches(day,repo,api,lanes,errors,*,legacy=(),exclude_run_id=None):
+CONDITION="kyoto-meeting-condition-source.yml"
+def _condition_lanes(row,day,repo):
+    if not _repo_run(row,repo,CONDITION) or row.get("event")!="workflow_dispatch":return ()
+    title=row.get("display_title") or row.get("name","")
+    if not isinstance(title,str) or not re.fullmatch(r"kyoto-condition:"+day+r"(?::[A-Za-z0-9_-]{1,64})?",title):return ()
+    return ("moisture","cushion")
+
+def source_run_batches(day,repo,api,lanes,errors,*,legacy=(),exclude_run_id=None,
+                       generic_file=GENERIC,decode_lanes=_generic_lanes,yield_empty_pages=False):
     require_meeting_day(day)
     if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+",repo):raise ValueError("source_index_repo")
     wanted=set(lanes);seen=set()
     # Known historical indexes are efficient for historical dates. Their
     # absence is not an error, and generic archives remain independently usable.
-    entries=[*legacy,(None,GENERIC,tuple(PHASES),True)]
+    entries=[*legacy,(None,generic_file,(),True)]
     for name,file,old_lanes,strict in entries:
         page=1;page_ids=set()
         while True:
@@ -66,7 +74,7 @@ def source_run_batches(day,repo,api,lanes,errors,*,legacy=(),exclude_run_id=None
                 new_ids.add(rid)
                 if str(rid)==str(exclude_run_id) or row.get("status")!="completed":continue
                 if name is None:
-                    available=_generic_lanes(row,day,repo)
+                    available=decode_lanes(row,day,repo)
                 else:
                     if (not run_name_matches(row,name,file,day) or str(row.get("created_at",""))[:10]!=_date(day)
                         or row.get("event") not in ("schedule","workflow_dispatch")):continue
@@ -83,7 +91,7 @@ def source_run_batches(day,repo,api,lanes,errors,*,legacy=(),exclude_run_id=None
                     if lane in wanted and pair not in seen:
                         seen.add(pair);batch.append(pair)
             page_ids.update(new_ids)
-            if batch:yield sorted(batch,key=lambda pair:pair[0],reverse=True)
+            if batch or yield_empty_pages:yield sorted(batch,key=lambda pair:pair[0],reverse=True)
             if page*100>=total:break
             if not rows or not new_ids or len(rows)<100:
                 errors.append({"workflow":file,"page":page,"error_class":"SOURCE_INDEX_INCOMPLETE"});break
@@ -92,3 +100,44 @@ def source_run_batches(day,repo,api,lanes,errors,*,legacy=(),exclude_run_id=None
 def source_runs(day,repo,api,lane,errors,*,legacy=(),exclude_run_id=None):
     for batch in source_run_batches(day,repo,api,(lane,),errors,legacy=legacy,exclude_run_id=exclude_run_id):
         for rid,_ in batch:yield rid
+
+
+def condition_run_batches(day,repo,api,errors,*,yield_empty_pages=False):
+    return source_run_batches(day,repo,api,("moisture","cushion"),errors,
+        generic_file=CONDITION,decode_lanes=_condition_lanes,yield_empty_pages=yield_empty_pages)
+
+def preferred_artifact_pages(day,repo,api,errors):
+    """Reuse the established producer indexes. Round-robin pages of core
+    and condition histories; each exact run inventory is consumed before
+    unrelated discovery. The caller retains its legacy repository fallback.
+    """
+    streams=[iter(condition_run_batches(day,repo,api,errors,yield_empty_pages=True)),
+             iter(source_run_batches(day,repo,api,("pc","sp","auxiliary"),errors,
+                 legacy=legacy_observer(day)+legacy_auxiliary(day),yield_empty_pages=True))]
+    while streams:
+        remaining=[]
+        for stream in streams:
+            try:pairs=next(stream)
+            except StopIteration:continue
+            remaining.append(stream)
+            # Read each exact run only once per batch, including both PC/SP.
+            by={}
+            for rid,lane in pairs:by.setdefault(rid,set()).add(lane)
+            for rid,lanes in by.items():
+                try:
+                    listing=api(f"repos/{repo}/actions/runs/{rid}/artifacts?per_page=100")
+                    rows=listing["artifacts"]
+                    if not isinstance(rows,list) or type(listing["total_count"]) is not int or len(rows)!=listing["total_count"] or len(rows)>100:
+                        raise ValueError("preferred_artifact_index_incomplete")
+                    wanted={f"kyoto-{lane}-{rid}-{day}" for lane in lanes}
+                    found=[]
+                    for item in rows:
+                        if not isinstance(item,dict) or item.get("name") not in wanted or item.get("expired") is not False:continue
+                        binding=item.get("workflow_run")
+                        if binding is not None and (not isinstance(binding,dict) or binding.get("id")!=rid):
+                            errors.append({"stage":"PREFERRED_ARTIFACT_RUN_BINDING","run_id":rid});continue
+                        found.append({**item,"workflow_run":{"id":rid}})
+                    if found:yield found
+                except Exception as exc:
+                    errors.append({"stage":"PREFERRED_ARTIFACT_INDEX","run_id":rid,"error_class":type(exc).__name__})
+        streams=remaining

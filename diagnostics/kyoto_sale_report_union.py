@@ -101,7 +101,7 @@ def build(day,*,repo,key,get,fetch_zip):
             p=s["replay"];row=p.get("races",{}).get(n,{})
             state=row.get("state","NOT_ESTABLISHED")
             if state=="NOT_ESTABLISHED":continue
-            proofs.append({"state":state,"run_id":s["run_id"],"artifact_id":s["artifact_id"],"pdf_sha256":p["original_sha256"]["report.pdf"],"pdf_utc":p["pdf_utc"],"page":row.get("page"),"panel":row.get("panel"),"turnover_row_sha256":row.get("turnover_row_sha256"),"payout_row_sha256":row.get("payout_row_sha256")})
+            proofs.append({"state":state,"run_id":s["run_id"],"artifact_id":s["artifact_id"],"archive_sha256":s["archive_sha256"],"pdf_sha256":p["original_sha256"]["report.pdf"],"pdf_utc":p["pdf_utc"],"page":row.get("page"),"panel":row.get("panel"),"turnover_row_sha256":row.get("turnover_row_sha256"),"payout_row_sha256":row.get("payout_row_sha256")})
         states={p["state"] for p in proofs}
         if any(x.startswith("CONFLICT") for x in states) or len(states)>1:state="CONFLICT"
         elif states=={"NOT_OFFERED_EXPLICIT_BOTH_SECTIONS"}:state="OFFICIAL_NOT_OFFERED"

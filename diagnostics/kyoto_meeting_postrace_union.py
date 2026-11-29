@@ -54,6 +54,16 @@ def build(day,coverage,candidates,*,repo,key,get,fetch_zip,sale_report_loader=No
         "postrace_revisions":revisions,"final_markets":markets,"final_market_counts":final_counts,
         "history_errors":parent_errors+final_errors+errors,"history_index_complete":not(parent_errors or final_errors or errors) and revisions.get("prior_artifact_index_complete") is True,
         "source_network_requests":0,"settlement_authorized":False,"full_data_acquisition_certified":False}
+    # Reuse the existing independently verified observation ledger, including
+    # when the strict dual-market finality chain remains unresolved.
+    try:
+        from diagnostics.kyoto_postrace_observation_ledger import build as observation_ledger
+        status={"item_chains":revisions.get("item_chains",{}),
+                "history_evidence":revisions.get("run_evidence",[]),
+                "history_index_complete":revisions.get("prior_artifact_index_complete") is True}
+        united["postrace_observation_ledger"]=observation_ledger({"day":day,"postrace_isolated_replay":status},
+            authenticated_refs=[proof for _,_,proof in opened])
+    except Exception as exc:united["postrace_observation_ledger_error"]=type(exc).__name__
     # Independent report loader is optional; PDF/metadata failures never erase
     # a valid result, payout, or final-odds observation.
     if sale_report_loader is not None:
