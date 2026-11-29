@@ -1,0 +1,150 @@
+name: E45 systemic cell-independence evidence replay
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'diagnostics/kyoto_semantic_data.py'
+      - 'diagnostics/kyoto_day_item_repair_worklist.py'
+      - 'diagnostics/kyoto_weekend_closure_review.py'
+      - '.github/workflows/impl45-systemwide-independence-proof.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  replay:
+    if: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    env:
+      GH_TOKEN: ${{ github.token }}
+      KYOTO_WEEKEND_HTTP_APPROVED: 'NO'
+      KYOTO_AUX_HTTP_APPROVED: 'NO'
+      KYOTO_POSTRACE_HTTP_APPROVED: 'NO'
+      KYOTO_FINAL_ODDS_HTTP_APPROVED: 'NO'
+      KYOTO_CUSHION_HTTP_APPROVED: 'NO'
+      KYOTO_MOISTURE_HTTP_APPROVED: 'NO'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: '11e692bc6714d68c25cb253966edb0dc63b09efb'
+          path: verified-baseline
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11.18'
+      - name: Bind the exact prior production review archive
+        run: |
+          set -euo pipefail
+          mkdir -p independence-proof
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15301044216" > prior-meta.json
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15301044216/zip" > prior.zip
+          python - <<'PY'
+          import hashlib,json,zipfile
+          from pathlib import Path
+          raw=Path('prior.zip').read_bytes()
+          meta=json.loads(Path('prior-meta.json').read_bytes())
+          assert meta['id']==15301044216 and meta['expired'] is False
+          assert meta['workflow_run']['id']==46240853997
+          assert meta['workflow_run']['head_sha']=='11e692bc6714d68c25cb253966edb0dc63b09efb'
+          assert meta['size_in_bytes']==len(raw)
+          assert meta['digest']=='sha256:8c83610c1625f57873f2d21a9a0124ed8a5edaa9487b5e834f95bff0aaa4bdf3'
+          assert hashlib.sha256(raw).hexdigest()==meta['digest'][7:]
+          with zipfile.ZipFile('prior.zip') as z:
+              names=[n for n in z.namelist() if Path(n).name=='review.json']
+              assert len(names)==1
+              data=z.read(names[0])
+          report=json.loads(data)
+          assert report['day']=='20261129' and report['schema']=='kyoto_weekend_closure_review.v1'
+          assert not report.get('coverage_replay_error')
+          Path('prior-review.json').write_bytes(data)
+          PY
+      - name: Reuse existing production-certified derived evidence
+        run: |
+          set -euo pipefail
+          cd verified-baseline
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          from diagnostics.kyoto_day_item_repair_worklist import build
+          p=Path('../prior-review.json')
+          v=build(json.loads(p.read_bytes()))
+          Path('../old-worklist.json').write_text(json.dumps(v,ensure_ascii=False))
+          PY
+      - name: Inject cross-family and cross-race local faults without losing healthy cells
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import copy,json,os
+          from pathlib import Path
+          from diagnostics.kyoto_day_item_repair_worklist import build
+          report=json.loads(Path('prior-review.json').read_bytes())
+          old=json.loads(Path('old-worklist.json').read_bytes())
+          def key(v):
+              return (v['race'],v['family'],str(v.get('horse','')))
+          def cells(w):
+              return {key(x):x['proof'] for x in w['verified_bound_cells']}
+          baseline=build(report);before=cells(baseline);previous=cells(old)
+          assert set(before)==set(previous) and len(before)==len(baseline['verified_bound_cells'])
+          for k,p in previous.items():
+              assert all(before[k].get(f)==v for f,v in p.items()),k
+          assert baseline['coverage_counts']==old['coverage_counts']
+          assert not baseline['cell_conflicts'] and not baseline['invalid_race_rows']
+          assert not baseline['invalid_cell_claims']
+          for lane in ('repair_rows','unknown_denominator_rows','not_due_rows','applicability_rows'):
+              assert {key(x) for x in baseline[lane]}=={key(x) for x in old[lane]},lane
+          assert baseline==build(report)
+          rows=report['coverage']['races']
+          samples={}
+          for row in rows:
+              for p in row.get('bound_evidence',[]):
+                  samples.setdefault(p['family'],(row['race'],p))
+          exercised=[]
+          for family,(race,p) in sorted(samples.items()):
+              changed=copy.deepcopy(report)
+              row=next(x for x in changed['coverage']['races'] if x['race']==race)
+              row['missing'].append({'family':family,**({'horse':p['horse']} if 'horse' in p else {})})
+              v=build(changed);after=cells(v);k=key({'race':race,**p})
+              assert set(after)==set(before)-{k},(family,len(after),len(before))
+              assert all(after[x]==before[x] for x in after),family
+              assert len(v['cell_conflicts'])==1 and key(v['cell_conflicts'][0])==k
+              assert v['coverage_counts']==baseline['coverage_counts']
+              exercised.append({'family':family,'race':race,'retained':len(after),'conflicting_cells':1})
+          for race in range(1,13):
+              changed=copy.deepcopy(report)
+              changed['coverage']['races']=[row for row in changed['coverage']['races'] if row['race']!=race]
+              v=build(changed);after=cells(v)
+              assert all(k in after and after[k]==p for k,p in before.items() if k[0]!=race)
+              assert len(v['invalid_race_rows'])==1
+          changed=copy.deepcopy(report)
+          changed['coverage']['races'][0]['bound_evidence'].append(None)
+          changed['coverage']['races'][0]['missing'].append({'family':'INVALID'})
+          v=build(changed)
+          assert cells(v)==before and len(v['invalid_cell_claims'])==2
+          changed=copy.deepcopy(report)
+          changed['workflows']['two-source-production-observer.yml']['runs'].append(None)
+          v=build(changed)
+          assert cells(v)==before and not v['route_evidence']['racecard'][0]['index_complete']
+          assert v['route_evidence']['racecard'][0]['errors']
+          c=copy.deepcopy(report)
+          cr=c.get('independent_cushion_day_replay',{}).get('races',{})
+          if cr:
+              cr.pop('1',None);v=build(c)
+              assert all(k in cells(v) and cells(v)[k]==p for k,p in before.items() if k!=(1,'cushion',''))
+          summary={'candidate':os.environ['GITHUB_SHA'],'source_archive_id':15301044216,'source_review_run':46240853997,
+                   'verified_cell_inventory_preserved':len(before),'observed_families_tested':exercised,'race_fault_cases':12,
+                   'new_source_http_requests':0,'derived_evidence_only':True,'new_actual_acquisition_credit':0,
+                   'full_system_certified':False}
+          Path('independence-proof/summary.json').write_text(json.dumps(summary,sort_keys=True,ensure_ascii=False)+'\n')
+          print('SYSTEMWIDE_CELL_PROOF',json.dumps(summary,sort_keys=True))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: impl45-systemwide-cell-independence-proof
+          path: independence-proof/
+          if-no-files-found: error
+          retention-days: 90
