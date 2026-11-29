@@ -1,0 +1,110 @@
+name: Kyoto final market deployment offline contract
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/kyoto-final-odds-evidence.yml'
+      - '.github/workflows/kyoto-final-odds-independent-review.yml'
+      - '.github/workflows/kyoto-final-odds-deployment-check.yml'
+      - 'docs/diagnostics/KYOTO_FINAL_ODDS_RUNTIME_20261129.md'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+      KYOTO_FINAL_ODDS_HTTP_APPROVED: 'NO'
+      KYOTO_WEEKEND_HTTP_APPROVED: 'NO'
+      KYOTO_POSTRACE_HTTP_APPROVED: 'NO'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11.18'
+      - run: python -m pip install --no-deps pyyaml==6.0.3
+      - name: Verify exact deployment and protected production delta
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          python - <<'PY'
+          import os,subprocess,yaml
+          from pathlib import Path
+          pin='6fc3bc95f5f0708b77867f431a10a4e0e461c466'
+          capture='.github/workflows/kyoto-final-odds-evidence.yml'
+          audit='.github/workflows/kyoto-final-odds-independent-review.yml'
+          proof='.github/workflows/kyoto-final-odds-deployment-check.yml'
+          docs='docs/diagnostics/KYOTO_FINAL_ODDS_RUNTIME_20261129.md'
+          changed=set(subprocess.check_output(['git','diff','--name-only',os.environ['BASE_SHA'],'HEAD'],text=True).splitlines())
+          assert changed=={capture,audit,proof,docs},changed
+          c=yaml.load(Path(capture).read_text(),Loader=yaml.BaseLoader)
+          a=yaml.load(Path(audit).read_text(),Loader=yaml.BaseLoader)
+          assert set(c['on'])==set(a['on'])=={'workflow_run','workflow_dispatch'}
+          assert c['on']['workflow_run']=={'workflows':['Kyoto Nov28-29 postrace result and payout evidence'],'types':['completed'],'branches':['main']}
+          assert a['on']['workflow_run']=={'workflows':[c['name']],'types':['completed'],'branches':['main']}
+          assert c['concurrency']=={'group':'kyoto-20261128-29-source-20261129','cancel-in-progress':'false','queue':'max'}
+          assert c['permissions']=={'contents':'read','actions':'read'}
+          assert a['permissions']=={'contents':'read','actions':'read','issues':'write'}
+          source=c['jobs']['final-market-source'];review=a['jobs']['independent-replay']
+          for j in (source,review):
+              guard=j['if']
+              for v in ("github.repository == 'papaneko-ai/kyoto-keiba-ai'","github.ref == 'refs/heads/main'","github.event.workflow_run.head_branch == 'main'","github.event.workflow_run.head_repository.full_name == github.repository","startsWith(github.event.workflow_run.created_at, '2026-11-29')"):
+                  assert v in guard,v
+              assert j['steps'][0]['with']=={'ref':pin,'persist-credentials':'false'}
+              assert j['env']['KYOTO_TARGET_DAY']=='20261129'
+              assert all(v=='NO' for k,v in j['env'].items() if k.endswith('_HTTP_APPROVED') and k!='KYOTO_FINAL_ODDS_HTTP_APPROVED')
+              assert sum('test "$(git rev-parse HEAD)" = '+repr(pin) in s.get('run','') for s in j['steps'])==1
+          assert source['env']['KYOTO_FINAL_ODDS_HTTP_APPROVED']=='YES'
+          assert review['env']['KYOTO_FINAL_ODDS_HTTP_APPROVED']=='NO'
+          assert "inputs.confirmation == 'NOV29-FINAL-ODDS-SOURCE-ONLY'" in source['if']
+          assert "github.event.workflow_run.event == 'workflow_dispatch'" in source['if']
+          assert "kyoto-20261128-29-postrace-evidence.yml" in source['if']
+          assert "kyoto-final-odds-evidence.yml" in review['if']
+          assert 'python -m diagnostics.kyoto_final_odds_runtime --day "$KYOTO_TARGET_DAY" --parent-run "$KYOTO_PARENT_RUN" --out final_odds_sealed' in source['steps'][3]['run']
+          assert source['steps'][4]['with']['path']==source['steps'][5]['with']['path']=='final_odds_sealed/'
+          assert source['steps'][4]['if']=='always()' and source['steps'][5]['with']['overwrite']=='true'
+          assert all('kyoto-final-odds-' in s['with']['name'] for s in source['steps'][4:])
+          assert review['steps'][4]['with']['path']=='review/'
+          scripts=[]
+          for step in review['steps']:
+              code=step.get('run','')
+              if "python - <<'PY'\n" in code:
+                  body=code.split("python - <<'PY'\n",1)[1].rsplit('\nPY',1)[0]
+                  compile(body,'independent-review','exec');scripts.append(body)
+          assert len(scripts)==2
+          assert 'previous_markets' in scripts[0] and 'parent_results' in scripts[0] and 'repair_worklist' in scripts[0]
+          assert "'prestart_credit':0" in scripts[0] and "'new_source_http_requests':0" in scripts[0]
+          assert 'BoundedTransport' not in scripts[0] and 'capture_day' not in scripts[0]
+          print('DEPLOYMENT_CONTRACT_PASS protected_delta=4 additions only; existing source schedules, pins and DB unchanged')
+          PY
+      - name: Authenticate and reuse isolated actual-result runtime proof
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15301015818" > meta.json
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15301015818/zip" > source-proof.zip
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/46238714624" > run.json
+          python - <<'PY'
+          import hashlib,json,zipfile
+          from pathlib import Path
+          raw=Path('source-proof.zip').read_bytes()
+          m=json.loads(Path('meta.json').read_text());r=json.loads(Path('run.json').read_text())
+          assert m['id']==15301015818 and m['workflow_run']['id']==46238714624 and m['expired'] is False
+          assert r['head_sha']=='1cd5e4db5223333b69628914ea203ff89b6b2dbb' and r['conclusion']=='success'
+          digest='5ccd19facb0d3c35b9ec5b06ecbc2526e051964e9749409519b84e6d0a93753e'
+          assert m['size_in_bytes']==len(raw) and m['digest']=='sha256:'+digest and hashlib.sha256(raw).hexdigest()==digest
+          with zipfile.ZipFile('source-proof.zip') as z:
+              ns=[n for n in z.namelist() if Path(n).name=='summary.json']
+              assert len(ns)==1
+              p=json.loads(z.read(ns[0]))
+          assert p['candidate']=='6fc3bc95f5f0708b77867f431a10a4e0e461c466' and p['source']['artifact_id']==15264212507
+          assert p['observed_routes']==12 and p['actual_final_market_originals']==0 and p['new_source_http_requests']==0 and p['prestart_credit']==0
+          print('EXACT_RUNTIME_EVIDENCE_REUSED',p['candidate'],'12 authenticated routes, no actual final market credit')
+          PY
