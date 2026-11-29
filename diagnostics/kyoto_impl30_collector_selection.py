@@ -44,7 +44,7 @@ IMPL39_DEPLOYED_RECEIPT={
 # Nov29 actual emergency G06 recovery: candidate preflight and authenticated
 # original replay passed before this exact production pin was proposed.
 # Historic reader/source receipts stay immutable.
-DEPLOYED_RECEIPT={
+IMPL43_ODDS_DEPLOYED_RECEIPT={
     "repo":IMPL39_DEPLOYED_RECEIPT["repo"],
     "day":IMPL39_DEPLOYED_RECEIPT["day"],
     "baseline":IMPL39_DEPLOYED_RECEIPT["baseline"],
@@ -58,6 +58,22 @@ DEPLOYED_RECEIPT={
     "original_replay_run":46212119164,
     "original_replay_job":141187933333,
     "validation_scope":"840 offline tests and actual authenticated PC10/10 SP12/12 race-specific action selection; wrong-race rejection22/22; no live odds certification or formal risk closure",
+}
+
+# Actual Nov29 G05 recovery and saved SP odds validation alignment.
+DEPLOYED_RECEIPT={
+    "repo":IMPL43_ODDS_DEPLOYED_RECEIPT["repo"],
+    "day":IMPL43_ODDS_DEPLOYED_RECEIPT["day"],
+    "baseline":IMPL43_ODDS_DEPLOYED_RECEIPT["baseline"],
+    "override":"562c7b3bfc7ccba6fefb8c25f0821149b8314c6c",
+    "parent_override":IMPL43_ODDS_DEPLOYED_RECEIPT["override"],
+    "preflight_run":46213786901,
+    "preflight_job":141193111643,
+    "artifact_id":15290279985,
+    "artifact_sha256":"5df4788131bb9ef1fbef5b4598c9feba25348e6b4baeb3249c97ce08583a17aa",
+    "original_replay_run":46214315313,
+    "original_replay_job":141194793414,
+    "validation_scope":"Authenticated PC/SP R3 debut weights 13/13, SP current track fields and prestart rejection; saved odds replay race context; exact offline preflight; no live acquisition certification",
 }
 
 # Independently verified evening source and exact original replay.
