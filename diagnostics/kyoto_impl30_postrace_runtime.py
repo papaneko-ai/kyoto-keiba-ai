@@ -13,14 +13,37 @@ from http.cookiejar import CookieJar
 from diagnostics.kyoto_impl25_c12_all_runs_handoff import _gh,_download,WEEKENDS,_date,run_name_matches
 from diagnostics.kyoto_nov15_encrypted_evidence import decrypt_evidence,encrypt_evidence
 from diagnostics.kyoto_g03_independent_partial import verify_partial
-from diagnostics.kyoto_g03_to_g06_input_adapter import records_from_g03
 from diagnostics.kyoto_impl30_postrace_day import collect_day,observed_actions,MENU
 from diagnostics.jra_one_shot_market_capture import RequestPacer,NoRedirect
 from diagnostics.kyoto_nov29_public_forms import PC_HOME
-from diagnostics.kyoto_acquisition_context import valid_meeting_day,require_meeting_day
+from diagnostics.kyoto_acquisition_context import valid_meeting_day,require_meeting_day,official_hosts
+from zoneinfo import ZoneInfo
 from diagnostics.jra_market_integrity_gate import utc
 
-DAYS=('20261128','20261129')
+def observed_menu_roles(raw,origin):
+    # A malformed menu role is local; it cannot veto an independently
+    # verified roster or another role in the same original.
+    roles=set()
+    if not isinstance(raw,bytes) or origin not in ('https://jra.jp','https://www.jra.go.jp'):return roles
+    for family,(path,label) in MENU.items():
+        try:
+            if len([a for a in observed_actions(raw,path,origin=origin) if a[0]==label])==1:roles.add(family)
+        except (ValueError,TypeError,KeyError,UnicodeError):continue
+    return roles
+
+def result_roster_sources(root,day):
+    """Use the existing independent racecard proof, without G06 sales-time input."""
+    root=Path(root)
+    verified=verify_partial(root,expected_day=day)
+    receipt=json.loads((root/'g03_receipt.json').read_text(encoding='utf8'))
+    for race in verified['verified_race_numbers']:
+        item=receipt['races'][str(race)]
+        raw=(root/f'g03_official_racecard_{race:02d}.html').read_bytes()
+        url=item['source_url'];u=urlsplit(url)
+        if u.scheme!='https' or u.netloc not in official_hosts('PC'):continue
+        start=datetime.fromisoformat(_date(day)+'T'+item['start_time_jst']+':00').replace(tzinfo=ZoneInfo('Asia/Tokyo')).astimezone(timezone.utc).isoformat()
+        named=tuple((h['number'],h['frame'],h['name']) for h in item['runners'])
+        yield race,named,start,raw,'https://'+u.netloc
 
 def auxiliary_inputs(day,repo,key,*,api=None,download=None,monotonic=time.monotonic):
     """Re-use independently authenticated afternoon cards, without source HTTP.
@@ -44,7 +67,7 @@ def auxiliary_inputs(day,repo,key,*,api=None,download=None,monotonic=time.monoto
         def download(rid,name,target,repo):
             subprocess.run(['gh','run','download',str(rid),'--repo',repo,'--name',name,'--dir',str(target)],
                 stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=True,timeout=remaining(20))
-    rows=[];errors=[];seed=None;conflicts=set();found={}
+    rows=[];errors=[];seed=None;seed_origin=None;conflicts=set();found={}
     try:
         index=api(f'repos/{repo}/actions/workflows/{WORKFLOW}/runs?created={_date(day)}&per_page=100')
         runs=index['workflow_runs']
@@ -67,14 +90,9 @@ def auxiliary_inputs(day,repo,key,*,api=None,download=None,monotonic=time.monoto
                     decrypt_evidence(cipher,raw,key_hex=key,repo=repo,run_id=str(rid))
                     receipt=json.loads((raw/'receipt.json').read_text())
                     if receipt.get('day')!=day or receipt.get('schema')!='kyoto_impl30_auxiliary_refresh.v1':raise ValueError('auxiliary_identity')
-                    verified=verify_partial(raw,expected_day=day)['verified_race_numbers']
-                    records=records_from_g03(raw,day=day,skip_invalid_races=True)
-                    for race in verified:
-                        item=records[race]
-                        if item is None:continue
-                        original=(raw/f'g03_official_racecard_{race:02d}.html').read_bytes()
-                        named=item['expected_named_runners'];start=item['verified_start_utc']
-                        if seed is None and all(any(a[0]==label for a in observed_actions(original,p)) for p,label in MENU.values()):seed=original
+                    for race,named,start,original,origin in result_roster_sources(raw,day):
+                        if seed is None and observed_menu_roles(original,origin)==set(MENU):
+                            seed=original;seed_origin=origin
                         if race in conflicts:continue
                         if race in found and (found[race]['named'],found[race]['start'])!=(named,start):
                             conflicts.add(race);found.pop(race);continue
@@ -83,11 +101,11 @@ def auxiliary_inputs(day,repo,key,*,api=None,download=None,monotonic=time.monoto
             except Exception as exc:errors.append({'run_id':rid,'error_class':type(exc).__name__})
             if monotonic()>=end:break
     except Exception as exc:errors.append({'error_class':type(exc).__name__})
-    return found,seed,{'examined_runs':rows,'conflicting_races':sorted(conflicts),'errors':errors,'deadline_exhausted':monotonic()>=end}
+    return found,seed,{'examined_runs':rows,'conflicting_races':sorted(conflicts),'errors':errors,'deadline_exhausted':monotonic()>=end,'seed_origin':seed_origin}
 def recover_inputs(day,repo,key,*,include_coverage=False,allow_missing_seed=False,return_coverage_slots=False):
     if not valid_meeting_day(day) or not re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+',repo):raise ValueError('bad_day_or_repository')
     historical_workflow=WEEKENDS.get(day)
-    roster={r:None for r in range(1,13)};starts={};seed=None;sources={};rejected=[];conflicts=set()
+    roster={r:None for r in range(1,13)};starts={};seed=None;seed_origin=None;sources={};rejected=[];conflicts=set()
     try:
         if historical_workflow is None:
             # No archived legacy workflow mapping does not cancel acquisition.
@@ -121,21 +139,14 @@ def recover_inputs(day,repo,key,*,include_coverage=False,allow_missing_seed=Fals
                         coverage_slots.append(extract_slot(raw,day,rid))
                     except Exception as exc:
                         coverage_errors.append({"run_id":rid,"error_class":type(exc).__name__})
-                verified=verify_partial(raw,expected_day=day)['verified_race_numbers']
-                records=records_from_g03(raw,day=day,skip_invalid_races=True)
-                for race in verified:
-                    item=records[race]
-                    if item is None:continue
-                    named=item['expected_named_runners'];start=item['verified_start_utc']
+                for race,named,start,original,origin in result_roster_sources(raw,day):
                     if race in conflicts:continue
                     if roster[race] is not None and (roster[race]!=named or starts[race]!=start):
                         conflicts.add(race);roster[race]=None;starts.pop(race,None);sources.pop(str(race),None);continue
-                    path=raw/f'g03_official_racecard_{race:02d}.html'
-                    original=path.read_bytes()
                     if roster[race] is None:
                         roster[race]=named;starts[race]=start;sources[str(race)]={'run_id':rid,'sha256':sha256(original).hexdigest()}
-                    if seed is None and all(any(a[0]==label for a in observed_actions(original,p)) for p,label in MENU.values()):
-                        seed=original
+                    if seed is None and observed_menu_roles(original,origin)==set(MENU):
+                        seed=original;seed_origin=origin
         except Exception as exc:rejected.append({'run_id':rid,'error_class':type(exc).__name__})
     aux_proof={'attempted':False}
     if seed is None or len(starts)<12:
@@ -144,14 +155,14 @@ def recover_inputs(day,repo,key,*,include_coverage=False,allow_missing_seed=Fals
         except Exception as exc:
             found,aux_seed,aux_proof={},None,{'errors':[{'error_class':type(exc).__name__}]}
         aux_proof['attempted']=True
-        if seed is None:seed=aux_seed
+        if seed is None:seed=aux_seed;seed_origin=aux_proof.get('seed_origin')
         for race,item in found.items():
             # Do not overwrite verified PC facts or silently resolve PC conflicts.
             if roster[race] is not None or race in conflicts:continue
             roster[race]=item['named'];starts[race]=item['start']
             sources[str(race)]={k:item[k] for k in ('run_id','sha256','source_lane')}
     if seed is None and not allow_missing_seed:raise ValueError('no_verified_observed_postrace_menu_seed')
-    proof={'sources':sources,'rejected_runs':rejected,'conflicting_races':sorted(conflicts),'auxiliary_fallback':aux_proof}
+    proof={'sources':sources,'rejected_runs':rejected,'conflicting_races':sorted(conflicts),'auxiliary_fallback':aux_proof,'seed_origin':seed_origin}
     if include_coverage:
         # Day aggregation is not a hard prerequisite for official result GETs.
         # Preserve the already verified roster even when this diagnostic fails.
@@ -230,28 +241,33 @@ def main():
                 proof={'independent_input_recovery_error':type(exc).__name__}
             cutoff=datetime.fromisoformat(_date(day)+'T10:00:00+00:00')
             fetch=official_fetcher(day)
-            # Nov28 failures may leave no pre-race seed; retain post-race source
-            # independently without certifying missing registered rosters.
-            # Sunday uses the actual public www origin verified by incident #141.
-            seed_origin='https://jra.jp'
-            # Public navigation works for any meeting; prefer it when
-            # archived menu evidence is absent. Do not discard a usable
-            # saved seed if the independent public-home attempt fails.
-            if seed is None or not all(any(a[0]==label for a in observed_actions(seed,p)) for p,label in MENU.values()):
-                try:
-                    observed=fetch('GET',PC_HOME,None)
-                    seed=observed['raw']
-                    seed_origin='https://www.jra.go.jp'
-                    proof['public_seed']={k:observed[k] for k in ('captured_at_utc','requested_url','method')}
-                    proof['public_seed']['sha256']=sha256(seed).hexdigest()
-                except Exception as exc:
-                    proof['public_seed_error']=type(exc).__name__
-                    if seed is None:raise
+            # The public home and the saved independently verified seed
+            # are alternate origins. Choose by observed navigation roles,
+            # not meeting date or a guessed hostname.
+            seed_origin=proof.get('seed_origin')
+            archived_roles=observed_menu_roles(seed,seed_origin)
+            public_original=None
+            try:
+                observed=fetch('GET',PC_HOME,None)
+                public_original=observed['raw']
+                public_origin='https://www.jra.go.jp'
+                public_roles=observed_menu_roles(public_original,public_origin)
+                proof['public_seed']={k:observed[k] for k in ('captured_at_utc','requested_url','method')}
+                proof['public_seed']['sha256']=sha256(public_original).hexdigest()
+                if seed is None or len(public_roles)>=len(archived_roles):
+                    seed=public_original;seed_origin=public_origin
+            except Exception as exc:
+                proof['public_seed_error']=type(exc).__name__
+                if not archived_roles:raise
+            if seed_origin not in ('https://jra.jp','https://www.jra.go.jp'):
+                raise ValueError('source_seed_origin_unestablished')
             report=collect_day(raw,day=day,seed_raw=seed,seed_sha256=sha256(seed).hexdigest(),
                 registered=roster,verified_starts=starts,fetch=fetch,seed_origin=seed_origin,
                 clock=lambda:datetime.now(timezone.utc).isoformat(),not_before_utc=cutoff.isoformat())
             (raw/'postrace_input_proof.json').write_text(json.dumps(proof,sort_keys=True,ensure_ascii=False),encoding='utf8')
             (raw/'postrace_seed.html').write_bytes(seed)
+            if public_original is not None and public_original!=seed:
+                (raw/'official_pc_navigation_home.html').write_bytes(public_original)
             # Re-open current and previous authenticated pages; only the
             # independently reconstructed chain, not earlier PASS flags, is retained.
             from diagnostics.kyoto_impl30_postrace_replay import replay_history

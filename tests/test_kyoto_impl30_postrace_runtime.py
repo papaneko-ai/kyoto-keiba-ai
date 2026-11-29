@@ -181,4 +181,18 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(starts,{})
         self.assertIsNone(seed)
         self.assertEqual(proof['auxiliary_fallback']['errors'],[{'error_class':'RuntimeError'}])
+    def test_result_roster_recovery_does_not_require_market_sales_schedule(self):
+        from diagnostics.kyoto_impl30_postrace_runtime import result_roster_sources,observed_menu_roles
+        with tempfile.TemporaryDirectory() as d:
+            # An arbitrary weekday is a fixture context, not a real meeting claim.
+            day='20270106'
+            saved=inputs(Path(d)/'fixture',day)
+            with patch('diagnostics.jra_market_integrity_gate.normal_sales_open',side_effect=AssertionError('market time not needed')):
+                rows=list(result_roster_sources(saved,day))
+            self.assertEqual(len(rows),12)
+            self.assertEqual(rows[0][0],1)
+            self.assertEqual(len(rows[0][1]),3)
+            self.assertEqual(rows[0][4],'https://jra.jp')
+            self.assertEqual(observed_menu_roles(rows[0][3],rows[0][4]),{'results','payout'})
+            self.assertEqual(observed_menu_roles(b'\xff','https://jra.jp'),set())
 if __name__=='__main__':unittest.main()
