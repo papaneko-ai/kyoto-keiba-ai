@@ -592,11 +592,42 @@ class DayItemRepairTests(unittest.TestCase):
   r.pop("independent_cushion_day_replay")
   result=build(r)
   self.assertEqual(len([x for x in result["repair_rows"] if x["family"]=="cushion" and x["state"]=="REPLAY_UNAVAILABLE"]),12)
- def test_missing_and_verified_overlap_rejected(self):
+ def test_missing_and_verified_overlap_isolated_to_exact_cell(self):
   from diagnostics.kyoto_day_item_repair_worklist import build
-  r=self.report(assess(DAY,data(),[1]))
+  r=self.report(assess(DAY,data(),[1]));base=build(r)
   r["coverage"]["races"][0]["missing"].append({"family":"racecard"})
-  with self.assertRaises(ValueError):build(r)
+  got=build(r)
+  self.assertEqual(len(got["cell_conflicts"]),1)
+  self.assertEqual(got["verified_bound_cells"],[x for x in base["verified_bound_cells"] if not (x["race"]==1 and x["family"]=="racecard")])
+  self.assertTrue(any(x["race"]==1 and x["family"]=="racecard" and x["state"]=="CONFLICTING_CELL_CLAIMS" for x in got["repair_rows"]))
+  self.assertEqual(got["coverage_counts"],base["coverage_counts"])
+ def test_every_bound_family_conflict_is_local(self):
+  from diagnostics.kyoto_day_item_repair_worklist import build
+  report=self.report(assess(DAY,data(),[1]));baseline=build(report)
+  for b in report["coverage"]["races"][0]["bound_evidence"]:
+   r=copy.deepcopy(report);row=r["coverage"]["races"][0];f=b["family"];h=b.get("horse")
+   row["missing"].append({"family":f,**({"horse":h} if h else {})})
+   result=build(r)
+   self.assertEqual(len(result["cell_conflicts"]),1,(f,h))
+   self.assertEqual(result["verified_bound_cells"],[x for x in baseline["verified_bound_cells"] if not (x["race"]==1 and x["family"]==f and x.get("horse")==h)],(f,h))
+   self.assertEqual(result["coverage_counts"],baseline["coverage_counts"])
+ def test_malformed_and_duplicate_claims_do_not_abort_other_races(self):
+  from diagnostics.kyoto_day_item_repair_worklist import build
+  r=self.report(assess(DAY,data(),[1]));baseline=build(r)
+  row=r["coverage"]["races"][0]
+  row["bound_evidence"].append(copy.deepcopy(row["bound_evidence"][0]))
+  row["missing"].append({"family":"INVALID"})
+  row["bound_evidence"].append(None)
+  got=build(r)
+  self.assertEqual(got["verified_bound_cells"],baseline["verified_bound_cells"])
+  self.assertEqual(len(got["invalid_cell_claims"]),2)
+  self.assertEqual(got["cell_conflicts"],[])
+  row2=copy.deepcopy(row);row2["state"]="CONFLICT"
+  r["coverage"]["races"].append(row2)
+  result=build(r)
+  self.assertEqual(len(result["invalid_race_rows"]),1)
+  self.assertEqual([x for x in result["verified_bound_cells"] if x["race"]!=1],[x for x in baseline["verified_bound_cells"] if x["race"]!=1])
+  self.assertTrue(any(x["race"]==1 and x["family"]=="day_coverage_unavailable" for x in result["repair_rows"]))
 
 class MeetingTrackUnionTests(unittest.TestCase):
  def fixture(self):
