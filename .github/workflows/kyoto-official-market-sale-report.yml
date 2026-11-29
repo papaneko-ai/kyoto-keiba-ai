@@ -1,0 +1,69 @@
+name: Kyoto official day report non-sale evidence
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'diagnostics/kyoto_official_market_sale_report.py'
+      - 'tests/test_kyoto_official_market_sale_report.py'
+      - '.github/workflows/kyoto-official-market-sale-report.yml'
+  workflow_dispatch:
+    inputs:
+      day:
+        description: 'Completed Kyoto meeting date YYYYMMDD'
+        required: true
+        type: string
+  schedule:
+    - cron: '15 1,5 30 11 *'
+    - cron: '15 1,5 6,7 12 *'
+permissions:
+  contents: read
+jobs:
+  test:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11.18'
+      - run: python -m pip install --no-deps beautifulsoup4==4.15.0 soupsieve==4.1.3 typing-extensions==4.16.0 cryptography==46.0.7 cffi==2.1.1 pycparser==3.12
+      - run: python -m unittest -v tests.test_kyoto_official_market_sale_report
+  capture:
+    if: ${{ github.ref == 'refs/heads/main' && github.repository == 'papaneko-ai/kyoto-keiba-ai' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      ARCHIVE_KEY: ${{ secrets.KYOTO_JRA_ARCHIVE_AES256_HEX }}
+      KYOTO_STATIC_REPORT_HTTP_APPROVED: 'YES'
+      MANUAL_DAY: ${{ inputs.day }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11.18'
+      - run: python -m pip install --no-deps beautifulsoup4==4.15.0 soupsieve==4.1.3 typing-extensions==4.16.0 cryptography==46.0.7 cffi==2.1.1 pycparser==3.12
+      - name: Acquire official index and observed report only
+        run: |
+          test -n "$ARCHIVE_KEY"
+          command -v pdftotext
+          DAY="$MANUAL_DAY"
+          if [ "${{ github.event_name }}" = schedule ]; then
+            DAY="$(TZ=Asia/Tokyo date -d yesterday +%Y%m%d)"
+          fi
+          case "$DAY" in 20261129|20261205|20261206) ;; *) exit 1;; esac
+          python -m diagnostics.kyoto_official_market_sale_report --day "$DAY" --out sealed-report --summary sale-report.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: kyoto-official-market-sale-report-${{ github.run_id }}
+          path: |
+            sealed-report/
+            sale-report.json
+          if-no-files-found: error
+          retention-days: 90
