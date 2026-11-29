@@ -125,7 +125,13 @@ def review(day,metadata,checked,raw_coverage,roster,key,*,read=get_archive,clock
                             # the authenticated SP original and receipt exactly.
                             p=root/f"r{race:02d}_official_sp_racecard.html"
                             card=p.read_bytes();src=hashlib.sha256(card).hexdigest()
-                            labels=None;captured=None
+                            from diagnostics.kyoto_impl39_sp_market_union import assess
+                            ctx={str(race):{"roster_digest":base["roster_digest"],"named_roster_digest":base["named_roster_digest"],"start_utc":base["start_utc"],"numbers":[int(x) for x in sorted(base["horses"],key=int)]}}
+                            mobile=assess(root,day,rid,post,audit,ctx)["sp_card_weight_observations"].get(str(race))
+                            if (not mobile or mobile["card_sha256"]!=src or mobile["named_roster_digest"]!=base["named_roster_digest"]
+                                or utc(mobile["start_utc"])!=utc(base["start_utc"])):raise ValueError("sp_weight_source_binding")
+                            captured=mobile["card_utc"]
+                            labels=sp_cells(card,named,src,utc(captured))
                         else:
                             from diagnostics.kyoto_g03_independent_partial import verify_partial
                             from diagnostics.kyoto_g03_to_g06_input_adapter import records_from_g03
@@ -139,19 +145,15 @@ def review(day,metadata,checked,raw_coverage,roster,key,*,read=get_archive,clock
                             labels=pc_cells(card,[h["number"] for h in g["runners"]],[h["number"] for h in g["runners"] if h.get("cancelled") is True])
                         for n,h,b in items:
                             if n!=race or b["sha256"]!=src:continue
+                            if utc(b["utc"])!=utc(captured):continue
+                            label=labels.get(h)
+                            if not label:continue
                             if lane=="sp":
-                                from diagnostics.kyoto_impl39_sp_market_union import context,assess
-                                pc_context={str(race):{"roster_digest":base["roster_digest"],"named_roster_digest":base["named_roster_digest"],"start_utc":base["start_utc"],"numbers":[int(x) for x in sorted(base["horses"],key=int)]}}
-                                # Reuse the original independently checked mass
-                                # join from day union; recheck its own SHA/UTC
-                                # and the SP named rows with the existing parser.
-                                ts=utc(b["utc"]);current=sp_cells(card,named,src,ts)
-                                label=current.get(h)
-                                if not label or b.get("value_digest")!=digest(weight_semantics(label)["mass"]):continue
+                                p=mobile["fields"].get(h,{}).get("body_weight_kg",{})
+                                if p.get("sha256")!=src or p.get("value_digest")!=digest(weight_semantics(label)["mass"]) or b.get("value_digest")!=p["value_digest"]:continue
                             else:
-                                if utc(b["utc"])!=utc(captured):continue
-                                label=labels.get(h)
-                                if not label:continue
+                                p=base["horses"][h].get("body_weight_kg",{})
+                                if p.get("sha256")!=src or p.get("value_digest")!=digest(weight_semantics(label)["mass"]):continue
                             proofs.append({"day":day,"race":race,"horse":h,"run_id":rid,"artifact_id":aid,"archive_sha256":archive_sha,
                                 "sha256":src,"utc":b["utc"],"start_utc":base["start_utc"],"named_roster_digest":base["named_roster_digest"],
                                 "channel":"SP" if lane=="sp" else "PC","observed_text":label,"value_digest":digest(weight_semantics(label)["mass"])})

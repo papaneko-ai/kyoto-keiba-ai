@@ -1,5 +1,5 @@
 import copy,unittest
-from diagnostics.kyoto_semantic_data import weight_semantics,feature_weight_change,nonapplicable,apply_first_starts,summarize,digest
+from diagnostics.kyoto_semantic_data import weight_semantics,feature_weight_change,nonapplicable,apply_first_starts,summarize,digest,status
 from diagnostics.kyoto_semantic_weight_replay import selected_sources
 DAY="20261129";UTC="2026-11-29T01:00:00+00:00";START="2026-11-29T02:00:00+00:00"
 F="body_weight_change_kg";M="body_weight_kg";H="a"*64
@@ -12,6 +12,13 @@ def fixture():
     p={"day":DAY,"race":1,"horse":"1","run_id":"12","artifact_id":34,"archive_sha256":"b"*64,"sha256":H,"utc":UTC,"start_utc":START,"named_roster_digest":H,"observed_text":"480kg (初出走)","value_digest":digest(480)}
     return c,r,p
 class Semantic(unittest.TestCase):
+    def test_separate_acquisition_applicability_and_interpretation_axes(self):
+        self.assertEqual(status("ACQUISITION_FAILED")["acquisition"],"NOT_ACQUIRED")
+        self.assertEqual(status("PARSE_FAILED")["acquisition"],"ORIGINAL_OBSERVED")
+        self.assertEqual(status("PARSE_FAILED")["applicability"],"UNKNOWN")
+        self.assertEqual(status("NOT_YET_DUE")["applicability"],"UNKNOWN")
+        self.assertEqual(status("NOT_PUBLISHED")["acquisition"],"ORIGINAL_OBSERVED")
+        self.assertEqual(status("VERIFIED_NOT_APPLICABLE")["applicability"],"NOT_APPLICABLE")
     def test_zero_first_start_and_unknown_are_distinct(self):
         self.assertEqual(weight_semantics("480kg (0)")["change"],0)
         self.assertEqual(weight_semantics("４８０ｋｇ（＋４）")["change"],4)

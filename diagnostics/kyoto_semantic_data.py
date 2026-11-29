@@ -53,15 +53,24 @@ def weight_semantics(text):
         if abs(v)<=199:return {"mass":mass,"change":v,"state":"VALUE"}
     return {"mass":mass,"change":None,"state":"UNKNOWN"}
 
+def status(interpretation):
+    """Explicit states only: unclassified source failures stay UNKNOWN.
+    No interpretation can be inferred merely from a null value.
+    """
+    state=Interpretation(interpretation)
+    observed=state in (Interpretation.VERIFIED_VALUE,Interpretation.VERIFIED_NOT_APPLICABLE,
+                       Interpretation.NOT_PUBLISHED,Interpretation.PARSE_FAILED,Interpretation.CONFLICT)
+    acquisition=Acquisition.ORIGINAL_OBSERVED if observed else Acquisition.NOT_ACQUIRED if state==Interpretation.ACQUISITION_FAILED else Acquisition.NOT_ESTABLISHED
+    applicability=Applicability.APPLICABLE if state==Interpretation.VERIFIED_VALUE else Applicability.NOT_APPLICABLE if state==Interpretation.VERIFIED_NOT_APPLICABLE else Applicability.UNKNOWN
+    return {"acquisition":acquisition.value,"applicability":applicability.value,"interpretation":state.value}
+
 def nonapplicable(family,reason,evidence):
     if family not in RULES.get(reason,()) or not isinstance(evidence,dict) or not evidence:
         raise ValueError("unsupported_applicability")
     # Caller supplies evidence from independent domain verification, never
     # a generic completion flag. Keep provenance as data, not numeric credit.
     return {"schema":SCHEMA,"family":family,"reason":reason,"value":None,
-            "acquisition":Acquisition.ORIGINAL_OBSERVED.value,
-            "applicability":Applicability.NOT_APPLICABLE.value,
-            "interpretation":Interpretation.VERIFIED_NOT_APPLICABLE.value,
+            **status(Interpretation.VERIFIED_NOT_APPLICABLE),
             "evidence":copy.deepcopy(evidence),"numeric_credit":False}
 
 def apply_first_starts(coverage,proofs,day,allowed,raw_coverage,conflicts=()):
