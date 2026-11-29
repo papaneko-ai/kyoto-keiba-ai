@@ -42,7 +42,13 @@ class ClosureTests(unittest.TestCase):
   self.assertEqual(rec["preflight_run"],46219494209)
   self.assertNotEqual(rec["source"],producer["source"])
   producer_text=(wf/"kyoto-20261128-29-postrace-evidence.yml").read_text()
-  self.assertIn("ref: '"+producer["source"]+"'",producer_text)
+  from diagnostics.kyoto_impl30_collector_selection import POSTRACE_INPUT_INDEPENDENCE_RECEIPT as repair
+  self.assertEqual(repair["previous_source"],producer["source"])
+  self.assertEqual(repair["preflight_run"],46230543512)
+  self.assertNotEqual(repair["source"],item_reader["source"])
+  producer_ref="${{ inputs.race_day == '20261129' && '"+repair["source"]+"' || '"+producer["source"]+"' }}"
+  self.assertIn("ref: "+producer_ref,producer_text)
+  self.assertIn('test "$(git rev-parse HEAD)" = "'+producer_ref+'"',producer_text)
   self.assertNotIn(rec["source"],producer_text)
   self.assertNotIn(weight_reader["source"],producer_text)
   self.assertNotIn(item_reader["source"],producer_text)

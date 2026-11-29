@@ -217,6 +217,19 @@ POSTRACE_SP_INPUT_RECEIPT={
     "verification_scope":"Authenticated synthetic SP prereace card through new producer entry, invalid key and blocked conflict rejection; no actual Sunday original or live acquisition certification",
 }
 
+# Sunday-only producer recovery; do not replace either independent reader.
+POSTRACE_INPUT_INDEPENDENCE_RECEIPT={
+    "day":"20261129",
+    "source":"39d701543667b6d4bbef249a32997f99bf729980",
+    "previous_source":POSTRACE_SP_INPUT_RECEIPT["source"],
+    "preflight_run":46230543512,
+    "preflight_job":141245129043,
+    "artifact_id":15297569042,
+    "artifact_sha256":"5e09cee9bda0186b77572a80946c3663fcd66d40914ac7fa4ff5cce98ddb7caa",
+    "offline_tests_passed":19,
+    "verification_scope":"Exact offline tests: recover same-day canonical seed after local home failure, reject refusal/Retry-After/invalid seed, continue raw acquisition after archive lookup failure and authenticate retained interrupted inputs. No live success or finality certification",
+}
+
 # Independent Sunday closure reader only. It preserves the exact earlier
 # refund/result parser and integrates the already validated daytime readers.
 # It does not replace the separately deployed producer or Saturday reader.
