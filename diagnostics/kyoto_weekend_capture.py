@@ -394,10 +394,22 @@ def capture(day: str, channel: str, output: str, *, live: bool,
             # 12-minute SP job hard limit. Never start another race past 4 min.
             deadline=time.monotonic()+sp_seconds
             plan=None
+            plan_error=None
             if day in ("20261128","20261129"):
-                from diagnostics.kyoto_impl31_sp_gap_plan import get_plan
-                plan=get_plan(day,os.getenv("GITHUB_REPOSITORY",""),os.getenv("GITHUB_RUN_ID",""),deadline=deadline)
-            opts={"race_order":plan["race_order"]} if plan else {}
+                try:
+                    from diagnostics.kyoto_impl31_sp_gap_plan import get_plan
+                    plan=get_plan(day,os.getenv("GITHUB_REPOSITORY",""),os.getenv("GITHUB_RUN_ID",""),deadline=deadline)
+                    if plan is not None:
+                        order=plan["race_order"]
+                        if (not isinstance(order,(list,tuple)) or
+                            any(type(n) is not int for n in order) or
+                            sorted(order)!=list(range(1,13))):
+                            raise ValueError("invalid_optional_race_order")
+                except Exception as exc:
+                    # Optional ordering cannot veto independently proved links.
+                    plan=None
+                    plan_error=type(exc).__name__
+            opts={"race_order":plan["race_order"]} if plan is not None else {}
             multi = capture_all(root, day=day, opener=shared_sp_client,
                                 pacer=shared_sp_pacer,
                                 deadline_monotonic=deadline,**opts)
@@ -410,6 +422,8 @@ def capture(day: str, channel: str, output: str, *, live: bool,
                                                        for x in multi["races"].values()),
                             sp_all12_source_proof="PER_RACE_EVIDENCE_NOT_FULL_CERTIFICATION",
                             sp_gap_plan=plan,
+                            sp_gap_plan_error_class=plan_error,
+                            sp_discovery_pages_rejected=multi.get("discovery_pages_rejected",[]),
                             sp_discovery_state=found.get("state"),
                             sp_discovery_attempts=[{k:a[k] for k in ("state","error_class","bytes") if k in a} for a in found.get("attempts",[])],
                             sp_discovery_candidate_counts={str(k):v.get("candidate_count",0) for k,v in found.get("per_race_observed_navigation_candidates",{}).items()})

@@ -620,7 +620,7 @@
       "phase": "scheduler_to_capture",
       "review_required": true,
       "source_sha_status": "BIND_TO_CI_CHECKOUT",
-      "review_status": "UNREVIEWED_INDEPENDENT_FMEA"
+      "review_status": "CHANGED_SOURCE_REVIEW_REOPENED"
     },
     {
       "source": "diagnostics/kyoto_weekend_capture.py",
@@ -628,7 +628,7 @@
       "phase": "scheduler_to_capture",
       "review_required": true,
       "source_sha_status": "BIND_TO_CI_CHECKOUT",
-      "review_status": "UNREVIEWED_INDEPENDENT_FMEA"
+      "review_status": "CHANGED_SOURCE_REVIEW_REOPENED"
     },
     {
       "source": "diagnostics/kyoto_weekend_capture.py",
@@ -636,7 +636,7 @@
       "phase": "scheduler_to_capture",
       "review_required": true,
       "source_sha_status": "BIND_TO_CI_CHECKOUT",
-      "review_status": "UNREVIEWED_INDEPENDENT_FMEA"
+      "review_status": "CHANGED_SOURCE_REVIEW_REOPENED"
     },
     {
       "source": "diagnostics/kyoto_weekend_capture.py",
@@ -644,7 +644,7 @@
       "phase": "scheduler_to_capture",
       "review_required": true,
       "source_sha_status": "BIND_TO_CI_CHECKOUT",
-      "review_status": "UNREVIEWED_INDEPENDENT_FMEA"
+      "review_status": "CHANGED_SOURCE_REVIEW_REOPENED"
     },
     {
       "source": "diagnostics/kyoto_weekend_capture.py",
@@ -652,7 +652,7 @@
       "phase": "scheduler_to_capture",
       "review_required": true,
       "source_sha_status": "BIND_TO_CI_CHECKOUT",
-      "review_status": "UNREVIEWED_INDEPENDENT_FMEA"
+      "review_status": "CHANGED_SOURCE_REVIEW_REOPENED"
     },
     {
       "source": "diagnostics/kyoto_weekend_capture.py",
@@ -660,7 +660,7 @@
       "phase": "scheduler_to_capture",
       "review_required": true,
       "source_sha_status": "BIND_TO_CI_CHECKOUT",
-      "review_status": "UNREVIEWED_INDEPENDENT_FMEA"
+      "review_status": "CHANGED_SOURCE_REVIEW_REOPENED"
     },
     {
       "source": "diagnostics/kyoto_weekend_capture.py",
@@ -668,7 +668,7 @@
       "phase": "scheduler_to_capture",
       "review_required": true,
       "source_sha_status": "BIND_TO_CI_CHECKOUT",
-      "review_status": "UNREVIEWED_INDEPENDENT_FMEA"
+      "review_status": "CHANGED_SOURCE_REVIEW_REOPENED"
     },
     {
       "source": "diagnostics/kyoto_weekend_sp_discovery.py",
@@ -1222,7 +1222,7 @@
   },
   "notes": "Reverse FMEA explicitly finds risk modes not enumerated by the original 30 cases. Counting passing tests is not an independent proof of completeness.",
   "source_git_blob_sha1": {
-    "diagnostics/kyoto_weekend_capture.py": "ffe4f40494b10d2453bf32ff6eb1af1d6b9d4f3a",
+    "diagnostics/kyoto_weekend_capture.py": "b24faadb4dbcce26c4c36e3bfd0d1bf16b1496f0",
     "diagnostics/kyoto_weekend_sp_discovery.py": "82fb8293d674ad816a126e60993ed1d26799f1da",
     "diagnostics/kyoto_weekend_postflight.py": "390d205ed60dc9b0ded7590598d2db11042f1e3b",
     "diagnostics/kyoto_weekend_day21_triage.py": "a6639d5cab211d37d1eddefaa9bfc5b23901368d",
@@ -2121,5 +2121,18 @@
       }
     ],
     "reason": "User requires structural extraction instead of exact caution exception. Known PC/SP dedicated state fields and independent market navigation; unrelated text invariance; genuine unknown state not certified. No risk closure."
+  },
+  "impl43_no_cascade_reopen": {
+    "parent_collector": "d3272bdbc9043ceb52c1f0a654ba60f996e3ebf3",
+    "changed_locked_sources": [
+      "diagnostics/kyoto_weekend_capture.py"
+    ],
+    "additional_changed_sources": [
+      "diagnostics/kyoto_sp_all12_observed_capture.py",
+      "diagnostics/kyoto_impl30_day_coverage.py",
+      "diagnostics/kyoto_g06_all12_capture.py"
+    ],
+    "reason": "Isolate rejected discovery pages, optional planning, invalid slot identities and stale gap-plan proof; no risk closed",
+    "status": "CHANGED_SOURCE_REVIEW_REOPENED"
   }
 }

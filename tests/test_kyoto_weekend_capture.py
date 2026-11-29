@@ -109,6 +109,23 @@ class WeekendCaptureTests(unittest.TestCase):
         self.assertEqual((root/"official_sp_discovery_1.html").read_bytes(),b"saved before refusal")
         self.assertFalse(result["prediction_ready"])
 
+    def test_optional_sp_plan_failure_or_invalid_order_uses_independent_capture(self):
+        def discovered(folder,**kwargs):
+            p=Path(folder);p.mkdir()
+            (p/"sp_discovery_receipt.json").write_text("{}")
+            return {"state":"DISCOVERED","network_requests_started":0,"racecard_url":"observed-fixture"}
+        for i,invalid in enumerate((RuntimeError("fixture"),{"race_order":[1,1]})):
+            root=self.root/f"sp{i}"
+            options={"side_effect":invalid} if isinstance(invalid,Exception) else {"return_value":invalid}
+            with patch.dict(os.environ,{"KYOTO_TARGET_DAY":"20261128","GITHUB_EVENT_NAME":"schedule","KYOTO_WEEKEND_HTTP_APPROVED":"YES","ARCHIVE_KEY":"ab"*32}),patch("diagnostics.kyoto_weekend_capture.validate_day"),patch("diagnostics.kyoto_weekend_sp_discovery.discover",side_effect=discovered),patch("diagnostics.kyoto_impl31_sp_gap_plan.get_plan",**options),patch("diagnostics.kyoto_sp_all12_observed_capture.capture_all",return_value={"races":{"3":{"state":"CAPTURED","racecard_fetched":True,"network_requests_started":0}}}) as acquire:
+                result=capture("20261128","SP",str(root),live=True,opener=object())
+            acquire.assert_called_once()
+            self.assertNotIn("race_order",acquire.call_args.kwargs)
+            self.assertEqual(result["sp_races_with_racecard"],1)
+            self.assertIsNone(result["sp_gap_plan"])
+            self.assertIn(result["sp_gap_plan_error_class"],("RuntimeError","ValueError"))
+            self.assertFalse(result["prediction_ready"])
+
     def test_explicit_recovery_rerun_is_not_rejected_before_source_discovery(self):
         class NoNetwork:
             def open(self,*args,**kwargs):
