@@ -66,9 +66,10 @@ class PlanningOriginals(unittest.TestCase):
                     self.assertEqual(slot["races"][n][f],full["races"][n][f])
             calls=[]
             def invoke(task,end):
-                calls.append(task);return quick
+                calls.append(task)
+                return quick if task[0]=="plan-pc" else {"workflow_runs":[],"total_count":0}
             plan=get_plan(day,REPO,42,deadline=340,clock=lambda:100,wall=lambda:now,invoke=invoke)
-            self.assertEqual(calls,[("plan-pc",day,REPO,42,"PC")])
+            self.assertEqual(set(calls),{("plan-pc",day,REPO,42,"PC"),("generic-index",day,REPO,0,"main")})
             self.assertEqual(sorted(plan["race_order"]),list(range(1,13)))
             self.assertFalse(plan["official_market_success_claimed"])
             for wrongday,wrongrun in (("20270105","42"),(day,"43")):

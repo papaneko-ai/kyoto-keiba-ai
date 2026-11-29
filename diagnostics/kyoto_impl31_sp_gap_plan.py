@@ -133,6 +133,30 @@ def feedback(plan,raw_receipt,post,day,rid):
         "request_count_scope":"ENTIRE_SP_LANE_NOT_FIXED_COMPARISON_WINDOW",
         "causal_effect_proved":False,"official_market_success_claimed":False}
 
+def generic_recent_runs(index,day,repo,rid):
+    """Validate only the recent generic runs relevant to SP; partial metadata
+    never invalidates current PC evidence. Do not trust timestamps or IDs
+    from unrelated repos, branches, phases or meeting titles.
+    """
+    from diagnostics.kyoto_meeting_source_index import _generic_lanes
+    if not isinstance(index,dict) or not isinstance(index.get("workflow_runs"),list):
+        return []
+    rows={};conflicts=set()
+    for r in index["workflow_runs"]:
+        if not isinstance(r,dict) or type(r.get("id")) is not int or r["id"]<=0:
+            continue
+        if "sp" not in _generic_lanes(r,day,repo):continue
+        try:stamp=utc(r["created_at"])
+        except (KeyError,ValueError,TypeError,AttributeError):continue
+        ident=r["id"];row=(stamp,r.get("status"))
+        if ident in rows and rows[ident]!=row:conflicts.add(ident)
+        rows[ident]=row
+    current=int(rid)
+    if current not in rows or current in conflicts:return []
+    now,_=rows[current]
+    return [n for n,(stamp,status) in sorted(rows.items(),key=lambda e:(e[1][0],e[0]),reverse=True)
+            if n not in conflicts and n!=current and stamp<now and status=="completed"]
+
 def get_plan(day,repo,rid,*,deadline,clock=time.monotonic,wall=lambda:datetime.now(timezone.utc),invoke=_invoke):
     if not valid_meeting_day(day) or not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+",repo) or not str(rid).isdigit():return None
     end=min(deadline,clock()+12.0)
@@ -142,52 +166,51 @@ def get_plan(day,repo,rid,*,deadline,clock=time.monotonic,wall=lambda:datetime.n
         # Optional previous-run indexing must not erase current PC evidence.
         with ThreadPoolExecutor(max_workers=2) as pool:
             one=pool.submit(invoke,("plan-pc",day,repo,int(rid),"PC"),end)
-            two=pool.submit(invoke,("index",day,repo,0,"main"),end) if day in WEEKENDS else None
+            two=pool.submit(invoke,("index" if day in WEEKENDS else "generic-index",day,repo,0,"main"),end)
             pc=one.result()
             try:index=two.result() if two is not None else None
             except Exception:index=None
         historical=WEEKENDS.get(day)
-        if historical is None:
-            return plan_from_pc(pc,day,rid,wall())
-        name,filename,_=historical
-        runs,complete,_=_index(index,day,repo,name,filename)
         previous=None
-        current=[r for r in runs if str(r["id"])==str(rid)]
-        if complete and len(current)==1 and clock()<end:
-            # A verified main dispatch (including the external timer) is an
-            # acquisition attempt, not a native schedule success. Reuse its
-            # authenticated feedback on the same basis as native evidence.
+        if historical is None:
+            earlier=generic_recent_runs(index,day,repo,rid)
+        else:
+            name,filename,_=historical
+            runs,complete,_=_index(index,day,repo,name,filename)
+            current=[r for r in runs if str(r["id"])==str(rid)]
             def eligible(r):
                 return (r.get("event") in ("schedule","workflow_dispatch")
                         and r.get("head_branch")=="main")
-            if eligible(current[0]):
-                earlier=[r for r in runs if r["created_at"]<current[0]["created_at"]
-                         and r.get("status")=="completed" and eligible(r)]
-                # A late native safe-stop or an unavailable recent archive
-                # must not erase an earlier comparable result. Bound reads
-                # within the original 12-second shared budget.
-                for row in reversed(earlier[-2:]):
-                    if clock()>=end:break
-                    old=row["id"]
-                    try:
-                        prior=invoke(("lane",day,repo,old,"SP"),end)
-                        f=prior.get("sp_gap_feedback")
-                        if (prior.get("ciphertext_authenticated") is True
-                            and prior.get("source_original_sha_utc_checked") is True
-                            and prior.get("channel")=="SP" and prior.get("day")==day
-                            and isinstance(f,dict) and f.get("day")==day
-                            and f.get("run_id")==str(old)
-                            and f.get("official_market_success_claimed") is False
-                            and f.get("causal_effect_proved") is False
-                            and f.get("mode") in MODES
-                            and f.get("window_seconds")==EVALUATION_SECONDS
-                            and isinstance(f.get("measured_targets"),dict)
-                            and f["measured_targets"]):
-                            previous=f
-                            break
-                    except Exception:
-                        # Optional feedback must never erase current PC planning.
-                        continue
+            earlier=([r["id"] for r in reversed(runs)
+                      if r["created_at"]<current[0]["created_at"]
+                      and r.get("status")=="completed" and eligible(r)]
+                     if complete and len(current)==1 and eligible(current[0]) else [])
+        # Evaluate existing same-day evidence before switching the strategy.
+        # The two most recent opportunities share the original 12s budget.
+        # An unavailable or noncomparable newer archive does not erase a
+        # comparable earlier one; the verified current plan remains usable.
+        for old in earlier[:2]:
+            if clock()>=end:break
+            try:
+                prior=invoke(("lane",day,repo,old,"SP"),end)
+                f=prior.get("sp_gap_feedback")
+                if (prior.get("ciphertext_authenticated") is True
+                    and prior.get("source_original_sha_utc_checked") is True
+                    and prior.get("channel")=="SP" and prior.get("day")==day
+                    and isinstance(f,dict) and f.get("day")==day
+                    and f.get("run_id")==str(old)
+                    and f.get("official_market_success_claimed") is False
+                    and f.get("causal_effect_proved") is False
+                    and f.get("mode") in MODES
+                    and f.get("window_seconds")==EVALUATION_SECONDS
+                    and isinstance(f.get("measured_targets"),dict)
+                    and f["measured_targets"]):
+                    proposed=plan_from_pc(pc,day,rid,wall(),f)
+                    if proposed and proposed["previous_measured_targets"]:
+                        previous=f
+                        break
+            except Exception:
+                continue
         return plan_from_pc(pc,day,rid,wall(),previous)
     except Exception:
         return None

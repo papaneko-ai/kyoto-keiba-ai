@@ -17,8 +17,14 @@ ARTIFACT_CAP = 180
 
 def _worker(kind, day, repo, rid, lane, sp_context=None):
     from diagnostics.kyoto_impl25_c12_all_runs_handoff import _gh, _download, WEEKENDS, _date
-    if kind in ('index','metadata') and repo != 'papaneko-ai/kyoto-keiba-ai':raise ValueError('metadata_repo_mismatch')
+    if kind in ('index','metadata','generic-index') and repo != 'papaneko-ai/kyoto-keiba-ai':raise ValueError('metadata_repo_mismatch')
     from diagnostics.kyoto_repair_control import recover_collection
+    if kind == 'generic-index':
+        # Same meeting identity is established from the generic run title.
+        # Only a recent metadata page is needed for optional SP feedback.
+        # No whole-history completeness is claimed or required for acquisition.
+        from diagnostics.kyoto_meeting_source_index import GENERIC
+        return _gh(f"repos/{repo}/actions/workflows/{GENERIC}/runs?branch=main&event=workflow_dispatch&per_page=100")
     if kind == 'index':
         if lane == 'aux':
             from diagnostics.kyoto_impl30_auxiliary_refresh import WORKFLOW
@@ -58,7 +64,7 @@ def _worker(kind, day, repo, rid, lane, sp_context=None):
 def _invoke(task, end, clock=time.monotonic):
     kind, day, repo, rid, lane = task[:5]
     context=task[5] if len(task)==6 else None
-    cap = METADATA_CAP if kind in ('index','metadata') else ARTIFACT_CAP
+    cap = METADATA_CAP if kind in ('index','metadata','generic-index') else ARTIFACT_CAP
     remaining = min(cap, end-clock())
     if remaining <= 0:
         return {'error_class':'HANDOFF_DEADLINE_EXHAUSTED'}

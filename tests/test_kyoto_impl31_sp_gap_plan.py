@@ -144,7 +144,7 @@ class OptionalHistoryIndependence(unittest.TestCase):
         out=get_plan(day,"papaneko-ai/kyoto-keiba-ai",42,deadline=340,clock=lambda:100,wall=lambda:now,invoke=invoke)
         self.assertEqual(out["race_order"][:2],[4,3])
         self.assertEqual(sorted(out["race_order"]),list(range(1,13)))
-        self.assertEqual(len(calls),1)
+        self.assertEqual({t[0] for t in calls},{"plan-pc","generic-index"})
     def test_broken_optional_history_keeps_current_pc_plan(self):
         from diagnostics.kyoto_impl31_sp_gap_plan import get_plan
         def invoke(task,end):
