@@ -26,7 +26,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 'a8da5c89ef29c3749280307e9c32ea2c6927ef94'
+          ref: '2bf294d9b9ba05df4cdefdc8ce04b44faace5219'
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
@@ -35,7 +35,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: '9b8b9171d485c81189ef1900ad41d973e861d5b4'
+          ref: 'fbfde4b461eabe9b1eb60d5e35693b60409ed12c'
           path: candidate
           persist-credentials: false
       - uses: actions/setup-python@v5
@@ -46,8 +46,8 @@ jobs:
         if: always()
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = 'a8da5c89ef29c3749280307e9c32ea2c6927ef94'
-          test "$(git -C candidate rev-parse HEAD)" = '9b8b9171d485c81189ef1900ad41d973e861d5b4'
+          test "$(git rev-parse HEAD)" = '2bf294d9b9ba05df4cdefdc8ce04b44faace5219'
+          test "$(git -C candidate rev-parse HEAD)" = 'fbfde4b461eabe9b1eb60d5e35693b60409ed12c'
           python -I diagnostics/impl45_actual_track_repair_proof.py
       - uses: actions/upload-artifact@v4
         if: always()
@@ -61,4 +61,4 @@ jobs:
         env:
           RESULT: ${{ job.status }}
         run: |
-          gh api "repos/$GITHUB_REPOSITORY/issues/141/comments" -f body="E45 actual structured track repair proof $KYOTO_TARGET_DAY: $RESULT. Candidate 9b8b9171d485c81189ef1900ad41d973e861d5b4. Run https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID . No new JRA HTTP or production changes."
+          gh api "repos/$GITHUB_REPOSITORY/issues/141/comments" -f body="E45 actual structured track repair proof $KYOTO_TARGET_DAY: $RESULT. Candidate fbfde4b461eabe9b1eb60d5e35693b60409ed12c. Run https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID . No new JRA HTTP or production changes."
