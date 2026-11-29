@@ -4,7 +4,8 @@ Use prior exact actual-source proof to select affected original archives.
 Repository-wide inventory access is checked separately. The scoped replay
 does not pretend to certify the entire inventory or all production data.
 """
-import hashlib,io,json,os,subprocess,tempfile,zipfile
+import hashlib,io,json,os,subprocess,tempfile,zipfile,time
+from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
 import yaml
@@ -12,7 +13,7 @@ from diagnostics.kyoto_meeting_handoff import gather
 from diagnostics.kyoto_impl30_nextday_adaptation import make,accept
 
 REPO=os.environ["GITHUB_REPOSITORY"];KEY=os.environ["ARCHIVE_KEY"];ROOT=Path(os.environ["GITHUB_WORKSPACE"])
-DAY="20261129";PIN="4d8369ae89643602d49c6105effa757bd2933ee0"
+DAY="20261129";PIN="a515ee9e9a85143a3d18cb151dbb0665684f8e94"
 PROOF_ID=15305015008
 PROOF_DIGEST="5bbbc0e6cb88036f3b746cd8240c937fbf64ff833c9675fd1dff086c544a61d0"
 def sha(b):return hashlib.sha256(b).hexdigest()
@@ -151,9 +152,50 @@ def actual():
     return {"collector":PIN,"source_archives":[{"run_id":r["run_id"],"lane":r["lane"],"artifact_id":r["artifact_id"]} for r in report["archive_receipts"]],
         "source_archive_count":len(items),"repository_artifact_inventory_available":True,"scope":"PRIOR_AUTHENTICATED_ACTUAL_ARCHIVE_SAMPLE",
         "racecards":report["day_source_coverage"]["totals"]["racecards"],"history_reader_pc_runs":pc,"history_reader_auxiliary_runs":auxiliary,"history_reader_recovered_roster_races":len(starts),"history_reader_scope":"ACTUAL_HISTORICAL_ORIGINALS_SCOPED_INDEX","signed_policy_mode":mode,"postrace_observed":united["item_observation_counts"],"final_market_replayed":united["final_market_counts"],"source_network_requests":0,"full_data_acquisition_certified":False}
+def actual_market_planning():
+    """Measure local archived-original replay, not provider transport."""
+    from diagnostics.kyoto_weekend_day21_artifact_triage import assess_lane
+    from diagnostics.kyoto_impl31_sp_gap_plan import plan_from_pc
+    refs=[
+        (46205662799,15288175085,"43b70abc77543b28eeecfb67758b314db92dd123930e744783647afb6997954f","2026-11-29T00:24:33+00:00"),
+        (46218138450,15293191028,"43639b09126e5b41dbd5dc570960d549719bc71c7324a48b87808e6fae0691b6","2026-11-29T03:00:36+00:00"),
+    ]
+    rows=[]
+    for rid,aid,expected,at in refs:
+        meta=json.loads(gh(f"actions/artifacts/{aid}"))
+        assert meta["id"]==aid and meta["workflow_run"]["id"]==rid and meta["expired"] is False
+        assert meta["name"]==f"kyoto-pc-{rid}-{DAY}" and meta["digest"]=="sha256:"+expected
+        raw=gh(f"actions/artifacts/{aid}/zip")
+        assert sha(raw)==expected
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td)
+            with zipfile.ZipFile(io.BytesIO(raw)) as z:
+                assert set(z.namelist())=={"manifest.json","originals.tar.gz.aesgcm"}
+                z.extractall(root)
+            with patch("socket.socket.connect",side_effect=deny),patch("socket.create_connection",side_effect=deny):
+                start=time.perf_counter()
+                full=assess_lane(root,day=DAY,channel="PC",key=KEY,repo=REPO,run_id=str(rid))
+                full_ms=round(1000*(time.perf_counter()-start),2)
+                start=time.perf_counter()
+                fast=assess_lane(root,day=DAY,channel="PC",key=KEY,repo=REPO,run_id=str(rid),planning_only=True)
+                fast_ms=round(1000*(time.perf_counter()-start),2)
+            assert full["ciphertext_authenticated"] and full["source_original_sha_utc_checked"],full.get("state")
+            assert fast["ciphertext_authenticated"] and fast["source_original_sha_utc_checked"],fast.get("state")
+            a=full["day_coverage_slot"]["races"];b=fast["market_planning_slot"]["races"]
+            assert set(a)==set(b) and a
+            for n in a:
+                for k in ("start_utc","racecard","markets","paired_same_slot","roster_digest","named_roster_digest"):
+                    assert a[n].get(k)==b[n].get(k),(rid,n,k)
+            instant=datetime.fromisoformat(at)
+            plan=plan_from_pc(fast,DAY,rid,instant);reference=plan_from_pc(full,DAY,rid,instant)
+            assert plan==reference and plan is not None
+            assert sorted(plan["race_order"])==list(range(1,13)) and plan["official_market_success_claimed"] is False
+            rows.append({"run_id":rid,"artifact_id":aid,"racecards":len(a),"paired":sum(x.get("paired_same_slot") is True for x in a.values()),"full_replay_ms":full_ms,"market_plan_replay_ms":fast_ms,"race_order":plan["race_order"],"same_market_and_roster_proofs":True,"source_http_requests":0})
+    return {"scope":"TWO_AUTHENTICATED_ACTUAL_PC_ARCHIVES_LOCAL_REPLAY_ONLY","rows":rows,"live_capture_improvement_proved":False}
 def main():
     assert subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip()==PIN
     workflows();result=actual()
+    result["market_planning"]=actual_market_planning()
     out=ROOT/"common-runtime-proof";out.mkdir()
     (out/"summary.json").write_text(json.dumps(result,sort_keys=True)+"\n")
     print("E46_COMMON_RUNTIME_PROOF",json.dumps(result,sort_keys=True))

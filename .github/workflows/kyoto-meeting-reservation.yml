@@ -24,7 +24,7 @@ on:
       phase:
         type: choice
         required: true
-        options: [daytime, PC, SP, auxiliary, postrace, handoff, condition, final-odds, workout]
+        options: [daytime, PC, SP, auxiliary, postrace, handoff, condition, final-odds, workout, sale-report]
       slot_id:
         type: string
         required: true

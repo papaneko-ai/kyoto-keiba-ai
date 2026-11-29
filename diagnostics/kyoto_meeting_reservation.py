@@ -25,7 +25,8 @@ HANDOFF = "kyoto-meeting-handoff.yml"
 CONDITION = "kyoto-meeting-condition-source.yml"
 FINAL = "kyoto-meeting-final-odds.yml"
 WORKOUT = "kyoto-meeting-workout.yml"
-PHASES = {"daytime", "PC", "SP", "auxiliary", "postrace", "handoff", "condition", "final-odds", "workout"}
+SALE_REPORT = "kyoto-official-market-sale-report.yml"
+PHASES = {"daytime", "PC", "SP", "auxiliary", "postrace", "handoff", "condition", "final-odds", "workout", "sale-report"}
 # These are acquisition opportunities inherited from the Nov29 operating
 # schedule, not a date allowlist or a cutoff for any source/research command.
 SLOTS = {
@@ -160,6 +161,8 @@ def trusted_source_handoff(event, repo):
 def request_target(request):
     day,phase,slot=(request[k] for k in ("race_day","phase","slot_id"))
     reservation(day,phase,slot)
+    if phase=="sale-report":
+        return SALE_REPORT,{"day":day},f"kyoto-market-sale-report:{day}"
     if phase=="handoff":
         return HANDOFF,{"race_day":day,"slot_id":slot},f"kyoto-handoff:{day}:{slot}"
     if phase=="final-odds":
@@ -231,6 +234,13 @@ def route_opportunities(request, *, repo, calendar, list_runs, dispatch, from_so
         receipts.append(one(reservation(request["race_day"],"final-odds",request["slot_id"])))
     if request["phase"] in ("daytime","auxiliary") and not from_source_completion:
         receipts.append(one(reservation(request["race_day"],"condition",request["slot_id"])))
+    # Reuse the existing evening opportunity, without a new provider timer.
+    # Today's non-Kyoto status or failed handoff must not suppress yesterday's
+    # completed-meeting official report. Publication and identity are
+    # independently established by the report collector.
+    if (not from_source_completion and request["phase"]=="handoff" and request["slot_id"]=="utc-1200"):
+        previous=(datetime.strptime(request["race_day"],"%Y%m%d")-timedelta(days=1)).strftime("%Y%m%d")
+        receipts.append(one(reservation(previous,"sale-report","next-day-report")))
     return receipts
 
 def gh_api(path, *, payload=None):

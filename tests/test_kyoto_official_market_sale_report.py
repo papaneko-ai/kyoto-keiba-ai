@@ -85,10 +85,28 @@ if __name__=="__main__":unittest.main()
 
 
 class OfficialMeetingCalendarBoundary(unittest.TestCase):
-    def test_no_scheduled_kyoto_report_for_december_5_6(self):
+    def test_legacy_schedule_preserved_without_manual_date_allowlist(self):
         from pathlib import Path
         wf=(Path(__file__).resolve().parents[1]/".github/workflows/kyoto-official-market-sale-report.yml").read_text()
         self.assertIn("15 1,5 30 11 *",wf)
         self.assertNotIn("15 1,5 6,7 12 *",wf)
         self.assertIn('case "$DAY" in 20261129)',wf)
+        self.assertLess(wf.index('if [ "${{ github.event_name }}" = schedule ]'),wf.index('case "$DAY" in 20261129)'))
+        self.assertLess(wf.index('case "$DAY" in 20261129)'),wf.index('          fi\n          python -m diagnostics.kyoto_official_market_sale_report'))
         self.assertNotIn("20261129|20261205|20261206",wf)
+        self.assertIn("kyoto-market-sale-report:{0}",wf)
+    def test_arbitrary_completed_day_acquires_only_observed_report(self):
+        day="20270104";raw='<h2>年度別全成績 2027年</h2><h3>1月4日（月曜）</h3><a href="2027/observed.pdf">1回 京都1日（PDF：100KB）</a>'.encode()
+        clock=lambda:datetime(2027,1,5,12,tzinfo=timezone.utc)
+        with tempfile.TemporaryDirectory() as tmp:
+            out=Path(tmp)/"enc";calls=[]
+            def fetch(url,limit):
+                calls.append(url)
+                return raw if url==INDEX else b"%PDF-fixture"
+            meta=collect(day,out,"ab"*32,42,fetch=fetch,clock=clock)
+            self.assertEqual(meta["state"],"ORIGINAL_CAPTURED")
+            self.assertEqual(calls,[INDEX,INDEX+"2027/observed.pdf"])
+            self.assertEqual(reopen(out,"ab"*32,42,day)[0]["report.pdf"],b"%PDF-fixture")
+            self.assertFalse(review(out,"ab"*32,42,day)["denominator_changed"])
+            with self.assertRaises(ValueError):collect("20270105",Path(tmp)/"future","ab"*32,43,fetch=fetch,clock=clock)
+            self.assertEqual(len(calls),2)
