@@ -176,6 +176,32 @@ class AuxGap(unittest.TestCase):
         self.assertIs(run({**old,"roster_digest":"different"}),item)
         self.assertIsNone(run(old,END))
 
+    def test_bad_prior_row_and_race_do_not_block_healthy_market_plan(self):
+        item={"verified_start_utc":END}
+        records={1:{"verified_start_utc":"invalid"},2:item}
+        row={"roster_digest":"a","named_roster_digest":"b","start_utc":END}
+        got=missing_records(records,{"1":row,"2":row},{"slots":[None,{"races":None},{"races":{}}]},
+                            {"2":{"runners":[{"number":1}]}},lambda:"2026-11-29T04:25:00Z")
+        self.assertIsNone(got[1]);self.assertIs(got[2],item)
+    def test_market_bundle_error_preserves_profile_collection(self):
+        from unittest.mock import patch
+        from pathlib import Path
+        import json
+        from diagnostics.kyoto_impl39_aux_gap_recovery import repair
+        from diagnostics.kyoto_g06_nested_bundle import BundleError
+        c,s,t=self.make()
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);(root/"g03_receipt.json").write_text(json.dumps({"races":{"1":{"runners":[]}}}))
+            records={1:{"verified_start_utc":END}}
+            def capture(stage,**kwargs):
+                stage.mkdir();(stage/"raw_retained.html").write_bytes(b"fixture")
+                return {"verified_dual_market_races":0}
+            with patch("diagnostics.kyoto_impl39_aux_gap_recovery.extract_slot",return_value={"races":{"1":{}}}),patch("diagnostics.kyoto_impl39_aux_gap_recovery.records_from_g03",return_value=records),patch("diagnostics.kyoto_impl39_aux_gap_recovery.missing_records",return_value=records),patch("diagnostics.kyoto_impl39_aux_gap_recovery.bind_observed_sp",return_value=records),patch("diagnostics.kyoto_impl39_aux_gap_recovery.plan_profile_reserve",return_value={}),patch("diagnostics.kyoto_impl39_aux_gap_recovery.market_primary_plan",return_value={}),patch("diagnostics.kyoto_g06_all12_capture.run_twelve",side_effect=capture),patch("diagnostics.kyoto_g06_nested_bundle.bundle_g06",side_effect=BundleError("fixture")),patch("diagnostics.kyoto_g04_all_horse_profiles.capture",return_value={"profile_verified_count":2,"profile_reused_count":1}) as profile:
+                got=repair(root,day="20261129",prior={"slots":[],"errors":[],"profiles":{}},transport=t,clock=lambda:STAMP)
+            self.assertTrue(got["profiles_attempted"]);profile.assert_called_once()
+            self.assertEqual(got["profiles_verified"],2)
+            self.assertEqual(got["market_bundle_error_class"],"BundleError")
+            self.assertTrue((root/"g06_unsealed"/"raw_retained.html").exists())
     def test_proven_cached_profiles_release_only_unneeded_market_reserve(self):
         from hashlib import sha256
         from types import SimpleNamespace
