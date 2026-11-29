@@ -123,7 +123,7 @@ IMPL43_NO_CASCADE_DEPLOYED_RECEIPT={
     "validation_scope":"Exact offline source and integration preflight: independent SP discovery pages, optional SP ordering, valid daily slots and recovered market proofs survive injected faults; previous real menu proof reused for unchanged parser; no new live acquisition or formal FMEA risk closure",
 }
 
-DEPLOYED_RECEIPT={
+IMPL43_FIELD_INDEPENDENCE_DEPLOYED_RECEIPT={
     "repo":IMPL43_NO_CASCADE_DEPLOYED_RECEIPT["repo"],
     "day":IMPL43_NO_CASCADE_DEPLOYED_RECEIPT["day"],
     "baseline":IMPL43_NO_CASCADE_DEPLOYED_RECEIPT["baseline"],
@@ -135,6 +135,21 @@ DEPLOYED_RECEIPT={
     "artifact_sha256":"23a1417d859f4199ad250c2b6382ec5b85952fe7b9be53567cc0bbf857a383e5",
     "reused_original_replay_run":IMPL43_NO_CASCADE_DEPLOYED_RECEIPT["reused_original_replay_run"],
     "validation_scope":"Exact offline candidate: independent profile/history and SP conditions under injected parser and source faults; prior real original replay applies to unchanged parser only; no live completeness assertion",
+}
+
+# Preserve independent source evidence through a roster conflict.
+DEPLOYED_RECEIPT={
+    "repo":IMPL43_FIELD_INDEPENDENCE_DEPLOYED_RECEIPT["repo"],
+    "day":IMPL43_FIELD_INDEPENDENCE_DEPLOYED_RECEIPT["day"],
+    "baseline":IMPL43_FIELD_INDEPENDENCE_DEPLOYED_RECEIPT["baseline"],
+    "override":"bf0504b524291915627ab0998218ce2f5a9e2188",
+    "parent_override":IMPL43_FIELD_INDEPENDENCE_DEPLOYED_RECEIPT["override"],
+    "preflight_run":46219048367,
+    "preflight_job":141209491738,
+    "artifact_id":15293405106,
+    "artifact_sha256":"a3af7642cd0caad908ca6b0928a173daf401ce2a8ea9664b9453b49c8ad65405",
+    "reused_original_replay_run":IMPL43_FIELD_INDEPENDENCE_DEPLOYED_RECEIPT["reused_original_replay_run"],
+    "validation_scope":"Exact offline candidate: conflicting PC context does not veto independently proved SP evidence; source-bound horse and market proofs retained separately; race track fields only before earliest start; no incompatible roster merge, live completeness claim, or risk closure",
 }
 
 # Independently verified evening source and exact original replay.
