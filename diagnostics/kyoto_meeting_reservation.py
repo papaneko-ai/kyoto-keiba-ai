@@ -23,7 +23,8 @@ JST = ZoneInfo("Asia/Tokyo")
 SOURCE = "kyoto-meeting-source.yml"
 HANDOFF = "kyoto-meeting-handoff.yml"
 CONDITION = "kyoto-meeting-condition-source.yml"
-PHASES = {"daytime", "PC", "SP", "auxiliary", "postrace", "handoff", "condition"}
+FINAL = "kyoto-meeting-final-odds.yml"
+PHASES = {"daytime", "PC", "SP", "auxiliary", "postrace", "handoff", "condition", "final-odds"}
 # These are acquisition opportunities inherited from the Nov29 operating
 # schedule, not a date allowlist or a cutoff for any source/research command.
 SLOTS = {
@@ -132,13 +133,17 @@ def observe_calendar(day, *, opener=None):
 
 def trusted_source_handoff(event, repo):
     run=event.get("workflow_run",{})
-    if (run.get("head_repository",{}).get("full_name")!=repo or run.get("head_branch")!="main"
+    head=run.get("head_repository")
+    if (not isinstance(head,dict) or head.get("full_name")!=repo or run.get("head_branch")!="main"
         or run.get("event")!="workflow_dispatch" or run.get("status")!="completed"
-        or str(run.get("path","")).split("@",1)[0]!=".github/workflows/"+SOURCE):
+        or str(run.get("path","")).split("@",1)[0] not in (".github/workflows/"+SOURCE,".github/workflows/"+FINAL)):
         return None
     title=run.get("display_title") or run.get("name") or ""
-    m=RUN_TITLE.fullmatch(title)
     rid=run.get("id")
+    if str(run.get("path","")).split("@",1)[0]==".github/workflows/"+FINAL:
+        m=re.fullmatch(r"kyoto-final-odds:([0-9]{8})(?::[A-Za-z0-9_-]{1,64})?",title)
+        return reservation(m.group(1),"handoff",f"final-{rid}") if m and type(rid) is int and rid>0 else None
+    m=RUN_TITLE.fullmatch(title)
     if not m or m.group(2)!="postrace" or type(rid) is not int or rid<=0:
         return None
     return reservation(m.group(1),"handoff",f"source-{rid}")
@@ -148,6 +153,9 @@ def request_target(request):
     reservation(day,phase,slot)
     if phase=="handoff":
         return HANDOFF,{"race_day":day,"slot_id":slot},f"kyoto-handoff:{day}:{slot}"
+    if phase=="final-odds":
+        parent=slot[7:] if re.fullmatch(r"source-[1-9][0-9]*",slot) else "0"
+        return FINAL,{"race_day":day,"slot_id":slot,"parent_run":parent},f"kyoto-final-odds:{day}:{slot}"
     if phase=="condition":
         return CONDITION,{"race_day":day,"slot_id":slot},f"kyoto-condition:{day}:{slot}"
     return SOURCE,{"race_day":day,"phase":phase,"slot_id":slot},f"kyoto-meeting:{day}:{phase}:{slot}"
@@ -206,6 +214,10 @@ def route_opportunities(request, *, repo, calendar, list_runs, dispatch, from_so
         return route(req,repo=repo,calendar=once,list_runs=list_runs,dispatch=dispatch,
                      from_source_completion=from_source_completion)
     receipts=[one(request)]
+    # Completed postrace (even failure) opens both independent archive paths.
+    # A final-market completion opens a fresh handoff, never a dispatch loop.
+    if from_source_completion and request["phase"]=="handoff" and re.fullmatch(r"source-[1-9][0-9]*",request["slot_id"]):
+        receipts.append(one(reservation(request["race_day"],"final-odds",request["slot_id"])))
     if request["phase"] in ("daytime","auxiliary") and not from_source_completion:
         receipts.append(one(reservation(request["race_day"],"condition",request["slot_id"])))
     return receipts

@@ -12,7 +12,7 @@ from diagnostics.kyoto_meeting_handoff import gather
 from diagnostics.kyoto_impl30_nextday_adaptation import make,accept
 
 REPO=os.environ["GITHUB_REPOSITORY"];KEY=os.environ["ARCHIVE_KEY"];ROOT=Path(os.environ["GITHUB_WORKSPACE"])
-DAY="20261129";PIN="1736f91b0e46f1f09756cbb077cf41596db0fc76"
+DAY="20261129";PIN="ccd5ed37b11ddabb8bba1ef3c103a3dfeb91bcb5"
 PROOF_ID=15305015008
 PROOF_DIGEST="5bbbc0e6cb88036f3b746cd8240c937fbf64ff833c9675fd1dff086c544a61d0"
 def sha(b):return hashlib.sha256(b).hexdigest()
@@ -22,7 +22,8 @@ def read_workflow(name):return yaml.load((ROOT/".github/workflows"/name).read_te
 def workflows():
     live=read_workflow("kyoto-meeting-source.yml");h=read_workflow("kyoto-meeting-handoff.yml")
     condition=read_workflow("kyoto-meeting-condition-source.yml")
-    for doc in (live,h,condition):
+    final=read_workflow("kyoto-meeting-final-odds.yml")
+    for doc in (live,h,condition,final):
         assert set(doc["on"])=={"workflow_dispatch"}
         assert doc["on"]["workflow_dispatch"]["inputs"]["race_day"]["type"]=="string"
         assert doc["permissions"]=={"contents":"read","actions":"read"}
@@ -33,6 +34,8 @@ def workflows():
             assert job["env"]["KYOTO_TARGET_DAY"]=="${{ inputs.race_day }}"
             assert any(s.get("with",{}).get("ref")=="${{ env.COLLECTOR_SHA }}" for s in job["steps"])
             assert any("require_meeting_day" in s.get("run","") for s in job["steps"])
+    assert set(final["jobs"])=={"final-market"}
+    assert final["concurrency"]["group"]==live["concurrency"]["group"]
     assert set(condition["jobs"])=={"cushion","moisture"}
     assert condition["concurrency"]["group"]==live["concurrency"]["group"]
     assert condition["jobs"]["moisture"]["needs"]=="cushion" and "always()" in condition["jobs"]["moisture"]["if"]
@@ -88,7 +91,21 @@ def actual():
                 assert not p.is_absolute() and ".." not in p.parts
             z.extractall(folder)
     with patch("socket.socket.connect",side_effect=deny),patch("socket.create_connection",side_effect=deny):
-        report=gather(DAY,repo=REPO,key=KEY,api=api,download=download)
+        from diagnostics.kyoto_meeting_postrace_union import build
+        from diagnostics.kyoto_final_odds_runtime import GENERIC_FINAL
+        def postrace_loader(day,coverage,candidates):
+            def get(path):
+                # Isolated candidate proof: new final workflow not on main yet.
+                if f"actions/workflows/{GENERIC_FINAL}/runs?" in path:
+                    return {"total_count":0,"workflow_runs":[]}
+                return json.loads(gh(path))
+            return build(day,coverage,candidates,repo=REPO,key=KEY,get=get,fetch_zip=lambda aid:gh(f"actions/artifacts/{aid}/zip"))
+        report=gather(DAY,repo=REPO,key=KEY,api=api,download=download,postrace_loader=postrace_loader)
+    united=report["postrace_union"]
+    assert united["roster_races"]==12 and united["result_seed_races"]==12,united.get("history_errors")
+    assert united["item_observation_counts"]=={"official_result":12,"quinella_payout":12,"bracket_quinella_payout":11},united["item_observation_counts"]
+    assert united["final_market_counts"]=={"quinella":12,"bracket_quinella":11},united["history_errors"]
+    assert united["source_network_requests"]==0 and united["settlement_authorized"] is False
     assert len(report["archive_receipts"])==len(items),report["archive_errors"]
     assert not report["archive_errors"]
     assert report["day_source_coverage"]["totals"]["racecards"]>0
@@ -129,7 +146,7 @@ def actual():
     assert all(x["run_id"] in actual_runs for x in proof["sources"].values())
     return {"collector":PIN,"source_archives":[{"run_id":r["run_id"],"lane":r["lane"],"artifact_id":r["artifact_id"]} for r in report["archive_receipts"]],
         "source_archive_count":len(items),"repository_artifact_inventory_available":True,"scope":"PRIOR_AUTHENTICATED_ACTUAL_ARCHIVE_SAMPLE",
-        "racecards":report["day_source_coverage"]["totals"]["racecards"],"history_reader_pc_runs":pc,"history_reader_auxiliary_runs":auxiliary,"history_reader_recovered_roster_races":len(starts),"history_reader_scope":"ACTUAL_HISTORICAL_ORIGINALS_SCOPED_INDEX","signed_policy_mode":mode,"source_network_requests":0,"full_data_acquisition_certified":False}
+        "racecards":report["day_source_coverage"]["totals"]["racecards"],"history_reader_pc_runs":pc,"history_reader_auxiliary_runs":auxiliary,"history_reader_recovered_roster_races":len(starts),"history_reader_scope":"ACTUAL_HISTORICAL_ORIGINALS_SCOPED_INDEX","signed_policy_mode":mode,"postrace_observed":united["item_observation_counts"],"final_market_replayed":united["final_market_counts"],"source_network_requests":0,"full_data_acquisition_certified":False}
 def main():
     assert subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip()==PIN
     workflows();result=actual()

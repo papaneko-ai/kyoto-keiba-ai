@@ -8,6 +8,7 @@ on:
       - '.github/workflows/kyoto-meeting-reservation.yml'
       - '.github/workflows/impl47-meeting-reservation-proof.yml'
       - '.github/workflows/kyoto-meeting-condition-source.yml'
+      - '.github/workflows/kyoto-meeting-final-odds.yml'
       - '.github/workflows/kyoto-meeting-source.yml'
       - '.github/workflows/kyoto-meeting-handoff.yml'
 permissions:
@@ -40,7 +41,7 @@ jobs:
           assert router['jobs']['route']['permissions']=={'contents':'read','actions':'write'}
           assert router['concurrency']['cancel-in-progress']=='false'
           assert set(router['on']['workflow_dispatch']['inputs']['phase']['options'])==r.PHASES
-          for f in (r.SOURCE,r.HANDOFF,r.CONDITION):
+          for f in (r.SOURCE,r.HANDOFF,r.CONDITION,r.FINAL):
               target=load(f)
               assert 'slot_id' in target['on']['workflow_dispatch']['inputs']
               assert target['on']['workflow_dispatch']['inputs']['race_day']['type']=='string'
@@ -52,5 +53,9 @@ jobs:
           assert condition['concurrency']['group']==load(r.SOURCE)['concurrency']['group']
           assert all(j['env']['KYOTO_TARGET_DAY']==('$'+'{{ inputs.race_day }}') for j in condition['jobs'].values())
           assert 'Kyoto generic meeting source acquisition' in router['on']['workflow_run']['workflows']
+          final=load(r.FINAL)
+          assert final['concurrency']['group']==load(r.SOURCE)['concurrency']['group']
+          assert 'parent_run' in final['on']['workflow_dispatch']['inputs']
+          assert 'Kyoto generic final market source acquisition' in router['on']['workflow_run']['workflows']
           print('ACTUAL_WORKFLOW_ROUTING_CONTRACT_OK; no JRA HTTP or production dispatch')
           PY
