@@ -64,6 +64,11 @@ class TargetedPolicy(unittest.TestCase):
         result,calls,downloads=self.simulate(rows,{})
         self.assertEqual(result,("BASELINE","NO_AUTHENTICATED_TARGET_HANDOFF"));self.assertEqual(downloads,[])
         self.assertFalse(any("/actions/runs/" in x for x in calls))
+    def test_malformed_run_metadata_is_local(self):
+        rows=[run(103,"20261203",head_repository=None),run(102,"20261202",head_repository="unknown"),run()]
+        result,calls,downloads=self.simulate(rows,{101:[artifact()]})
+        self.assertEqual(result[1],"AUTHENTICATED_MEETING_HANDOFF_101")
+        self.assertEqual(downloads,[101]);self.assertEqual(len(calls),2)
     def test_scoped_endpoint_binds_optional_metadata_and_exact_name(self):
         a=artifact();a.pop("workflow_run")
         result,_,downloads=self.simulate([run()],{101:[artifact(source="20261128"),a]})

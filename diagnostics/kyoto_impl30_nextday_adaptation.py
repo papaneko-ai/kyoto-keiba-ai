@@ -317,12 +317,12 @@ def recover_signed_history(day,*,repo,collector_sha,key,api,download,deadline,mo
         hints={}
         for run in rows:
             if not isinstance(run,dict):continue
-            rid=run.get("id")
+            rid=run.get("id");head_repo=run.get("head_repository")
             title=run.get("display_title") or run.get("name")
             m=re.fullmatch(r"kyoto-handoff:([0-9]{8})(?::[^\s:]+(?::[^\s:]+)*)?",title) if isinstance(title,str) else None
             if (not m or not valid_meeting_day(m[1]) or m[1]>=day
                 or type(rid) is not int or rid<=0
-                or run.get("head_repository",{}).get("full_name")!=repo
+                or not isinstance(head_repo,dict) or head_repo.get("full_name")!=repo
                 or run.get("head_branch")!="main" or run.get("status")!="completed"
                 or run.get("event")!="workflow_dispatch"
                 or str(run.get("path","")).split("@",1)[0]!=workflow_path):continue
@@ -390,7 +390,8 @@ def recover_signed_history(day,*,repo,collector_sha,key,api,download,deadline,mo
         decision=try_page(candidates,conflicts)
         if decision is not None:return decision
         tried.update(candidates)
-        if len(rows)<100 or page*100>=index.get("total_count",page*100):break
+        total=index.get("total_count")
+        if len(rows)<100 or (type(total) is int and page*100>=total):break
         page+=1
     return "BASELINE","NO_AUTHENTICATED_TARGET_HANDOFF"
 
