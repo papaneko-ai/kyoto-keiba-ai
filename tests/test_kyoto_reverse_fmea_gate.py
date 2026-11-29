@@ -155,7 +155,12 @@ class SourceFirstCoverageTests(unittest.TestCase):
         self.assertNotEqual(row["old_blob"],row["new_blob"])
         self.assertEqual(row["review_status"],"UNREVIEWED_INDEPENDENT_FMEA")
         self.assertEqual(row["closed_risks"],0)
-        self.assert_current_or_reopened(row["source"],row["old_blob"])
+        successors=[r for r in self.doc["impl43_race_scoped_odds_reopen"]["sources"] if r["source"]==row["source"]]
+        self.assertEqual(len(successors),1)
+        successor=successors[0]
+        self.assertEqual(successor["old_blob"],row["new_blob"])
+        self.assertEqual(successor["new_blob"],self.doc["source_git_blob_sha1"][row["source"]])
+        self.assertEqual(successor["new_blob"],subprocess.check_output(["git","hash-object",row["source"]],cwd=ROOT,text=True).strip())
         self.assertEqual(len(self.doc["risks"]),25)
         self.assertTrue(all(not r["remediated"] and not r["test_proven"] for r in self.doc["risks"]))
 
