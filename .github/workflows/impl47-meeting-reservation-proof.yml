@@ -56,8 +56,17 @@ jobs:
           assert 'inputs.day' in report['run-name']
           condition=load(r.CONDITION)
           assert set(condition['jobs'])=={'cushion','moisture'}
-          assert condition['jobs']['moisture']['needs']=='cushion' and 'always()' in condition['jobs']['moisture']['if']
-          assert condition['concurrency']['group']==load(r.SOURCE)['concurrency']['group']
+          assert condition['jobs']['cushion']['needs']=='moisture' and 'always()' in condition['jobs']['cushion']['if']
+          assert 'needs' not in condition['jobs']['moisture']
+          assert condition['concurrency']['group']!=load(r.SOURCE)['concurrency']['group']
+          assert condition['concurrency']['group']!=load(r.WORKOUT)['concurrency']['group']
+          assert 'kyoto-condition-source-' in condition['concurrency']['group']
+          assert condition['concurrency']['cancel-in-progress']=='false'
+          for lane,other in [('moisture','cushion'),('cushion','moisture')]:
+              e=condition['jobs'][lane]['env']
+              assert all(e[k]=='NO' for k in ('KYOTO_WEEKEND_HTTP_APPROVED','KYOTO_AUX_HTTP_APPROVED','KYOTO_POSTRACE_HTTP_APPROVED','KYOTO_FINAL_ODDS_HTTP_APPROVED'))
+              assert e['KYOTO_'+lane.upper()+'_HTTP_APPROVED']=='YES'
+              assert e['KYOTO_'+other.upper()+'_HTTP_APPROVED']=='NO'
           assert all(j['env']['KYOTO_TARGET_DAY']==('$'+'{{ inputs.race_day }}') for j in condition['jobs'].values())
           assert 'Kyoto generic meeting source acquisition' in router['on']['workflow_run']['workflows']
           final=load(r.FINAL)
