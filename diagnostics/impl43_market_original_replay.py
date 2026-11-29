@@ -50,3 +50,27 @@ with tarfile.open(p,'r:gz') as t:
             if '/r03/' in '/'+name or '/r07/' in '/'+name or '/r12/' in '/'+name:
                 raw=t.extractfile(m).read();print('PC_CARD',name,sha256(raw).hexdigest(),json.dumps(action_evidence(raw,'PC' if '/pc/' in '/'+name else 'SP'),sort_keys=True))
 print('NO_SOURCE_HTTP=0')
+
+from diagnostics.jra_one_shot_market_capture import ACTION
+def inspect_actions(raw,ch,n):
+    soup=BeautifulSoup(raw.decode('cp932'),'html.parser')
+    rows=[]
+    for a in soup.select('a'):
+        if a.get_text(' ',strip=True)!='オッズ':continue
+        m=ACTION.search(a.get('onclick',''))
+        if not m:continue
+        token=m.group(2)
+        rows.append({'token_shape':re.sub(r'/[A-Za-z0-9]+$','/SUFFIX',token),
+                     'token_digest':sha256(token.encode()).hexdigest()[:16],
+                     'race_day_in_token':'20261129' in token,
+                     'race_day_pair':f'{n:02d}20261129' in token,
+                     'self':{'class':a.get('class',[]),'aria_label':a.get('aria-label','')=='オッズ'},
+                     'parents':[{'tag':b.name,'id':b.get('id',''),'class':b.get('class',[])} for b in list(a.parents)[:5]]})
+    print('EXACT_ODDS_CANDIDATES',ch,n,json.dumps(rows,ensure_ascii=True))
+for n in range(1,13):
+    p=root/'sp'/'raw'/f'r{n:02d}_official_sp_racecard.html'
+    if p.is_file():inspect_actions(p.read_bytes(),'SP',n)
+with tarfile.open(root/'pc'/'raw'/'g06_source_bundle.tar.gz','r:gz') as t:
+    for m in t.getmembers():
+        if re.fullmatch(r'r\d{2}/pc/official_racecard.html',m.name):
+            inspect_actions(t.extractfile(m).read(),'PC',int(m.name[1:3]))
