@@ -109,7 +109,7 @@ IMPL43_POSITIVE_DEPLOYED_RECEIPT={
 }
 
 # No-cascade data completion: latest exact candidate and prior original proof.
-DEPLOYED_RECEIPT={
+IMPL43_NO_CASCADE_DEPLOYED_RECEIPT={
     "repo":IMPL43_POSITIVE_DEPLOYED_RECEIPT["repo"],
     "day":IMPL43_POSITIVE_DEPLOYED_RECEIPT["day"],
     "baseline":IMPL43_POSITIVE_DEPLOYED_RECEIPT["baseline"],
@@ -121,6 +121,20 @@ DEPLOYED_RECEIPT={
     "artifact_sha256":"b7568dca0762bb6788ab20a222163c3e6c49cee4bdfaf82663d794cbb5206c16",
     "reused_original_replay_run":IMPL43_POSITIVE_DEPLOYED_RECEIPT["original_replay_run"],
     "validation_scope":"Exact offline source and integration preflight: independent SP discovery pages, optional SP ordering, valid daily slots and recovered market proofs survive injected faults; previous real menu proof reused for unchanged parser; no new live acquisition or formal FMEA risk closure",
+}
+
+DEPLOYED_RECEIPT={
+    "repo":IMPL43_NO_CASCADE_DEPLOYED_RECEIPT["repo"],
+    "day":IMPL43_NO_CASCADE_DEPLOYED_RECEIPT["day"],
+    "baseline":IMPL43_NO_CASCADE_DEPLOYED_RECEIPT["baseline"],
+    "override":"e6a6e209d4bff1d47d91e693c6d80ef920f05304",
+    "parent_override":IMPL43_NO_CASCADE_DEPLOYED_RECEIPT["override"],
+    "preflight_run":46218547450,
+    "preflight_job":141208002355,
+    "artifact_id":15292783434,
+    "artifact_sha256":"23a1417d859f4199ad250c2b6382ec5b85952fe7b9be53567cc0bbf857a383e5",
+    "reused_original_replay_run":IMPL43_NO_CASCADE_DEPLOYED_RECEIPT["reused_original_replay_run"],
+    "validation_scope":"Exact offline candidate: independent profile/history and SP conditions under injected parser and source faults; prior real original replay applies to unchanged parser only; no live completeness assertion",
 }
 
 # Independently verified evening source and exact original replay.
