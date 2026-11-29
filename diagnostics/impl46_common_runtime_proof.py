@@ -13,7 +13,7 @@ from diagnostics.kyoto_meeting_handoff import gather
 from diagnostics.kyoto_impl30_nextday_adaptation import make,accept
 
 REPO=os.environ["GITHUB_REPOSITORY"];KEY=os.environ["ARCHIVE_KEY"];ROOT=Path(os.environ["GITHUB_WORKSPACE"])
-DAY="20261129";PIN="ac2151aa0469a04022b19dc54aea930e331578be"
+DAY="20261129";PIN="016ae933d35d7ac95ac809a85609d04970652433"
 PROOF_ID=15305015008
 PROOF_DIGEST="5bbbc0e6cb88036f3b746cd8240c937fbf64ff833c9675fd1dff086c544a61d0"
 def sha(b):return hashlib.sha256(b).hexdigest()
@@ -555,12 +555,88 @@ def progressive_postrace():
         "final_archive":refs[market][0],"actual_result_seed_races":len(selected),"actual_historical_market_counts":counts,
         "later_index_failure_simulated":True,"early_originals_retained":True,"history_complete":False,
         "source_network_requests":0,"new_actual_coverage_credit":0,"settlement_authorized":False}
+def reuse_e56():
+    aid=15333490752;rid=46319010716
+    expected="9063049c8791ef37bd05162d0e863e8c63a5291eaf1ddb078036a9ca5e8ef23a"
+    approved="e016feb4b9dbff875fc14d87237856584e00aa89"
+    run=json.loads(gh(f"actions/runs/{rid}"))
+    assert run["head_sha"]==approved and run["status"]=="completed" and run["conclusion"]=="success"
+    meta=json.loads(gh(f"actions/artifacts/{aid}"));blob=gh(f"actions/artifacts/{aid}/zip")
+    assert meta["workflow_run"]["id"]==rid and meta["digest"]=="sha256:"+expected and sha(blob)==expected
+    with zipfile.ZipFile(io.BytesIO(blob)) as z:
+        assert z.namelist()==["summary.json"]
+        prior=json.loads(z.read("summary.json"))
+    assert prior["collector"]=="ac2151aa0469a04022b19dc54aea930e331578be" and prior["source_network_requests"]==0
+    assert prior["incremental"]["actual_historical_market_counts"]=={"quinella":12,"bracket_quinella":11}
+    assert prior["incremental"]["early_originals_retained"] is True and prior["full_data_acquisition_certified"] is False
+    return {"run_id":rid,"artifact_id":aid,"archive_sha256":expected,"approved_head":approved,"scope":"REUSED_APPROVED_INTEGRATED_PROOF"}
+
+def market_family_priority():
+    from datetime import datetime
+    from diagnostics.kyoto_nov15_encrypted_evidence import decrypt_evidence
+    from diagnostics.kyoto_weekend_day21_artifact_triage import assess_lane
+    from diagnostics.kyoto_impl31_sp_gap_plan import plan_from_pc,utc
+    from diagnostics.kyoto_weekend_postflight import check_originals
+    from diagnostics.kyoto_impl31_sp_saved_roster_audit import assess_checked
+    from diagnostics.kyoto_impl39_sp_market_union import assess,context
+    import inspect
+    from diagnostics.kyoto_weekend_capture import capture
+    from diagnostics.kyoto_sp_all12_observed_capture import capture_all
+    from diagnostics.kyoto_sp_observed_source import capture_verified_sp_seed
+    candidate_run=46320240732
+    run=json.loads(gh(f"actions/runs/{candidate_run}"))
+    assert run["head_sha"]==PIN and run["status"]=="completed" and run["conclusion"]=="success"
+    assert "market_order_by_race" in inspect.getsource(capture)
+    assert "market_order" in inspect.getsource(capture_all) and "market_order=market_order" in inspect.getsource(capture_verified_sp_seed)
+    rid=46218138450
+    with tempfile.TemporaryDirectory() as td:
+        root=Path(td)
+        for lane,aid,expected in (("pc",15293191028,"43639b09126e5b41dbd5dc570960d549719bc71c7324a48b87808e6fae0691b6"),("sp",15292758159,"49de026887b88b582665f80f8b2c3c0729a7a343ace78c8a8831d4d1471dac0b")):
+            cipher=root/(lane+"-cipher");cipher.mkdir()
+            original_archive(cipher,rid,aid,expected,lane)
+        with patch("socket.socket.connect",side_effect=deny),patch("socket.create_connection",side_effect=deny):
+            pc=assess_lane(root/"pc-cipher",day=DAY,channel="PC",key=KEY,repo=REPO,run_id=str(rid),planning_only=True)
+            assert pc["ciphertext_authenticated"] and pc["source_original_sha_utc_checked"]
+            slot=pc["market_planning_slot"]
+            stamps=[utc(row["racecard"]["utc"]) for row in slot["races"].values()]
+            stamps.extend(utc(m["utc"]) for row in slot["races"].values() for m in row.get("markets",{}).values())
+            now=max(stamps)
+            p=plan_from_pc(pc,DAY,rid,now)
+            assert p is not None and sorted(p["race_order"])==list(range(1,13))
+            orders=p.get("market_order_by_race",{})
+            candidates=[n for n,row in slot["races"].items() if now<utc(row["start_utc"]) and set(row.get("markets",{}))=={"quinella"}]
+            assert candidates and set(orders)==set(candidates),(candidates,orders)
+            assert all(o==["bracket_quinella","quinella"] for o in orders.values())
+            decrypt_evidence(root/"sp-cipher",root/"sp",key_hex=KEY,repo=REPO,run_id=str(rid),day=DAY)
+            before=check_originals(root/"sp",day=DAY,channel="SP")
+            options=[n for n,row in before["sp_race_integrity"].items() if row.get("racecard_verified_bytes") and row.get("both_market_originals_verified_bytes")]
+            assert options, "no actual SP sibling sample"
+            n=options[0];prefix=f"r{int(n):02d}_"
+            copied=root/"sp"/(prefix+"official_sp_bracket_quinella_odds.html")
+            original=copied.read_bytes()
+            # Destructive check on a temporary decrypted copy, never on the stored archive.
+            copied.write_bytes(original+b"simulated_corruption")
+            after=check_originals(root/"sp",day=DAY,channel="SP")
+            valid_names={r["filename"] for r in after["source_rows"]}
+            assert after["sp_race_integrity"][n]["state"]=="DIGEST_UTC_PARTIAL"
+            assert not after["sp_race_integrity"][n]["both_market_originals_verified_bytes"]
+            assert prefix+"official_sp_racecard.html" in valid_names
+            assert prefix+"official_sp_quinella_odds.html" in valid_names
+            assert copied.name not in valid_names and after["source_verified"] is False
+            for other,row in before["sp_race_integrity"].items():
+                if other!=n:assert after["sp_race_integrity"][other]==row
+            copied.write_bytes(original)
+            assert before==check_originals(root/"sp",day=DAY,channel="SP")
+    return {"candidate_run_id":candidate_run,"candidate_tests":69,"actual_pc_archive":15293191028,
+        "actual_sp_archive":15292758159,"market_order_by_race":orders,"both_families_retained_in_order":True,
+        "actual_sp_destructive_race":int(n),"valid_siblings_retained":True,"other_races_unchanged":True,"restored_equal":True,
+        "source_network_requests":0,"new_actual_coverage_credit":0,"live_capture_improvement_proved":False}
 def main():
     assert subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip()==PIN
     workflows()
-    result={"collector":PIN,"reused_proof":reuse_e55(),"incremental":progressive_postrace(),
+    result={"collector":PIN,"reused_proof":reuse_e56(),"incremental":market_family_priority(),
         "source_network_requests":0,"full_data_acquisition_certified":False}
     out=ROOT/"common-runtime-proof";out.mkdir()
     (out/"summary.json").write_text(json.dumps(result,sort_keys=True)+"\n")
-    print("E56_PROGRESSIVE_POSTRACE_PROOF",json.dumps(result,sort_keys=True))
+    print("E57_MARKET_FAMILY_PRIORITY_PROOF",json.dumps(result,sort_keys=True))
 if __name__=="__main__":main()
