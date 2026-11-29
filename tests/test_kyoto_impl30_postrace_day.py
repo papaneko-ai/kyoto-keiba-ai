@@ -58,3 +58,25 @@ class Tests(unittest.TestCase):
    self.assertFalse(out['settlement_authorized'])
    self.assertTrue(all((root/f'r{r:02d}_result.html').is_file() for r in range(1,13)))
    self.assertTrue((root/'payout_meeting.html').is_file())
+
+class UnrestrictedPostraceSources(unittest.TestCase):
+ def test_future_date_missing_roster_and_next_day_capture(self):
+  for day,stamp in [('20270104','2027-01-05T01:00:00Z'),('20261128','2026-11-28T09:00:00Z')]:
+   with tempfile.TemporaryDirectory() as tmp:
+    calls=[]
+    def fetch(method,url,token):
+     calls.append(token)
+     replace=lambda raw:raw.replace(b'20261128',day.encode()).replace(b'20260507',day[:4].encode()+b'0507')
+     if token=='pw01sli00/AF':raw=replace(RESULT_MENU)
+     elif token=='pw01hli00/03':raw=replace(PAYOUT_MENU)
+     elif 'srl' in token:raw=replace(MEETING)
+     elif 'hde' in token:raw=h('払戻金一覧')
+     else:raw=h('saved original even if result parsing is not possible')
+     return dict(raw=raw,captured_at_utc=stamp,requested_url=url,method=method,observed_action_token=token)
+    root=Path(tmp)/'new'
+    out=collect_day(root,day=day,seed_raw=SEED,seed_sha256=sha256(SEED).hexdigest(),registered={},fetch=fetch,clock=lambda:stamp,not_before_utc=day[:4]+'-'+day[4:6]+'-'+day[6:]+'T10:00:00Z')
+    self.assertEqual(len(calls),16)
+    self.assertTrue(all((root/f'r{n:02d}_result.html').is_file() for n in range(1,13)))
+    self.assertEqual(out['confirmed_final_races'],0)
+    self.assertFalse(out['settlement_authorized'])
+    self.assertTrue(all(q['captured_at_utc']==stamp for q in out['requests']))

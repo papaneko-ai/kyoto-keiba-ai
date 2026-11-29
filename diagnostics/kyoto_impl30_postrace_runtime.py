@@ -17,6 +17,8 @@ from diagnostics.kyoto_g03_to_g06_input_adapter import records_from_g03
 from diagnostics.kyoto_impl30_postrace_day import collect_day,observed_actions,MENU
 from diagnostics.jra_one_shot_market_capture import RequestPacer,NoRedirect
 from diagnostics.kyoto_nov29_public_forms import PC_HOME
+from diagnostics.kyoto_acquisition_context import valid_meeting_day,require_meeting_day
+from diagnostics.jra_market_integrity_gate import utc
 
 DAYS=('20261128','20261129')
 
@@ -83,10 +85,15 @@ def auxiliary_inputs(day,repo,key,*,api=None,download=None,monotonic=time.monoto
     except Exception as exc:errors.append({'error_class':type(exc).__name__})
     return found,seed,{'examined_runs':rows,'conflicting_races':sorted(conflicts),'errors':errors,'deadline_exhausted':monotonic()>=end}
 def recover_inputs(day,repo,key,*,include_coverage=False,allow_missing_seed=False,return_coverage_slots=False):
-    if day not in DAYS or not re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+',repo):raise ValueError('bad_day_or_repository')
-    workflow,file,_=WEEKENDS[day]
+    if not valid_meeting_day(day) or not re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+',repo):raise ValueError('bad_day_or_repository')
+    historical_workflow=WEEKENDS.get(day)
     roster={r:None for r in range(1,13)};starts={};seed=None;sources={};rejected=[];conflicts=set()
     try:
+        if historical_workflow is None:
+            # No archived legacy workflow mapping does not cancel acquisition.
+            # Use the independently observed public navigation route below.
+            raise LookupError('no_legacy_observer_index')
+        workflow,file,_=historical_workflow
         index=_gh(f'repos/{repo}/actions/workflows/{file}/runs?created={_date(day)}&per_page=100')
         runs=index['workflow_runs']
         if index['total_count']!=len(runs) or len(runs)>100 or len({r['id'] for r in runs})!=len(runs):raise ValueError('run_listing_incomplete')
@@ -132,7 +139,10 @@ def recover_inputs(day,repo,key,*,include_coverage=False,allow_missing_seed=Fals
         except Exception as exc:rejected.append({'run_id':rid,'error_class':type(exc).__name__})
     aux_proof={'attempted':False}
     if seed is None or len(starts)<12:
-        found,aux_seed,aux_proof=auxiliary_inputs(day,repo,key)
+        try:
+            found,aux_seed,aux_proof=auxiliary_inputs(day,repo,key)
+        except Exception as exc:
+            found,aux_seed,aux_proof={},None,{'errors':[{'error_class':type(exc).__name__}]}
         aux_proof['attempted']=True
         if seed is None:seed=aux_seed
         for race,item in found.items():
@@ -161,7 +171,8 @@ def recover_inputs(day,repo,key,*,include_coverage=False,allow_missing_seed=Fals
     return roster,starts,seed,proof
 
 def official_fetcher(day,*,clock=None,opener=None,pacer=None):
-    """Separate evening window. Global access refusal stops further HTTP."""
+    """Time-independent official source reader; retain refusal and pacing boundaries."""
+    require_meeting_day(day)
     clock=clock or (lambda:datetime.now(timezone.utc))
     client=opener or build_opener(NoRedirect(),HTTPCookieProcessor(CookieJar()))
     pacer=pacer or RequestPacer();refused=False;count=0;home_used=False
@@ -169,7 +180,7 @@ def official_fetcher(day,*,clock=None,opener=None,pacer=None):
         nonlocal refused,count,home_used
         if refused:raise ValueError('prior_access_refusal')
         now=clock()
-        if now.strftime('%Y%m%d')!=day or not 10<=now.hour<15:raise ValueError('outside_postrace_window')
+        utc(now.isoformat())
         u=urlsplit(url)
         home=(url==PC_HOME and method=='GET' and token is None and not home_used and count==0)
         if home:
@@ -182,7 +193,7 @@ def official_fetcher(day,*,clock=None,opener=None,pacer=None):
         if count>=16+int(home_used):raise ValueError('postrace_request_cap')
         pacer.before_request()
         now=clock()
-        if now.strftime('%Y%m%d')!=day or not 10<=now.hour<15:raise ValueError('outside_postrace_window')
+        utc(now.isoformat())
         if home:home_used=True
         count+=1
         req=Request(url,data=body,method=method,headers={'Accept':'text/html','User-Agent':'Mozilla/5.0','Content-Type':'application/x-www-form-urlencoded'})
@@ -203,28 +214,39 @@ def official_fetcher(day,*,clock=None,opener=None,pacer=None):
     return fetch
 
 def main():
-    p=argparse.ArgumentParser();p.add_argument('--day',choices=DAYS,required=True);p.add_argument('--out',type=Path,required=True);a=p.parse_args()
+    p=argparse.ArgumentParser();p.add_argument('--day',type=require_meeting_day,required=True);p.add_argument('--out',type=Path,required=True);a=p.parse_args()
     day=a.day;repo=os.environ['GITHUB_REPOSITORY'];rid=os.environ['GITHUB_RUN_ID'];key=os.environ['ARCHIVE_KEY']
     if os.environ.get('KYOTO_TARGET_DAY')!=day or os.environ.get('KYOTO_POSTRACE_HTTP_APPROVED')!='YES' or os.environ.get('GITHUB_EVENT_NAME') not in ('schedule','workflow_dispatch'):raise ValueError('live_postrace_not_authorized')
     now=datetime.now(timezone.utc)
-    if now.strftime('%Y%m%d')!=day or not 10<=now.hour<15 or not re.fullmatch(r'[a-fA-F0-9]{64}',key):raise ValueError('postrace_window_or_key_invalid')
+    if not re.fullmatch(r'[a-fA-F0-9]{64}',key):raise ValueError('postrace_archive_key_invalid')
     a.out.parent.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='kyoto_postrace_runtime_') as tmp:
         raw=Path(tmp)/'raw'
         try:
-            roster,starts,seed,proof=recover_inputs(day,repo,key,include_coverage=True,allow_missing_seed=True)
+            try:
+                roster,starts,seed,proof=recover_inputs(day,repo,key,include_coverage=True,allow_missing_seed=True)
+            except Exception as exc:
+                roster,starts,seed={n:None for n in range(1,13)},{},None
+                proof={'independent_input_recovery_error':type(exc).__name__}
             cutoff=datetime.fromisoformat(_date(day)+'T10:00:00+00:00')
             fetch=official_fetcher(day)
             # Nov28 failures may leave no pre-race seed; retain post-race source
             # independently without certifying missing registered rosters.
             # Sunday uses the actual public www origin verified by incident #141.
             seed_origin='https://jra.jp'
-            if seed is None or day=='20261129':
-                observed=fetch('GET',PC_HOME,None)
-                seed=observed['raw']
-                seed_origin='https://www.jra.go.jp'
-                proof['public_seed']={k:observed[k] for k in ('captured_at_utc','requested_url','method')}
-                proof['public_seed']['sha256']=sha256(seed).hexdigest()
+            # Public navigation works for any meeting; prefer it when
+            # archived menu evidence is absent. Do not discard a usable
+            # saved seed if the independent public-home attempt fails.
+            if seed is None or not all(any(a[0]==label for a in observed_actions(seed,p)) for p,label in MENU.values()):
+                try:
+                    observed=fetch('GET',PC_HOME,None)
+                    seed=observed['raw']
+                    seed_origin='https://www.jra.go.jp'
+                    proof['public_seed']={k:observed[k] for k in ('captured_at_utc','requested_url','method')}
+                    proof['public_seed']['sha256']=sha256(seed).hexdigest()
+                except Exception as exc:
+                    proof['public_seed_error']=type(exc).__name__
+                    if seed is None:raise
             report=collect_day(raw,day=day,seed_raw=seed,seed_sha256=sha256(seed).hexdigest(),
                 registered=roster,verified_starts=starts,fetch=fetch,seed_origin=seed_origin,
                 clock=lambda:datetime.now(timezone.utc).isoformat(),not_before_utc=cutoff.isoformat())

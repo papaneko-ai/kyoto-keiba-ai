@@ -164,4 +164,21 @@ class RuntimeTests(unittest.TestCase):
                 self.assertEqual({f.name for f in (root/'sealed').iterdir()},{'manifest.json','originals.tar.gz.aesgcm'})
                 (raw/'r13_result.html').write_bytes(b'bad')
                 with self.assertRaises(ValueError):encrypt_evidence(raw,root/'bad',key_hex=KEY,repo=REPO,run_id='103')
+    def test_future_or_delayed_capture_does_not_require_legacy_window(self):
+        from diagnostics.kyoto_nov29_public_forms import PC_HOME
+        for day,stamp in [('20270104','2027-01-05T01:00:00+00:00'),('20261128','2026-11-28T09:00:00+00:00')]:
+            opener=MagicMock();pacer=Mock()
+            response=opener.open.return_value.__enter__.return_value
+            response.geturl.return_value=PC_HOME;response.read.return_value=SEED
+            response.status=200;response.headers={'Content-Type':'text/html'}
+            fetch=official_fetcher(day,clock=lambda:datetime.fromisoformat(stamp),opener=opener,pacer=pacer)
+            self.assertEqual(fetch('GET',PC_HOME,None)['captured_at_utc'],stamp)
+            self.assertEqual(opener.open.call_count,1)
+    def test_missing_legacy_index_and_optional_aux_failure_leave_public_route_available(self):
+        with patch('diagnostics.kyoto_impl30_postrace_runtime._gh',side_effect=AssertionError('old workflow not configured')),patch('diagnostics.kyoto_impl30_postrace_runtime.auxiliary_inputs',side_effect=RuntimeError('optional history unavailable')):
+            roster,starts,seed,proof=recover_inputs('20270104',REPO,KEY,allow_missing_seed=True)
+        self.assertEqual(roster,{n:None for n in range(1,13)})
+        self.assertEqual(starts,{})
+        self.assertIsNone(seed)
+        self.assertEqual(proof['auxiliary_fallback']['errors'],[{'error_class':'RuntimeError'}])
 if __name__=='__main__':unittest.main()

@@ -52,4 +52,12 @@ class ReplayTests(unittest.TestCase):
                 result=replay_history(root,day=DAY,repo='papaneko-ai/kyoto-keiba-ai',key='a'*64,current_run='102',roster=roster,starts=starts)
             self.assertFalse(result['prior_artifact_index_complete'])
             self.assertEqual(result['races']['1']['state'],'SOURCE_REVISION_CHAIN')
+    def test_next_day_actual_result_replay_preserves_original_observation_time(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)/'later'
+            roster,starts,_=captured(root,stamp='2026-11-29T00:20:00Z',correction=True)
+            out=saved_observations(root,DAY,roster,starts)
+            self.assertEqual(out[1]['state'],'DUAL_PAGE_EXPLICIT_FINAL')
+            self.assertEqual(out[1]['result_utc'],'2026-11-29T00:20:00Z')
+            self.assertFalse(out[1]['settlement_authorized'])
 if __name__=='__main__':unittest.main()

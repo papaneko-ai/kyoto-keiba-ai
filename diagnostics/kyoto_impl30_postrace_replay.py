@@ -29,7 +29,9 @@ def saved_observations(root,day,roster,starts):
     def bound(name,parent,path,origin):
         meta=by_name[name];raw=read(name)
         if len(raw)!=meta['bytes'] or sha256(raw).hexdigest()!=meta['sha256']:raise FinalEvidenceRejected('original_sha_mismatch')
-        if _utc(meta['captured_at_utc']).strftime('%Y%m%d')!=day:raise FinalEvidenceRejected('wrong_capture_day')
+        # Capture time is not race identity. Actual result and payout
+        # chronology is independently verified by reconcile against start.
+        _utc(meta['captured_at_utc'])
         matches=[x for x in observed_actions(parent,path,origin=origin) if (x[1],x[2],x[3])==(meta['action_token'],meta['method'],meta['source_url'])]
         if len(matches)!=1:raise FinalEvidenceRejected('observed_action_not_bound')
         return raw,meta

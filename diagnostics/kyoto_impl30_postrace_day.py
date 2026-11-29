@@ -13,6 +13,7 @@ from bs4 import BeautifulSoup
 from diagnostics.parse_jra_result_roster import extract_result_roster
 from diagnostics.kyoto_p6_real_historical_final_payout_reaudit import _payout
 from diagnostics.jra_market_integrity_gate import utc
+from diagnostics.kyoto_acquisition_context import valid_meeting_day
 
 MENU={'results':('/JRADB/accessS.html','レース結果'),'payout':('/JRADB/accessH.html','払戻金')}
 HOST='https://jra.jp'
@@ -72,22 +73,28 @@ def collect_day(root,*,day,seed_raw,seed_sha256,registered,fetch,clock,not_befor
     observed_action_token}; the transport must enforce same-origin/no redirect.
     No fabricated URL, no settlement, no authentication claim from hash alone.
     """
-    if day not in ('20261128','20261129') or set(registered)!=set(range(1,13)):raise PostraceRejected('day_or_roster_contract')
+    if not valid_meeting_day(day):raise PostraceRejected('invalid_meeting_day')
+    # A roster is supporting evidence, not a prerequisite for downloading
+    # independently observed result and payout pages.
+    registered=registered if isinstance(registered,dict) else {}
+    registered={n:registered.get(n) for n in range(1,13)}
     if seed_origin not in (HOST,'https://www.jra.go.jp'):raise PostraceRejected('unapproved_seed_origin')
     if sha256(seed_raw).hexdigest()!=seed_sha256:raise PostraceRejected('seed_hash_mismatch')
     now=utc(clock());cutoff=utc(not_before_utc)
-    # This entry point is for a separate evening observation, not live pre-race.
-    if now<cutoff or now.strftime('%Y%m%d')!=day or cutoff.strftime('%Y%m%d')!=day or cutoff.hour<10:raise PostraceRejected('postrace_window_not_proven')
+    # The old scheduled observation time is descriptive only. Reconciliation
+    # independently proves the result/payout stamps against the actual start.
+    # No morning, next-day or research acquisition veto.
     root=Path(root)
     if root.exists() or root.is_symlink() or not root.parent.is_dir():raise PostraceRejected('fresh_root_required')
-    root.mkdir();report={'schema':'kyoto_impl30_postrace_day.v1','day':day,'seed_sha256':seed_sha256,'seed_origin':seed_origin,'requests':[],'races':{},'source_only':True,'settlement_authorized':False}
+    root.mkdir();report={'schema':'kyoto_impl30_postrace_day.v1','day':day,'seed_sha256':seed_sha256,'seed_origin':seed_origin,'requests':[],'races':{},'source_only':True,'settlement_authorized':False,'requested_observation_cutoff_utc':cutoff.isoformat(),'collection_started_utc':now.isoformat()}
     def save(name,action):
         label,token,method,url=action
         response=fetch(method,url,token)
         raw=response['raw'];stamp=response['captured_at_utc']
-        if type(raw) is not bytes or not 0<len(raw)<=LIMIT or response['requested_url']!=url or response['method']!=method or response['observed_action_token']!=token or utc(stamp)<cutoff or utc(stamp).strftime('%Y%m%d')!=day:raise PostraceRejected('transport_evidence_mismatch')
+        if type(raw) is not bytes or not 0<len(raw)<=LIMIT or response['requested_url']!=url or response['method']!=method or response['observed_action_token']!=token:raise PostraceRejected('transport_evidence_mismatch')
+        observed=utc(stamp)
         with (root/name).open('xb') as f:f.write(raw)
-        report['requests'].append({'file':name,'sha256':sha256(raw).hexdigest(),'bytes':len(raw),'captured_at_utc':stamp,'source_url':url,'method':method,'action_token':token})
+        report['requests'].append({'file':name,'sha256':sha256(raw).hexdigest(),'bytes':len(raw),'captured_at_utc':stamp,'source_url':url,'method':method,'action_token':token,'observation_relative_to_requested_cutoff':'BEFORE' if observed<cutoff else 'AT_OR_AFTER'})
         return raw,url
     result_meeting=None
     payout_meeting=None
