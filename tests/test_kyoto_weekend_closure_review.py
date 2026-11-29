@@ -524,12 +524,41 @@ class DayItemRepairTests(unittest.TestCase):
   self.assertFalse(any(r["race"]==1 and r["family"]=="quinella" for r in rows))
   self.assertEqual(result["route_evidence"]["bracket_quinella"][0]["runs"][0]["artifact_ids"],[9])
   self.assertEqual(result["route_evidence"]["bracket_quinella"][1]["runs"][0]["artifact_ids"],[10])
+  self.assertEqual(result["route_evidence"]["bracket_quinella"][2]["workflow"],"auxiliary-refresh.yml")
   self.assertEqual(result,build(self.report(assess(DAY,d,[1]))))
   slot={"day":DAY,"schema":"kyoto_incident_item_replay.v1","run_id":7,"cells":[{"race":1,"family":f,"state":"NOT_INDEPENDENTLY_ESTABLISHED_IN_THIS_ARCHIVE"} for f in MARKETS]}
   comparison=compare_slot(result,slot)
   self.assertEqual(comparison["compensated"],1)
   self.assertEqual(comparison["remaining"],1)
   self.assertFalse(comparison["full_acquisition_certified"])
+ def test_cancellation_and_market_exemptions_share_slot_semantics(self):
+  from diagnostics.kyoto_day_item_repair_worklist import build,compare_slot
+  d=data();r=d["races"]["1"];card=r["racecard"]
+  for f in ("body_weight_kg","body_weight_change_kg"):r["horses"]["1"][f]={}
+  e={"state":"CANCELLATION_STATUS_FROM_REPLAYED_CARD","day":DAY,"run_id":card["run_id"],"sha256":card["sha256"],"utc":card["utc"],"roster_digest":r["roster_digest"],"named_roster_digest":r["named_roster_digest"],"start_utc":r["start_utc"],"registered_horse_count":2,"cancelled_horses":[1]}
+  cr={"schema":"kyoto_independent_cancellation_review.v1","day":DAY,"races":{"1":e}}
+  r["markets"].pop("bracket_quinella")
+  c=coverage_gaps(DAY,d,[1,2],workouts(d),[3],cr)
+  # Existing official non-sale adapter supplies authenticated PDF observations.
+  row=c["races"][0];fields=("bracket_quinella","paired_market_same_slot")
+  for f in fields:
+   self.assertTrue(any(m["family"]==f for m in row["missing"]))
+   c["counts"][f]["expected"]-=1
+  row["missing"]=[m for m in row["missing"] if m["family"] not in fields]
+  row["market_not_applicable"]=[{"family":f,"reason":"OFFICIAL_NONSALE_EXPLICIT_BOTH_SECTIONS","evidence":[{"state":"NONSALE","run_id":19}]} for f in fields]
+  report=self.report(c);before=copy.deepcopy(report)
+  result=build(report)
+  self.assertEqual(report,before)
+  self.assertEqual(len(result["applicability_rows"]),4)
+  self.assertTrue(all(x["numeric_credit"] is False and x["value"] is None for x in result["applicability_rows"]))
+  def cell(f,h=None):
+   return {"race":1,"family":f,**({"horse":h} if h else {}),"state":"NOT_INDEPENDENTLY_ESTABLISHED_IN_THIS_ARCHIVE"}
+  slot={"day":DAY,"schema":"kyoto_incident_item_replay.v1","run_id":7,"cells":[cell("body_weight_kg","1"),cell("body_weight_change_kg","1"),cell("bracket_quinella"),cell("paired_market_same_slot"),cell("quinella"),cell("profile","1")]}
+  comparison=compare_slot(result,slot)
+  self.assertEqual((comparison["not_applicable"],comparison["compensated"],comparison["remaining"]),(4,2,0))
+  self.assertEqual(result,build(report))
+  bad=copy.deepcopy(report);bad["coverage"]["races"][0]["weight_not_applicable"][0]["evidence"]["sha256"]="f"*64
+  with self.assertRaisesRegex(ValueError,"cancellation_applicability_card_binding"):build(bad)
  def test_unknown_denominator_and_not_due_postrace_not_failure(self):
   from diagnostics.kyoto_day_item_repair_worklist import build
   d=data();d["races"]["1"]={"state":"ROSTER_OR_START_UNPROVED"}
