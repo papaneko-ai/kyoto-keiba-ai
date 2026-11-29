@@ -13,7 +13,7 @@ from diagnostics.kyoto_meeting_handoff import gather
 from diagnostics.kyoto_impl30_nextday_adaptation import make,accept
 
 REPO=os.environ["GITHUB_REPOSITORY"];KEY=os.environ["ARCHIVE_KEY"];ROOT=Path(os.environ["GITHUB_WORKSPACE"])
-DAY="20261129";PIN="b4b39adbc895f4c243cb66d7c5171a4e74372fe2"
+DAY="20261129";PIN="0bd19efb2a7c90fe114bdd56df2bbcccf718aab7"
 PROOF_ID=15305015008
 PROOF_DIGEST="5bbbc0e6cb88036f3b746cd8240c937fbf64ff833c9675fd1dff086c544a61d0"
 def sha(b):return hashlib.sha256(b).hexdigest()
@@ -737,199 +737,72 @@ def archive_reuse():
         "legacy_report_exact_recomputed":True,"independent_sp_roster_observations_preserved":count,
         "source_network_requests":0,"new_actual_coverage_credit":0,"live_capture_improvement_proved":False}
 
-def reuse_e58():
-    aid=15334385123;rid=46320815450
-    expected="97238f51061d8b84f72b4d69ec324912e8ca5c557f0465c170a49476407c3752"
-    approved="0dd0a9002c8fd327cb070379157cdc996d20696f"
+def reused_semantic_proof():
+    rid=46322890747;aid=15335056640;head="fa1009b9e7bdf1990fd0317301f59e0cc9cb8e1f"
+    expected="f6f65bf8bb665ede61b4fdf160f86235ede5825a34f630a2624a9d63a7d17855"
     run=json.loads(gh(f"actions/runs/{rid}"))
-    assert run["head_sha"]==approved and run["status"]=="completed" and run["conclusion"]=="success"
+    assert run["head_sha"]==head and run["status"]=="completed" and run["conclusion"]=="success"
     meta=json.loads(gh(f"actions/artifacts/{aid}"));blob=gh(f"actions/artifacts/{aid}/zip")
     assert meta["workflow_run"]["id"]==rid and meta["digest"]=="sha256:"+expected and sha(blob)==expected
     with zipfile.ZipFile(io.BytesIO(blob)) as z:
         assert z.namelist()==["summary.json"];prior=json.loads(z.read("summary.json"))
-    assert prior["collector"]=="ac4141e20da8ff127399d811c2d04a9618a69c12" and prior["source_network_requests"]==0
-    assert prior["incremental"]["union_profile_candidates"]==151
-    assert prior["incremental"]["legacy_report_exact_recomputed"] is True
-    return {"run_id":rid,"artifact_id":aid,"archive_sha256":expected,"approved_head":approved,"scope":"REUSED_APPROVED_INTEGRATED_PROOF"}
+    assert prior["collector"]=="b4b39adbc895f4c243cb66d7c5171a4e74372fe2" and prior["source_network_requests"]==0
+    assert prior["incremental"]["numeric_counts"]=={"body_weight_kg":72,"body_weight_change_kg":45}
+    assert len(prior["incremental"]["first_start_evidence"])==27
+    return prior,{"run_id":rid,"artifact_id":aid,"archive_sha256":expected,"head":head}
 
-def weight_hybrid():
-    import copy
-    from diagnostics.kyoto_nov15_encrypted_evidence import decrypt_evidence
-    from diagnostics.kyoto_impl30_day_coverage import extract_slot,combine
-    from diagnostics.kyoto_weekend_postflight import check_originals
-    from diagnostics.kyoto_impl31_sp_saved_roster_audit import assess_checked
-    from diagnostics.kyoto_impl39_sp_market_union import assess,context
-    from diagnostics.kyoto_sp_body_weight import decode
-    from bs4 import BeautifulSoup
-    candidate_run=46321934354
-    run=json.loads(gh(f"actions/runs/{candidate_run}"))
+def semantic_connection(prior):
+    from diagnostics.kyoto_semantic_weight_replay import get_archive
+    # Only verify the newly connected generic handoff, not the four-slot
+    # historical semantic study or the already verified domain rules.
+    run=json.loads(gh("actions/runs/46324076599"))
     assert run["head_sha"]==PIN and run["status"]=="completed" and run["conclusion"]=="success"
-    rid=46218138450
-    with tempfile.TemporaryDirectory() as td:
-        root=Path(td)
-        for lane,aid,expected in (("pc",15293191028,"43639b09126e5b41dbd5dc570960d549719bc71c7324a48b87808e6fae0691b6"),("sp",15292758159,"49de026887b88b582665f80f8b2c3c0729a7a343ace78c8a8831d4d1471dac0b")):
-            cipher=root/(lane+"-cipher");cipher.mkdir()
-            original_archive(cipher,rid,aid,expected,lane)
-            decrypt_evidence(cipher,root/lane,key_hex=KEY,repo=REPO,run_id=str(rid),day=DAY)
-        with patch("socket.socket.connect",side_effect=deny),patch("socket.create_connection",side_effect=deny):
-            pc=extract_slot(root/"pc",DAY,rid)
-            post=check_originals(root/"sp",day=DAY,channel="SP")
-            rosters=assess_checked(root/"sp",DAY,post)
-            sp=assess(root/"sp",DAY,rid,post,rosters,context([pc],DAY))
-            control=copy.deepcopy(sp)
-            for row in control["races"].values():
-                row.pop("horse_weights",None);row.pop("sp_weight_card",None)
-            before=combine(DAY,[pc],sp_slots=[control])
-            after=combine(DAY,[pc],sp_slots=[sp])
-            fields=("body_weight_kg","body_weight_change_kg")
-            observed={f:sum(f in v for row in sp["races"].values() for v in row.get("horse_weights",{}).values()) for f in fields}
-            assert all(after["totals"][f]>=before["totals"][f] for f in fields)
-            assert all(after["totals"][f]==before["totals"][f] for f in before["totals"] if f not in fields)
-            assert after==combine(DAY,[pc],sp_slots=[sp])
-            if not observed["body_weight_kg"]:
-                # Publish only structural roles, never source values/names/URLs.
-                structure=[]
-                for p in sorted((root/"sp").glob("r*_official_sp_racecard.html")):
-                    table=BeautifulSoup(decode(p.read_bytes()),"html.parser").find("table")
-                    if table is None:continue
-                    header=[c.get_text(" ",strip=True) for tr in table.find_all("tr") for c in tr.find_all("th",recursive=False) if "馬体重" in c.get_text(" ",strip=True)]
-                    row=next((tr for tr in table.find_all("tr") if tr.select_one("td.uban")),None)
-                    structure.append({"race":p.name[:3],"weight_headers":header,
-                       "row_cells":[{"class":c.get("class",[]),"child_classes":[x.get("class",[]) for x in c.find_all(["div","span","p"],recursive=True) if x.get("class")][:20]} for c in row.find_all("td",recursive=False)] if row else []})
-                print("E59_STRUCTURE_ONLY",json.dumps(structure[:2],ensure_ascii=False))
-                # Identify format without publishing horse names, weights, or odds.
-                import re
-                from collections import Counter
-                from diagnostics.kyoto_sp_body_weight import norm
-                shapes=Counter()
-                for p in sorted((root/"sp").glob("r*_official_sp_racecard.html")):
-                    soup=BeautifulSoup(decode(p.read_bytes()),"html.parser")
-                    for node in soup.select("td.uma .batai"):
-                        t=norm(node.get_text(" ",strip=True))
-                        shape=re.sub(r"[0-9]","D",t)
-                        shape=re.sub(r"[^DkgKG牡牝せんセン騸セ鹿黒青栗栃芦白毛初出走未発表増減不明取消除外/()+\- :：.]","?",shape)
-                        shapes[shape[:100]]+=1
-                print("E59_WEIGHT_FORMAT_SHAPES",json.dumps(shapes.most_common(12),ensure_ascii=False))
-            assert observed["body_weight_kg"]>0, "actual SP body weight parser not yet established"
-            evidence={f:sum(v[f].get("channel")=="SP" and v[f]["state"]=="SOURCE_VERIFIED" for row in after["races"].values() for v in row["horses"].values()) for f in fields}
-    return {"candidate_run_id":candidate_run,"candidate_tests":53,
-        "pc_archive":15293191028,"sp_archive":15292758159,"actual_sp_observed":observed,"selected_sp_proofs":evidence,
-        "before":{f:before["totals"][f] for f in fields},"after":{f:after["totals"][f] for f in fields},
-        "source_network_requests":0,"new_live_acquisition_proved":False}
-
-def reuse_e59_inventory():
-    """Use the exact successful numeric/format proofs, not another inventory study."""
-    refs=[(46322005864,15334437001,"b5202bd8defe1fd9728d918865fae1c820dbe60f","5510d9c1c5bf57c298a08fdec028f90ca3c98ca88995ca13654b2476fea977f3"),
-          (46322211650,15334029348,"698bc43dc40538a6c27eed3348ec8872e55c1b45","ff4203d619b0519ffa0ddd024dde50c04632d24aa4151e688899a37410215e1b")]
-    receipts=[]
-    for rid,aid,head,expected in refs:
-        run=json.loads(gh(f"actions/runs/{rid}"))
-        assert run["head_sha"]==head and run["status"]=="completed" and run["conclusion"]=="success"
-        meta=json.loads(gh(f"actions/artifacts/{aid}"));blob=gh(f"actions/artifacts/{aid}/zip")
-        assert meta["workflow_run"]["id"]==rid and meta["digest"]=="sha256:"+expected and sha(blob)==expected
-        with zipfile.ZipFile(io.BytesIO(blob)) as z:
-            assert z.namelist()==["summary.json"];prior=json.loads(z.read("summary.json"))
-        assert prior["collector"]=="7933d15d583f3f830481c6b9418f957c6384789d" and prior["source_network_requests"]==0 and prior["full_data_acquisition_certified"] is False
-        receipts.append({"run_id":rid,"artifact_id":aid,"head":head,"archive_sha256":expected})
-    assert prior["errors"]==[] and len(prior["per_slot"])==4
-    assert prior["union"]["after"]=={"body_weight_kg":72,"body_weight_change_kg":45}
-    return receipts,prior
-
-def semantic_weight_hybrid(prior):
-    """Reopen only the affected historical cards and bind each explicit initial start."""
-    import copy,re,unicodedata
-    from bs4 import BeautifulSoup
-    from diagnostics.kyoto_nov15_encrypted_evidence import decrypt_evidence
-    from diagnostics.kyoto_impl30_day_coverage import extract_slot,combine,digest
-    from diagnostics.kyoto_weekend_postflight import check_originals
-    from diagnostics.kyoto_impl31_sp_saved_roster_audit import assess_checked
-    from diagnostics.kyoto_impl39_sp_market_union import assess,context
-    from diagnostics.kyoto_sp_body_weight import decode
-    candidate_run=46322717609
-    run=json.loads(gh(f"actions/runs/{candidate_run}"))
-    assert run["head_sha"]==PIN and run["status"]=="completed" and run["conclusion"]=="success"
-    refs={
-      46205662799:{"pc":(15288175085,"43b70abc77543b28eeecfb67758b314db92dd123930e744783647afb6997954f"),"sp":(15288085488,"df34b15f1272f0b1ab5fd37daabab2c01fc73919fe4be87ec67d6912fc7ef3d7")},
-      46210472820:{"pc":(15289746344,"732f0e641fccf6e7ecbe2a82639f1ee090f793177aaaa0220c36c51eb6d3e68e"),"sp":(15290036042,"a146cf3faa6da8e19648f4cda974e464673c2aadf721362a27dbf25a7864576f")},
-      46214697481:{"pc":(15291810468,"1b70ef59db7de90258ae4636dcfbf3feeac71eb9a5425b5a66f25f5c949ad04d"),"sp":(15291820664,"557ab0d494da8d3a88a8ee804cd804b4294f81483d59cfed8bf6845ff1a26763")},
-      46218138450:{"pc":(15293191028,"43639b09126e5b41dbd5dc570960d549719bc71c7324a48b87808e6fae0691b6"),"sp":(15292758159,"49de026887b88b582665f80f8b2c3c0729a7a343ace78c8a8831d4d1471dac0b")}}
-    paths={};pcs=[];sps=[]
-    with tempfile.TemporaryDirectory() as td:
-        root=Path(td)
-        for rid,lanes in refs.items():
-            for lane,(aid,expected) in lanes.items():
-                cipher=root/f"{rid}-{lane}-cipher";cipher.mkdir()
-                original_archive(cipher,rid,aid,expected,lane)
-                raw=root/f"{rid}-{lane}"
-                decrypt_evidence(cipher,raw,key_hex=KEY,repo=REPO,run_id=str(rid),day=DAY)
-                paths[rid,lane]=raw
-        with patch("socket.socket.connect",side_effect=deny),patch("socket.create_connection",side_effect=deny):
-            for rid in refs:
-                pc=extract_slot(paths[rid,"pc"],DAY,rid);pcs.append(pc)
-                raw=paths[rid,"sp"];post=check_originals(raw,day=DAY,channel="SP")
-                rosters=assess_checked(raw,DAY,post)
-                sps.append(assess(raw,DAY,rid,post,rosters,context([pc],DAY)))
-            control_pc=copy.deepcopy(pcs);control_sp=copy.deepcopy(sps)
-            for slot in control_pc:
-                for row in slot["races"].values():
-                    for horse in row["horses"].values():horse.pop("weight_change_first_start",None)
-            for slot in control_sp:
-                for row in slot["races"].values():
-                    for horse in row.get("horse_weights",{}).values():horse.pop("weight_change_first_start",None)
-            before=combine(DAY,control_pc,sp_slots=control_sp)
-            after=combine(DAY,pcs,sp_slots=sps)
-            assert before["totals"]==after["totals"] and after==combine(DAY,pcs,sp_slots=sps)
-            assert all(after["totals"][f]>=n for f,n in prior["union"]["after"].items())
-            evidence=[];by_lane={"pc":0,"sp":0}
-            for race,row in after["races"].items():
-                for h,horse in row["horses"].items():
-                    delta=horse["body_weight_change_kg"];mass=horse["body_weight_kg"]
-                    old=before["races"][race]["horses"][h]
-                    assert all(horse[f]==old[f] for f in horse if f!="body_weight_change_kg")
-                    if delta["state"]!="VERIFIED_NOT_APPLICABLE":
-                        assert delta==old["body_weight_change_kg"];continue
-                    assert old["body_weight_change_kg"]["state"]=="MISSING"
-                    assert delta["reason"]=="OFFICIAL_FIRST_START" and delta["numeric_credit"] is False and delta["value"] is None
-                    ev=delta["evidence"]
-                    assert all(ev[k]==mass[k] for k in ("sha256","utc","value_digest","run_id"))
-                    assert mass["state"]=="SOURCE_VERIFIED"
-                    rid=int(ev["run_id"]);lane="sp" if ev.get("channel")=="SP" else "pc"
-                    name=f"r{int(race):02d}_official_sp_racecard.html" if lane=="sp" else f"g03_official_racecard_{int(race):02d}.html"
-                    raw=(paths[rid,lane]/name).read_bytes()
-                    assert sha(raw)==ev["sha256"]
-                    soup=BeautifulSoup(decode(raw),"html.parser")
-                    # Independent check of the exact printed initial-start marker.
-                    # Never use names or historical text in the public proof.
-                    candidates=[]
-                    for tr in soup.select("tr"):
-                        num=tr.select_one("td.uban" if lane=="sp" else "td.num")
-                        if num is None or num.get_text(" ",strip=True)!=h:continue
-                        if lane=="sp":
-                            cells=tr.select("td.uma .batai")
-                            cells=[c for c in cells if c.find_parent("tr") is tr and not any(set(p.get("class",[]))&{"past","past_race","record","record_unit","kako","kakoBtn","jockey","kinryo"} for p in c.parents if p is not tr)]
-                        else:
-                            cells=tr.select("td.horse > div.result_line > div.cell.weight,td.bodyweight,td.body-weight,td.batai,td.horse-weight")
-                        for cell in cells:
-                            label=unicodedata.normalize("NFKC",cell.get_text(" ",strip=True))
-                            m=re.fullmatch(r"([3-6][0-9]{2})\s*(?:kg)?\s*\(\s*初出走\s*\)",label)
-                            if m and digest(int(m[1]))==mass["value_digest"]:candidates.append(label)
-                    assert len(candidates)==1,(race,h,lane,"exact_initial_start_marker")
-                    assert f"horse_{h}:body_weight_change_kg:MISSING" not in row["missing"]
-                    assert f"horse_{h}:body_weight_change_kg:MISSING" in before["races"][race]["missing"]
-                    evidence.append({"race":int(race),"horse_number":int(h),"run_id":rid,"artifact_id":refs[rid][lane][0],"source_sha256":ev["sha256"],"utc":ev["utc"]})
-                    by_lane[lane]+=1
-            assert evidence,"no independently bound first start"
-    return {"candidate_run_id":candidate_run,"candidate_tests":55,"numeric_counts":{f:after["totals"][f] for f in prior["union"]["after"]},
-        "first_start_verified_not_applicable":len(evidence),"first_start_by_lane":by_lane,"first_start_evidence":evidence,
-        "numeric_counters_unchanged_by_applicability":True,"source_network_requests":0,"new_live_acquisition_proved":False}
+    rid=46210472820
+    meta=json.loads(gh(f"actions/runs/{rid}"))
+    refs={"pc":(15289746344,"732f0e641fccf6e7ecbe2a82639f1ee090f793177aaaa0220c36c51eb6d3e68e"),
+          "sp":(15290036042,"a146cf3faa6da8e19648f4cda974e464673c2aadf721362a27dbf25a7864576f")}
+    artifacts=[]
+    for lane,(aid,expected) in refs.items():
+        a=json.loads(gh(f"actions/artifacts/{aid}"))
+        assert a["workflow_run"]["id"]==rid and a["digest"]=="sha256:"+expected and a["name"]==f"kyoto-{lane}-{rid}-{DAY}"
+        artifacts.append(a)
+    def api(path):
+        if "/actions/artifacts?" in path:return {"total_count":len(artifacts),"artifacts":artifacts}
+        if path.endswith(f"/actions/runs/{rid}"):return meta
+        raise ValueError("unexpected scope")
+    calls=[]
+    def read(day,r,lane,aid,folder,key):
+        calls.append((r,lane,aid))
+        raw,digest=get_archive(day,r,lane,aid,folder,key,limit=45)
+        assert digest==refs[lane][1]
+        return raw,digest
+    def no_fallback(*args):raise AssertionError("archive fallback unexpected")
+    with patch("socket.socket.connect",side_effect=deny),patch("socket.create_connection",side_effect=deny):
+        report=gather(DAY,repo=REPO,key=KEY,api=api,download=no_fallback,read_archive=read)
+    assert len(calls)==2 and {x[1] for x in calls}=={"pc","sp"}
+    assert not report["archive_errors"],report["archive_errors"]
+    sem=report["weight_semantic_union"]
+    assert sem["schema"]=="kyoto_meeting_weight_semantic_adapter.v1",sem
+    assert sem["source_http_requests"]==0 and not sem["full_acquisition_certified"]
+    first=sem["semantic_weight_replay"]["first_start_rows"]
+    observed={(x["race"],int(x["horse"])) for x in first}
+    expected={(x["race"],x["horse_number"]) for x in prior["incremental"]["first_start_evidence"] if x["run_id"]==rid}
+    assert expected and expected<=observed,(sorted(expected),sorted(observed),sem["semantic_weight_replay"]["replay_errors"])
+    for x in first:
+        assert x["numeric_credit"] is False and x["interpretation"]=="VERIFIED_NOT_APPLICABLE"
+        assert x["evidence"]["artifact_id"] in {v[0] for v in refs.values()}
+    return {"candidate_run_id":46324076599,"candidate_connection_tests":7,"sample_run_id":rid,
+        "sample_archive_ids":[v[0] for v in refs.values()],"prior_sample_first_starts":len(expected),
+        "connected_sample_first_starts":len(observed),"archive_reads":len(calls),"source_network_requests":0,
+        "new_actual_coverage_credit":0,"full_acquisition_certified":False}
 
 def main():
     assert subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip()==PIN
     workflows()
-    receipts,prior=reuse_e59_inventory()
-    result={"collector":PIN,"reused_weight_proofs":receipts,"incremental":semantic_weight_hybrid(prior),
+    prior,receipt=reused_semantic_proof()
+    result={"collector":PIN,"reused_semantic_proof":receipt,"incremental":semantic_connection(prior),
         "source_network_requests":0,"full_data_acquisition_certified":False}
     out=ROOT/"common-runtime-proof";out.mkdir()
     (out/"summary.json").write_text(json.dumps(result,sort_keys=True)+"\n")
-    print("E59_FIRST_START_SEMANTIC_PROOF",json.dumps(result,sort_keys=True))
+    print("SEMANTIC_REUSE_CONNECTION_PROOF",json.dumps(result,sort_keys=True))
 if __name__=="__main__":main()
