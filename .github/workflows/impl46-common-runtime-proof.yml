@@ -5,6 +5,7 @@ on:
     paths:
       - '.github/workflows/kyoto-meeting-condition-source.yml'
       - '.github/workflows/kyoto-meeting-final-odds.yml'
+      - '.github/workflows/kyoto-meeting-workout.yml'
       - '.github/workflows/kyoto-meeting-source.yml'
       - '.github/workflows/kyoto-meeting-handoff.yml'
       - '.github/workflows/impl46-common-runtime-proof.yml'
@@ -32,7 +33,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: 'ccd5ed37b11ddabb8bba1ef3c103a3dfeb91bcb5'
+          ref: '9cbd768ef9acbb70dfbcb9b970eecd5da4cc0709'
           path: verified-collector
           persist-credentials: false
       - uses: actions/setup-python@v5

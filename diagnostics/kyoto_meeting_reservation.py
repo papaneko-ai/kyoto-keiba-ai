@@ -24,7 +24,8 @@ SOURCE = "kyoto-meeting-source.yml"
 HANDOFF = "kyoto-meeting-handoff.yml"
 CONDITION = "kyoto-meeting-condition-source.yml"
 FINAL = "kyoto-meeting-final-odds.yml"
-PHASES = {"daytime", "PC", "SP", "auxiliary", "postrace", "handoff", "condition", "final-odds"}
+WORKOUT = "kyoto-meeting-workout.yml"
+PHASES = {"daytime", "PC", "SP", "auxiliary", "postrace", "handoff", "condition", "final-odds", "workout"}
 # These are acquisition opportunities inherited from the Nov29 operating
 # schedule, not a date allowlist or a cutoff for any source/research command.
 SLOTS = {
@@ -34,6 +35,7 @@ SLOTS = {
     "30 5 * * *": "auxiliary", "30 6 * * *": "auxiliary",
     "0 10 * * *": "postrace", "0 12 * * *": "handoff",
     "0 13 * * *": "postrace",
+    "30 11 * * *": "workout", "30 22 * * *": "workout",
 }
 VENUES = "札幌|函館|福島|新潟|中山|東京|中京|京都|阪神|小倉"
 RUN_TITLE = re.compile(r"kyoto-meeting:([0-9]{8}):(daytime|PC|SP|auxiliary|postrace)(?::([A-Za-z0-9_-]{1,64}))?")
@@ -62,7 +64,10 @@ def scheduled_reservation(cron, observed_utc):
     nominal=now.replace(hour=int(h), minute=int(m),second=0,microsecond=0)
     if nominal>now:
         nominal-=timedelta(days=1)
-    day=nominal.astimezone(JST).strftime("%Y%m%d")
+    # 20:30 JST on the preceding evening and 07:30 JST on race day.
+    # Resolve the intended meeting, even if native delivery crosses midnight.
+    target=nominal.astimezone(JST)+(timedelta(days=1) if cron=="30 11 * * *" else timedelta())
+    day=target.strftime("%Y%m%d")
     return reservation(day,SLOTS[cron],f"utc-{int(h):02d}{int(m):02d}")
 
 def calendar_url(day):
@@ -144,9 +149,11 @@ def trusted_source_handoff(event, repo):
         m=re.fullmatch(r"kyoto-final-odds:([0-9]{8})(?::[A-Za-z0-9_-]{1,64})?",title)
         return reservation(m.group(1),"handoff",f"final-{rid}") if m and type(rid) is int and rid>0 else None
     m=RUN_TITLE.fullmatch(title)
-    if not m or m.group(2)!="postrace" or type(rid) is not int or rid<=0:
+    if not m or type(rid) is not int or rid<=0:
         return None
-    return reservation(m.group(1),"handoff",f"source-{rid}")
+    # The prior successful operating pattern launched independent workout
+    # collection after core/aux completion, including partial/failed runs.
+    return reservation(m.group(1),"handoff" if m.group(2)=="postrace" else "workout",f"source-{rid}")
 
 def request_target(request):
     day,phase,slot=(request[k] for k in ("race_day","phase","slot_id"))
@@ -156,6 +163,8 @@ def request_target(request):
     if phase=="final-odds":
         parent=slot[7:] if re.fullmatch(r"source-[1-9][0-9]*",slot) else "0"
         return FINAL,{"race_day":day,"slot_id":slot,"parent_run":parent},f"kyoto-final-odds:{day}:{slot}"
+    if phase=="workout":
+        return WORKOUT,{"race_day":day,"slot_id":slot},f"kyoto-workout:{day}:{slot}"
     if phase=="condition":
         return CONDITION,{"race_day":day,"slot_id":slot},f"kyoto-condition:{day}:{slot}"
     return SOURCE,{"race_day":day,"phase":phase,"slot_id":slot},f"kyoto-meeting:{day}:{phase}:{slot}"
