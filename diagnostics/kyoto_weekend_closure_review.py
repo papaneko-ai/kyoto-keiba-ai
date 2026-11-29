@@ -369,19 +369,21 @@ def review_cancellations(day,metadata,coverage,key):
 def coverage_gaps(day,coverage,allowed_run_ids,workout_review=None,allowed_workout_run_ids=(),cancellation_review=None,allowed_sp_market_run_ids=(),verified_sp_roster_slots=()):
     # Only the exact, independently reopened SP card may establish its own
     # denominator. An SP market-run ID alone is not permission for any roster.
+    def mapping(v):return v if isinstance(v,dict) else {}
     sp_cards={}
     sp_rows={}
     if day=="20261129":
         for slot in verified_sp_roster_slots:
+            if not isinstance(slot,dict):continue
             if slot.get("day")!=day or str(slot.get("run_id")) not in set(map(str,allowed_sp_market_run_ids)):continue
-            for n,p in slot.get("races",{}).items():
+            for n,p in mapping(slot.get("races")).items():
                 if not isinstance(p,dict):continue
                 sp_rows.setdefault(n,[]).append((str(slot["run_id"]),p))
-                card=p.get("racecard",{})
+                card=mapping(p.get("racecard"))
                 if card.get("channel")=="SP" and card.get("source_kind")=="INDEPENDENT_SP_PRESTART_ROSTER":
                     sp_cards.setdefault(n,[]).append((str(slot["run_id"]),p))
     """Compute missing cells from independently replayed aggregate, not totals."""
-    if coverage.get("day")!=day or coverage.get("schema")!="kyoto_impl30_day_source_coverage.v1" or coverage.get("race_denominator")!=12 or set(coverage.get("races",{}))!=set(RACES):raise ValueError("coverage_identity_incomplete")
+    if coverage.get("day")!=day or coverage.get("schema")!="kyoto_impl30_day_source_coverage.v1" or coverage.get("race_denominator")!=12 or not isinstance(coverage.get("races"),dict):raise ValueError("coverage_identity_incomplete")
     allowed=set(map(str,allowed_run_ids))
     allowed_workout=set(map(str,allowed_workout_run_ids))
     allowed_sp=set(map(str,allowed_sp_market_run_ids))
@@ -451,9 +453,12 @@ def coverage_gaps(day,coverage,allowed_run_ids,workout_review=None,allowed_worko
     cancel_rows=cancellation_review.get("races",{}) if cancellation_review.get("day")==day and cancellation_review.get("schema")=="kyoto_independent_cancellation_review.v1" else {}
     totals={f:{"expected":0,"verified":0,"unknown_denominator_races":0} for f in FAMILIES}
     exemptions={f:0 for f in WEIGHT_FIELDS}
-    detail=[]
+    detail=[];inventory_errors=[]
+    for key in sorted(set(coverage["races"])-set(RACES),key=str):inventory_errors.append({"state":"UNEXPECTED_RACE_IDENTITY","race":str(key)})
     for race in RACES:
-        row=coverage["races"][race];missing=[];bound=[]
+        raw_row=coverage["races"].get(race)
+        if not isinstance(raw_row,dict):inventory_errors.append({"race":int(race),"state":"RACE_ROW_UNAVAILABLE"})
+        row=mapping(raw_row);missing=[];bound=[]
         def check(f,good,horse=None,proof=None):
             t=totals[f];t["expected"]+=1;t["verified"]+=int(bool(good))
             if not good:missing.append({"family":f,**({"horse":horse} if horse else {})})
@@ -463,9 +468,9 @@ def coverage_gaps(day,coverage,allowed_run_ids,workout_review=None,allowed_worko
             horses=row["horses"]
             roster=(row.get("state")=="ROSTER_VERIFIED" and is_sha(row["roster_digest"]) and is_sha(row["named_roster_digest"]) and cutoff.strftime("%Y%m%d")==day and isinstance(horses,dict) and 2<=len(horses)<=18 and set(horses)=={str(n) for n in range(1,len(horses)+1)})
         except (ValueError,KeyError,TypeError,AttributeError):roster=False
-        standalone=row.get("roster_source_channel")=="SP" or row.get("racecard",{}).get("channel")=="SP"
+        standalone=row.get("roster_source_channel")=="SP" or mapping(row.get("racecard")).get("channel")=="SP"
         if roster and standalone:
-            card=row.get("racecard",{})
+            card=mapping(row.get("racecard"))
             verified=False
             for rid,p in sp_cards.get(race,[]):
                 try:
@@ -486,7 +491,7 @@ def coverage_gaps(day,coverage,allowed_run_ids,workout_review=None,allowed_worko
                     continue
                 good=False;v={}
                 if earliest is not None and f in TRACK+EXTRA:
-                    v=row.get("track" if f in TRACK else "supplementary_track_observations",{}).get(f,{})
+                    v=mapping(mapping(row.get("track" if f in TRACK else "supplementary_track_observations")).get(f))
                     if v.get("source_kind")=="OFFICIAL_INDEPENDENT_TRACK_PAGE" and v.get("channel")!="SP":
                         good=proof_ok(v,earliest,day,allowed)
                     elif f in TRACK:
@@ -503,8 +508,8 @@ def coverage_gaps(day,coverage,allowed_run_ids,workout_review=None,allowed_worko
                 "unknown_horse_families":list(HORSE),"bound_evidence":bound,
                 "retained_conflict_sources":retained,"merged_conflict_certified":False})
             continue
-        card=row.get("racecard",{})
-        check("racecard",proof_ok(card,cutoff,day,{card["run_id"]} if standalone else allowed),proof=card)
+        card=mapping(row.get("racecard"))
+        check("racecard",proof_ok(card,cutoff,day,{str(card.get("run_id"))} if standalone else allowed),proof=card)
         cancelled_weights=None if standalone else cancellation_set(day,row,cancel_rows.get(race,{}),allowed)
         not_applicable=[]
         for h in sorted(horses,key=int):
@@ -515,30 +520,30 @@ def coverage_gaps(day,coverage,allowed_run_ids,workout_review=None,allowed_worko
                                            "evidence":copy.deepcopy(cancel_rows[race])})
                     continue
                 if f=="workout":
-                    wr=workout_rows.get(race,{})
-                    v=wr.get("horses",{}).get(h,{}) if wr.get("named_roster_digest")==row["named_roster_digest"] and wr.get("start")==row["start_utc"] else {}
+                    wr=mapping(mapping(workout_rows).get(race))
+                    v=mapping(mapping(wr.get("horses")).get(h)) if wr.get("named_roster_digest")==row["named_roster_digest"] and wr.get("start")==row["start_utc"] else {}
                     ok=workout_proof_ok(v,cutoff,allowed_workout)
                     check(f,ok,h)
                     if ok:bound.append({"family":f,"horse":h,"record_count":v["record_count"],"value_digest":v["value_digest"],"source_proofs":v["source_proofs"]})
                 else:
-                    v=horses[h].get(f,{})
+                    v=mapping(horses[h]).get(f,{})
                     check(f,not standalone and proof_ok(v,cutoff,day,allowed),h,v)
         for section,keys in (("track",TRACK),("supplementary_track_observations",EXTRA)):
             for f in keys:
-                v=row.get(section,{}).get(f,{})
+                v=mapping(row.get(section)).get(f,{})
                 check(f,track_proof_ok(race,row,f,v,cutoff),proof=v)
-        a,b=(row.get("markets",{}).get(f,{}) for f in MARKETS)
+        a,b=(mapping(mapping(row.get("markets")).get(f)) for f in MARKETS)
         for f,v in zip(MARKETS,(a,b)):check(f,proof_ok(v,cutoff,day,allowed_markets),proof=v)
         cancelled=a.get("cancelled_horses")
         valid_cancel=isinstance(cancelled,list) and all(type(n) is int and str(n) in horses for n in cancelled) and len(set(cancelled))==len(cancelled)
         check("paired_market_same_slot",row.get("paired_same_slot") is True and proof_ok(a,cutoff,day,allowed_markets) and proof_ok(b,cutoff,day,allowed_markets) and a.get("run_id")==b.get("run_id") and valid_cancel and cancelled==b.get("cancelled_horses"))
-        p=row.get("postrace",{})
+        p=mapping(row.get("postrace"))
         for f,k in (("official_result","result"),("official_payout","payout")):
             v=p.get(k,{})
             v={**v,"run_id":p.get("run_id")} if isinstance(v,dict) else {}
             check(f,p.get("state")=="DUAL_PAGE_FINAL_SOURCE_RECONCILED" and coverage.get("postrace_history_index_complete") is True and proof_ok(v,cutoff,day,allowed,True),proof=v)
         detail.append({"race":int(race),"state":"GAPS" if missing else "ALL_REVIEWED_CELLS_PRESENT","registered_horses":len(horses),"missing":missing,"bound_evidence":bound,"weight_not_applicable":not_applicable,"cancellation_status_verified":cancelled_weights is not None,"postrace_publication_only":p.get("state")=="DUAL_PAGE_OFFICIAL_PUBLISHED_PAYOUT"})
-    return {"counts":totals,"races":detail,"weight_not_applicable_counts":exemptions,"all_reviewed_cells_present":all(t["expected"]==t["verified"] and not t["unknown_denominator_races"] for t in totals.values()),"full_acquisition_certified":False}
+    return {"counts":totals,"races":detail,"weight_not_applicable_counts":exemptions,"inventory_errors":inventory_errors,"all_reviewed_cells_present":not inventory_errors and all(t["expected"]==t["verified"] and not t["unknown_denominator_races"] for t in totals.values()),"full_acquisition_certified":False}
 def collect_metadata(day,now):
     date=f"{day[:4]}-{day[4:6]}-{day[6:]}"
     reports={};errors=[]
@@ -866,7 +871,9 @@ def review(day,now,out,*,use_checkpoint=False):
         (out/"day_item_repair_worklist.json").write_bytes(canon(items)+b"\n")
         report["day_item_repair_worklist"]={"sha256":digest(canon(items)),"repair_rows":len(items["repair_rows"]),
             "unknown_denominator_rows":len(items["unknown_denominator_rows"]),"not_due_rows":len(items["not_due_rows"]),
-            "verified_bound_cells":len(items["verified_bound_cells"]),"root_causes_closed":0}
+            "verified_bound_cells":len(items["verified_bound_cells"]),"root_causes_closed":0,
+            "isolated_cell_conflicts":len(items["cell_conflicts"]),"invalid_cell_claims":len(items["invalid_cell_claims"]),
+            "invalid_race_rows":len(items["invalid_race_rows"])}
     except Exception as exc:report["day_item_repair_worklist_error"]=type(exc).__name__
     report["release_state"]="REPAIR_REQUIRED_OR_INDEPENDENT_CERTIFICATION_PENDING"
     out=Path(out);out.mkdir(parents=True,exist_ok=True)

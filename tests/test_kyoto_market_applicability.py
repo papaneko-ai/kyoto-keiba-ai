@@ -22,6 +22,14 @@ class MarketApplicabilityTests(unittest.TestCase):
         self.assertFalse(got["full_acquisition_certified"])
         self.assertEqual((got,ledger),apply(c,raw,p,DAY))
         self.assertEqual(c["counts"]["bracket_quinella"]["expected"],12)
+    def test_invalid_derived_cell_count_does_not_block_actual_non_sale(self):
+        c,raw,p=fixture();c["counts"]["paired_market_same_slot"]["verified"]=12
+        got,ledger=apply(c,raw,p,DAY)
+        self.assertEqual(got["counts"]["bracket_quinella"]["expected"],11)
+        self.assertEqual(got["counts"]["paired_market_same_slot"],c["counts"]["paired_market_same_slot"])
+        self.assertEqual(len(ledger["cell_errors"]),1)
+        self.assertEqual(got["counts"]["quinella"],c["counts"]["quinella"])
+        self.assertFalse(got["all_reviewed_cells_present"])
     def test_missing_link_and_incomplete_archive_never_exempt(self):
         c,raw,p=fixture()
         for state in ("NOT_ESTABLISHED","SOURCE_DISABLED","NO_VERIFIED_LINK"):

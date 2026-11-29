@@ -10,8 +10,10 @@ from decimal import Decimal,InvalidOperation
 from pathlib import Path
 if __package__:
     from .kyoto_impl30_collector_selection import MOISTURE_ORIGINAL_REVIEW_RECEIPT as FIXED
+    from .kyoto_semantic_data import commit_verified_cell
 else:
     from kyoto_impl30_collector_selection import MOISTURE_ORIGINAL_REVIEW_RECEIPT as FIXED
+    from kyoto_semantic_data import commit_verified_cell
 
 REPO="papaneko-ai/kyoto-keiba-ai"
 URL="https://www.jra.go.jp/keiba/baba/_data_moist.html"
@@ -202,9 +204,9 @@ def build(day,coverage,sources):
             newest=max(c["measurement_utc"] for c in eligible)
             rows=[c for c in eligible if c["measurement_utc"]==newest]
             if len({c["value_pct"] for c in rows})!=1:
-                selected[f]={"state":"CONFLICT","proofs":rows};continue
+                selected[f]={"state":"CONFLICT","proofs":copy.deepcopy(rows)};continue
             p=max(rows,key=lambda c:(c["utc"],int(c["run_id"]),c["sha256"]))
-            selected[f]={"state":"SOURCE_VERIFIED_PRESTART","proof":p}
+            selected[f]={"state":"SOURCE_VERIFIED_PRESTART","proof":copy.deepcopy(p)}
         per_race[n]={"state":"PER_FIELD_REVIEW","start_utc":cutoff.isoformat(),"fields":selected}
     return {"schema":"kyoto_moisture_day_union.v1","day":day,"race_denominator":12,"historical_measurements":historical,
         "historical_field_count":len({x["family"] for x in historical if x["state"]=="OBSERVED"}),
@@ -214,7 +216,7 @@ def build(day,coverage,sources):
 
 def apply(coverage,ledger):
     """Add only still-missing independently verified prestart cells."""
-    result=copy.deepcopy(coverage);added={f:0 for f in FIELDS}
+    result=copy.deepcopy(coverage);added={f:0 for f in FIELDS};cell_errors=[]
     if ledger.get("schema")!="kyoto_moisture_day_union.v1" or set(ledger.get("races",{}))!=RACES or ledger.get("race_denominator")!=12:
         raise ValueError("ledger_identity")
     for row in result["races"]:
@@ -224,16 +226,20 @@ def apply(coverage,ledger):
             gaps=[x for x in row["missing"] if x.get("family")==f and "horse" not in x]
             v=entry["fields"].get(f,{})
             if len(gaps)!=1 or v.get("state")!="SOURCE_VERIFIED_PRESTART":continue
-            p=v["proof"]
-            if p["source_kind"]!="LIVE_CAPTURE" or p["family"]!=f or not valid_sha(p["sha256"]) or stamp(p["utc"])>=stamp(entry["start_utc"]):
-                raise ValueError("prestart_proof")
-            count=result["counts"][f]
-            if not 0<=count["verified"]<count["expected"]:raise ValueError("coverage_denominator")
-            row["missing"].remove(gaps[0]);count["verified"]+=1;added[f]+=1
-            row.setdefault("bound_evidence",[]).append({"family":f,**{k:p[k] for k in ("run_id","utc","sha256","value_digest","source_kind")}})
+            try:
+                p=v["proof"]
+                if p["source_kind"]!="LIVE_CAPTURE" or p["family"]!=f or not valid_sha(p["sha256"]) or stamp(p["utc"])>=stamp(entry["start_utc"]):
+                    raise ValueError("prestart_proof")
+                evidence={"family":f,**{k:p[k] for k in ("run_id","utc","sha256","value_digest","source_kind","measurement_utc","artifact_id","archive_sha256")}}
+                outcome=commit_verified_cell(result,row,f,evidence)
+                if outcome=="ADDED":added[f]+=1
+                elif outcome!="ALREADY_PRESENT":cell_errors.append({"race":row["race"],"family":f,"reason":outcome})
+            except (TypeError,KeyError,ValueError,AttributeError) as exc:
+                cell_errors.append({"race":row["race"],"family":f,"reason":type(exc).__name__,"state":"PROOF_REJECTED"})
         if row.get("state")=="GAPS" and not row["missing"]:row["state"]="ALL_REVIEWED_CELLS_PRESENT"
     result["all_reviewed_cells_present"]=all(t["expected"]==t["verified"] and not t["unknown_denominator_races"] for t in result["counts"].values())
     result["full_acquisition_certified"]=False
+    if cell_errors:result["moisture_cell_errors"]=cell_errors
     return result,added
 
 def review(day,coverage,key,reader):

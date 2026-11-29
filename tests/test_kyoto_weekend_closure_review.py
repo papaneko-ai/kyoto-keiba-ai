@@ -204,9 +204,35 @@ class ClosureTests(unittest.TestCase):
   r=run();r["conclusion"]="failure"
   v=slots(DAY,FILE,index(DAY,FILE,{"total_count":1,"workflow_runs":[r]}),NOW)
   self.assertEqual(v[0]["state"],"NATIVE_RUN_UNSUCCESSFUL")
- def test_incomplete_race_inventory(self):
+ def test_incomplete_race_inventory_isolated(self):
   d=data();del d["races"]["12"]
+  got=assess(DAY,d,[1,2])
+  self.assertEqual(got["counts"]["racecard"]["verified"],11)
+  self.assertEqual(got["counts"]["profile"]["unknown_denominator_races"],1)
+  self.assertEqual(len(got["inventory_errors"]),1)
+  self.assertFalse(got["all_reviewed_cells_present"])
+  d["day"]="20261128"
   with self.assertRaises(ValueError):assess(DAY,d,[1,2])
+ def test_invalid_individual_market_never_erases_other_families(self):
+  d=data();base=assess(DAY,d,[1,2])
+  d["races"]["1"]["markets"]["bracket_quinella"]=None
+  result=assess(DAY,d,[1,2])
+  self.assertEqual(result["counts"]["bracket_quinella"]["verified"],11)
+  self.assertEqual(result["counts"]["paired_market_same_slot"]["verified"],11)
+  self.assertEqual(result["counts"]["quinella"],base["counts"]["quinella"])
+  for f in FAMILIES:
+   if f not in ("bracket_quinella","paired_market_same_slot"):self.assertEqual(result["counts"][f],base["counts"][f],f)
+ def test_wrong_type_in_one_horse_or_track_keeps_other_families(self):
+  d=data();d["races"]["1"]["horses"]["1"]["profile"]=None
+  d["races"]["1"]["track"]["dirt_going"]=None
+  d["races"]["1"]["postrace"]["payout"]=None
+  result=assess(DAY,d,[1,2])
+  self.assertEqual(result["counts"]["profile"]["verified"],23)
+  self.assertEqual(result["counts"]["prior_form"]["verified"],24)
+  self.assertEqual(result["counts"]["turf_going"]["verified"],12)
+  self.assertEqual(result["counts"]["dirt_going"]["verified"],11)
+  self.assertEqual(result["counts"]["official_result"]["verified"],12)
+  self.assertEqual(result["counts"]["official_payout"]["verified"],11)
  def test_producer_job_artifact_classification_counterexamples(self):
   from diagnostics.kyoto_job_artifact_state import JOB,classify_artifact,SKIPPED
   for (filename,lane),name in JOB.items():
@@ -588,15 +614,50 @@ class DayItemRepairTests(unittest.TestCase):
    "races":{str(n):{"state":"SOURCE_VERIFIED_PRESTART","run_id":"8"} if n==1 else {"state":"NO_PRESTART_ORIGINAL"} for n in range(1,13)}}
   result=build(r)
   self.assertEqual(len([x for x in result["repair_rows"] if x["family"]=="cushion"]),11)
+  r["independent_cushion_day_replay"]["races"].pop("12")
+  partial=build(r)
+  self.assertTrue(any(x["race"]==1 and x["family"]=="cushion" for x in partial["verified_bound_cells"]))
+  self.assertTrue(any(x["race"]==12 and x["family"]=="cushion" and x["state"]=="REPLAY_UNAVAILABLE" for x in partial["repair_rows"]))
   self.assertTrue(any(x["race"]==1 and x["family"]=="cushion" for x in result["verified_bound_cells"]))
   r.pop("independent_cushion_day_replay")
   result=build(r)
   self.assertEqual(len([x for x in result["repair_rows"] if x["family"]=="cushion" and x["state"]=="REPLAY_UNAVAILABLE"]),12)
- def test_missing_and_verified_overlap_rejected(self):
+ def test_missing_and_verified_overlap_isolated_to_exact_cell(self):
   from diagnostics.kyoto_day_item_repair_worklist import build
-  r=self.report(assess(DAY,data(),[1]))
+  r=self.report(assess(DAY,data(),[1]));base=build(r)
   r["coverage"]["races"][0]["missing"].append({"family":"racecard"})
-  with self.assertRaises(ValueError):build(r)
+  got=build(r)
+  self.assertEqual(len(got["cell_conflicts"]),1)
+  self.assertEqual(got["verified_bound_cells"],[x for x in base["verified_bound_cells"] if not (x["race"]==1 and x["family"]=="racecard")])
+  self.assertTrue(any(x["race"]==1 and x["family"]=="racecard" and x["state"]=="CONFLICTING_CELL_CLAIMS" for x in got["repair_rows"]))
+  self.assertEqual(got["coverage_counts"],base["coverage_counts"])
+ def test_every_bound_family_conflict_is_local(self):
+  from diagnostics.kyoto_day_item_repair_worklist import build
+  report=self.report(assess(DAY,data(),[1]));baseline=build(report)
+  for b in report["coverage"]["races"][0]["bound_evidence"]:
+   r=copy.deepcopy(report);row=r["coverage"]["races"][0];f=b["family"];h=b.get("horse")
+   row["missing"].append({"family":f,**({"horse":h} if h else {})})
+   result=build(r)
+   self.assertEqual(len(result["cell_conflicts"]),1,(f,h))
+   self.assertEqual(result["verified_bound_cells"],[x for x in baseline["verified_bound_cells"] if not (x["race"]==1 and x["family"]==f and x.get("horse")==h)],(f,h))
+   self.assertEqual(result["coverage_counts"],baseline["coverage_counts"])
+ def test_malformed_and_duplicate_claims_do_not_abort_other_races(self):
+  from diagnostics.kyoto_day_item_repair_worklist import build
+  r=self.report(assess(DAY,data(),[1]));baseline=build(r)
+  row=r["coverage"]["races"][0]
+  row["bound_evidence"].append(copy.deepcopy(row["bound_evidence"][0]))
+  row["missing"].append({"family":"INVALID"})
+  row["bound_evidence"].append(None)
+  got=build(r)
+  self.assertEqual(got["verified_bound_cells"],baseline["verified_bound_cells"])
+  self.assertEqual(len(got["invalid_cell_claims"]),2)
+  self.assertEqual(got["cell_conflicts"],[])
+  row2=copy.deepcopy(row);row2["state"]="CONFLICT"
+  r["coverage"]["races"].append(row2)
+  result=build(r)
+  self.assertEqual(len(result["invalid_race_rows"]),1)
+  self.assertEqual([x for x in result["verified_bound_cells"] if x["race"]!=1],[x for x in baseline["verified_bound_cells"] if x["race"]!=1])
+  self.assertTrue(any(x["race"]==1 and x["family"]=="day_coverage_unavailable" for x in result["repair_rows"]))
 
 class MeetingTrackUnionTests(unittest.TestCase):
  def fixture(self):
