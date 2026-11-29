@@ -245,6 +245,22 @@ AUXILIARY_MARKET_BUDGET_RECEIPT={
     "verification_scope":"Exact offline profile/history proof reservation positive and negative cases; no source success or risk closure",
 }
 
+# Independent SP reader only. Never replace the validated live collectors.
+SP_CURRENT_WEIGHT_READER_RECEIPT={
+    "day":"20261129",
+    "previous_reader_source":"40b2b89db9cb86b2ca940d45a4542ca6cc1eeeb5",
+    "source":"32c4824f6e7c96b2b39f67f01203a1a2988f9308",
+    "preflight_run":46228036279,
+    "preflight_job":141237384888,
+    "preflight_artifact_id":15297300278,
+    "preflight_artifact_sha256":"4cb9ab6990fcebf37261100103fecd3d6aa6138e66c4116390e15bc7bfc026b7",
+    "original_replay_run":46228065299,
+    "original_replay_job":141237472988,
+    "original_replay_artifact_id":15297345767,
+    "original_replay_artifact_sha256":"a58453cf5a61796564e9ad2deca0511fb329ffc943a7ffcde9eca15f9ea65a7c",
+    "verification_scope":"Exact SP reader replay: 36 mass/22 delta observations agreed with PC; R9 current-menu non-sale; no new day credit or full closure.",
+}
+
 def choose_deployed(day,baseline,override,verified,*,repo):
     selected,reason=choose(day,baseline,override,verified)
     receipt=DEPLOYED_RECEIPT

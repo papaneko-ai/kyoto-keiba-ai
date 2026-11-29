@@ -3,7 +3,7 @@ import copy, subprocess, unittest
 from datetime import datetime,timedelta,timezone
 from pathlib import Path
 import yaml
-from diagnostics.kyoto_impl30_collector_selection import DEPLOYED_RECEIPT,POSTRACE_RECEIPT,POSTRACE_RUNTIME_RECEIPT,POSTRACE_REFUND_RECEIPT,POSTRACE_SP_INPUT_RECEIPT,POSTRACE_INDEPENDENT_READER_RECEIPT,AUXILIARY_MARKET_BUDGET_RECEIPT
+from diagnostics.kyoto_impl30_collector_selection import DEPLOYED_RECEIPT,POSTRACE_RECEIPT,POSTRACE_RUNTIME_RECEIPT,POSTRACE_REFUND_RECEIPT,POSTRACE_SP_INPUT_RECEIPT,POSTRACE_INDEPENDENT_READER_RECEIPT,AUXILIARY_MARKET_BUDGET_RECEIPT,SP_CURRENT_WEIGHT_READER_RECEIPT
 POSTRACE_PIN=POSTRACE_REFUND_RECEIPT['source']
 POSTRACE_PRODUCER_PIN=POSTRACE_SP_INPUT_RECEIPT['source']
 WORKOUT_PIN="0b66d5941b191af84a3d2f6d3682e00d21b525ad"
@@ -174,6 +174,13 @@ class Isolation(unittest.TestCase):
         expected=expected.replace(sp_filter,sp_filter+"      - 'diagnostics/kyoto_sp_weight_union.py'\n      - 'tests/test_kyoto_sp_weight_union.py'\n")
         self.assertEqual(expected.count("tests.test_kyoto_fixed_risk_worklist tests.test_kyoto_market_applicability"),1)
         expected=expected.replace("tests.test_kyoto_fixed_risk_worklist tests.test_kyoto_market_applicability","tests.test_kyoto_fixed_risk_worklist tests.test_kyoto_market_applicability tests.test_kyoto_sp_weight_union")
+        weight=SP_CURRENT_WEIGHT_READER_RECEIPT
+        self.assertEqual(weight["previous_reader_source"],rec["source"])
+        self.assertEqual(weight["source"],"32c4824f6e7c96b2b39f67f01203a1a2988f9308")
+        self.assertEqual(weight["preflight_run"],46228036279)
+        self.assertEqual(weight["original_replay_run"],46228065299)
+        self.assertEqual(expected.count(rec["source"]),2)
+        expected=expected.replace(rec["source"],weight["source"])
         self.assertEqual((ROOT/path).read_text(),expected)
     def test_native_probe(self):
         d=doc("native-scheduler-diagnostic")
