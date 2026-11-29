@@ -35,7 +35,10 @@ def utc(s):
     return t
 def final_phase(raw):
     soup=BeautifulSoup(raw.decode("cp932",errors="replace"),"html.parser")
-    fields=soup.select("#contentsBody div.cell.time strong")
+    # Actual PC pages have two .cell.time fields: scheduled start under
+    # the race heading, and odds state inside the refresh-line container.
+    # The generic caution/footer is not a state, and neither is start time.
+    fields=soup.select("#contentsBody .race_header .refresh_line div.cell.time strong")
     return (len(fields)==1 and fields[0].get_text(" ",strip=True)=="最終オッズ"
             and source_odds_phase(raw)=="FINAL")
 def inspect(raw,market,spec,registered):

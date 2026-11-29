@@ -16,7 +16,7 @@ HEADING="2026年11月29日 5回京都9日 1レース"
 TOKEN="pw151ouS1230120261129Z/AB"
 TOKENS={"quinella":"pw151ouM1230120261129Z/BC","bracket_quinella":"pw151ouW1230120261129Z/CD"}
 def page(title,body,phase="最終オッズ"):
-    return ('<html><title>'+title+'</title><div id="contentsBody">'+HEADING+'<div class="cell time"><strong>'+phase+'</strong></div>'+body+'</div></html>').encode("cp932")
+    return ('<html><title>'+title+'</title><div id="contentsBody">'+HEADING+'<div class="race_header"><div class="cell time">発走時刻：<strong>9時40分</strong></div><div class="right set_live_btn"><div class="refresh_line"><div class="cell time"><strong>'+phase+'</strong></div></div></div></div>'+body+'</div></html>').encode("cp932")
 def action(label,token):
     return '<a onclick="doAction(\'/JRADB/accessO.html\',\''+token+'\')">'+label+'</a>'
 CARD=page("出馬表",'<div id="race_related_link"><li class="odds">'+action("オッズ",TOKEN)+'</li></div>',"9時20分現在オッズ")
@@ -53,6 +53,12 @@ class HistoricalFinal(unittest.TestCase):
             self.assertEqual((root/"official_quinella_odds.html").read_bytes(),current)
             self.assertTrue(r["markets"]["bracket_quinella"]["matrix_parsed"])
             self.assertFalse(r["markets"]["quinella"]["final_page_observed"])
+    def test_observed_start_field_is_independent_and_conflicting_status_rejected(self):
+        self.assertTrue(final_phase(M))
+        extra=M.decode("cp932").replace('<strong>最終オッズ</strong>','<strong>最終オッズ</strong><strong>12時00分現在オッズ</strong>').encode("cp932")
+        self.assertFalse(final_phase(extra))
+        outside=M.decode("cp932").replace('class="refresh_line"','class="not_a_status"').encode("cp932")
+        self.assertFalse(final_phase(outside))
     def test_no_historical_request_before_start(self):
         with tempfile.TemporaryDirectory() as tmp:
             fetch=Mock();r=collect(Path(tmp)/"raw",CARD,RECORD,E,fetch,lambda:BEFORE)
