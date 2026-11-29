@@ -818,3 +818,9 @@
 
 - PR #199最初のHEAD855d9e61538fa0029d49a300e461eed507668ee8でCI5/6合格、reuse gate46218733454はPR本文の必須見出し Unverified boundary: 欠落のみで失敗。本文追記後の失敗job再実行も旧event snapshotのため同じ欠落と判定。修正コード・配備treeを一切変更せず同treeのevent更新commit 759a4fdd338b824ce070deb8e8308f56a3d7bd2cを作成。新CI6件の完了を確認してからmergeする。
 - 11:57枠PC job141206785750の実行ログ: c11_g03_verified_races=7、c11_g04_verified_profiles=93、c11_g06_locally_verified_dual_market_races=6、both_markets_verified=false。SP job141207437956: attempted12、with_racecard12、both_markets_verified=false。旧#197 collector d3272bdbc9043ceb52c1f0a654ba60f996e3ebf3で起動した成果であり、#198/#199の実運用実証・日次全項目認定ではない。source postflight PC integrity verified only。 
+
+
+## 140. E43-FIELD-INDEPENDENCE-02 PR #199本番反映・独立照合完了
+- 同tree event更新HEAD759a4fdd338b824ce070deb8e8308f56a3d7bd2c、配備CI6/6 SUCCESS（46218844489、46218844482、46218844474、46218844484、46218844494、46218844488）。reuse gateの必須見出し欠落は本文追記・event再発行で解消。実装・配備tree変更なし。
+- ユーザー明示指示に基づきmerge完了。main24f0bf26fd05dd2801bc7970df86cadfc62e486b、tree1ff8990dcaa2da22bbb982ad859032ac0ee3a8e2は候補と完全一致。parents 7a880b385ffab8ac3437d41f02a43b1f5db9e381 / 759a4fdd338b824ce070deb8e8308f56a3d7bd2c。独立GETでmain/merge/tree/observer・aux・handoff・selectorの新日曜collector e6a6e209d4bff1d47d91e693c6d80ef920f05304を照合、変更6ファイルのみ。土曜・予約・通信制限・Secrets/Turso参照・外部タイマー・夜間独立reader不変。
+- 次の改修はPC/SPロスター・開始時刻矛盾時の独立原本保持と局所認定、馬場/調教その他未取得項目の補完、夜間readerとの整合、取得結果から原因特定→修正→復旧の自己修正ループ実証、実取得原本による項目完全性評価。正式固定25閉鎖0/25、99未審査面不変、全装置監査完了とは扱わない。旧11:57枠の成功を#199の実開催実証と混同禁止。次回起動runの実行pinおよび原本・項目単位証拠を照合すること。
