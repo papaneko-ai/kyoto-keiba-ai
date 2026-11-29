@@ -122,16 +122,17 @@ def open_archive(root,day,rid,workflow,key,*,get=api,fetch_zip=download):
     plain=root/"raw"
     decrypt_evidence(cipher,plain,key_hex=key,repo=REPO,run_id=rid,day=day)
     return plain,{"run_id":rid,"artifact_id":aid,"archive_sha256":d[7:],"workflow_head_sha":run["head_sha"]}
-def parent_results(root,day,rid,key,*,get=api,fetch_zip=download,clock=time.monotonic,budget=120):
+def parent_results(root,day,rid,key,*,get=api,fetch_zip=download,clock=time.monotonic,budget=120,opened=None):
     # A missing or failed trigger cannot discard independently authenticated
     # earlier result seeds for the same meeting.
     errors=[];runs={}
-    try:
-        trigger=get(f"actions/runs/{rid}")
-        runs[rid]=run_identity(trigger,rid,day,workflow_of(trigger))
-        if workflow_of(trigger) not in PARENTS:raise FinalOddsRejected("trigger_not_parent")
-    except Exception as e:
-        runs.pop(rid,None);errors.append({"scope":"trigger","run_id":rid,"error_class":type(e).__name__})
+    if rid is not None:
+        try:
+            trigger=get(f"actions/runs/{rid}")
+            runs[rid]=run_identity(trigger,rid,day,workflow_of(trigger))
+            if workflow_of(trigger) not in PARENTS:raise FinalOddsRejected("trigger_not_parent")
+        except Exception as e:
+            runs.pop(rid,None);errors.append({"scope":"trigger","run_id":rid,"error_class":type(e).__name__})
     for row in all_runs(day,"parent",get,errors):runs[row["id"]]=row
     runs=list(runs.values())
     selected={};all_seeds={};end=clock()+budget
@@ -141,6 +142,7 @@ def parent_results(root,day,rid,key,*,get=api,fetch_zip=download,clock=time.mono
             errors.append({"run_id":pid,"state":"PARENT_REPLAY_BUDGET"});continue
         try:
             path,proof=open_archive(Path(root)/f"parent_{pid}",day,pid,workflow_of(run),key,get=get,fetch_zip=fetch_zip)
+            if opened is not None:opened.append((pid,path,proof))
             pages,_,missing=reopen_navigation(path,day,only_results=True)
             for race in RACES:
                 item=pages.get(f"r{race:02d}_result.html")

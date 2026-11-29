@@ -10,10 +10,10 @@ import argparse,json,os,re,subprocess,tempfile,time
 from pathlib import Path
 from diagnostics.kyoto_acquisition_context import require_meeting_day
 from diagnostics.kyoto_nov15_encrypted_evidence import decrypt_evidence
-from diagnostics.kyoto_impl30_day_coverage import extract_slot,combine
+from diagnostics.kyoto_impl30_day_coverage import extract_slot,combine,digest
 from diagnostics.kyoto_impl39_sp_market_union import context,assess
 from diagnostics.kyoto_weekend_postflight import check_originals
-from diagnostics.kyoto_impl31_sp_saved_roster_audit import assess_checked
+from diagnostics.kyoto_impl31_sp_saved_roster_audit import assess_checked,inspect_heading
 from diagnostics.kyoto_impl30_nextday_adaptation import make
 from diagnostics.kyoto_meeting_condition_union import read as read_condition,combine as combine_conditions
 
@@ -30,7 +30,7 @@ def fixed_moisture_research(day,rid,item,run,repo):
         and run.get("event")=="push" and run.get("status")=="completed"
         and str(run.get("path","")).split("@",1)[0]==".github/workflows/impl44-moisture-source-proof.yml")
 
-def gather(day,*,repo,key,api,download,next_day=None,clock=time.monotonic,deadline=None):
+def gather(day,*,repo,key,api,download,next_day=None,clock=time.monotonic,deadline=None,postrace_loader=None):
     require_meeting_day(day)
     if next_day is not None:
         require_meeting_day(next_day)
@@ -66,7 +66,7 @@ def gather(day,*,repo,key,api,download,next_day=None,clock=time.monotonic,deadli
         page+=1
     # Recover all available candidates, even with a partial artifact listing.
     # Read PC/aux first so SP can supplement them. No per-date workflow map.
-    slots=[];sp_slots=[];receipts=[];run_meta={};conditions=[]
+    slots=[];sp_slots=[];receipts=[];run_meta={};conditions=[];named_candidates={}
     with tempfile.TemporaryDirectory(prefix="kyoto_generic_handoff_") as tmp:
         for rid,lane in sorted(seen,key=lambda x:((0 if x[1] in ("pc","auxiliary") else 1 if x[1]=="sp" else 2),x[0],x[1])):
             if clock()>=deadline:
@@ -111,6 +111,20 @@ def gather(day,*,repo,key,api,download,next_day=None,clock=time.monotonic,deadli
                         slots.append(slot)
                     receipts.append({"run_id":rid,"lane":lane,"artifact_id":item["id"],"run_conclusion":run.get("conclusion"),
                         "authenticated_originals":True,"replayed_races":len(slot.get("races",{}))})
+                    # Reuse the named roster of the same independently opened
+                    # racecard. Match its digest again to the selected day union.
+                    if postrace_loader is not None:
+                        for n,row in slot.get("races",{}).items():
+                            try:
+                                race=int(n)
+                                if lane=="sp":
+                                    named=inspect_heading((raw/f"r{race:02d}_official_sp_racecard.html").read_bytes(),day,race)
+                                else:
+                                    runners=json.loads((raw/"g03_receipt.json").read_text(encoding="utf8"))["races"][n]["runners"]
+                                    named=tuple((x["number"],x["frame"],x["name"]) for x in runners)
+                                if digest(named)==row.get("named_roster_digest"):
+                                    named_candidates.setdefault(race,[]).append(named)
+                            except (ValueError,KeyError,TypeError,OSError,AttributeError):continue
             except Exception as exc:
                 errors.append({"run_id":rid,"lane":lane,"stage":"ARCHIVE_REPLAY","error_class":type(exc).__name__})
     coverage=combine(day,slots,sp_slots=sp_slots)
@@ -119,12 +133,16 @@ def gather(day,*,repo,key,api,download,next_day=None,clock=time.monotonic,deadli
     # Condition aggregation failure cannot erase the core source coverage.
     try:condition_union=combine_conditions(day,coverage,conditions)
     except Exception as exc:condition_union={"day":day,"error_class":type(exc).__name__,"observations":[],"full_data_acquisition_certified":False}
+    postrace_union={"state":"NOT_REQUESTED","full_data_acquisition_certified":False}
+    if postrace_loader is not None:
+        try:coverage,postrace_union=postrace_loader(day,coverage,named_candidates)
+        except Exception as exc:postrace_union={"state":"LOCAL_REPLAY_FAILURE","error_class":type(exc).__name__,"full_data_acquisition_certified":False}
     return {"schema":"kyoto_meeting_handoff.v1","day":day,"next_day":next_day,
         "github_run_listing_complete":index_complete,
         "all_run_metadata_screened":index_complete and not errors,
         "archive_receipts":receipts,"archive_errors":errors,
         "day_source_coverage":coverage,
-        "condition_sources":conditions,"condition_union":condition_union,
+        "condition_sources":conditions,"condition_union":condition_union,"postrace_union":postrace_union,
         "source_only":True,"source_network_requests":0,"full_data_acquisition_certified":False}
 
 def main():
@@ -144,7 +162,18 @@ def main():
     def download(rid,name,folder):
         subprocess.run(["gh","run","download",str(rid),"--repo",repo,"--name",name,"--dir",str(folder)],check=True,
             stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=timeout(90))
-    report=gather(a.day,repo=repo,key=key,api=api,download=download,next_day=a.next_day,deadline=deadline)
+    def postrace_loader(day,coverage,candidates):
+        # A fresh archive-replay allowance is independent of the daytime
+        # history reader. Source errors remain local to the postrace report.
+        from diagnostics.kyoto_meeting_postrace_union import build
+        end=time.monotonic()+360
+        def gh(path,binary=False):
+            remaining=end-time.monotonic()
+            if remaining<=0:raise TimeoutError("postrace_union_deadline")
+            raw=subprocess.check_output(["gh","api",f"repos/{repo}/{path}"],stderr=subprocess.DEVNULL,timeout=min(35,remaining))
+            return raw if binary else json.loads(raw)
+        return build(day,coverage,candidates,repo=repo,key=key,get=gh,fetch_zip=lambda aid:gh(f"actions/artifacts/{aid}/zip",True))
+    report=gather(a.day,repo=repo,key=key,api=api,download=download,next_day=a.next_day,deadline=deadline,postrace_loader=postrace_loader)
     a.out.mkdir()
     with (a.out/"report.json").open("x",encoding="utf8") as f:json.dump(report,f,sort_keys=True,ensure_ascii=False)
     sha=subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip()

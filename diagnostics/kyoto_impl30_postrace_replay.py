@@ -182,9 +182,9 @@ def published_history(entries,*,day,race):
         return {'state':'CONFLICT','reason':str(exc)[:100],'revisions':revisions}
     return {'state':'OFFICIAL_PUBLISHED_PAYOUT_CHAIN','revisions':revisions,'rules':list(PUBLISHED_RULES),'settlement_authorized':False}
 
-def replay_history(current,*,day,repo,key,current_run,roster,starts,cached_prior=None):
+def replay_history(current,*,day,repo,key,current_run,roster,starts,cached_prior=None,archive_entries=None,index_complete=True):
     """Reconstruct version sequence from authenticated bytes per race, never overwrite previous source."""
-    reports=[];complete=True;observations={i:[] for i in range(1,13)};published={i:[] for i in range(1,13)};item_rows={i:[] for i in range(1,13)}
+    reports=[];complete=index_complete;observations={i:[] for i in range(1,13)};published={i:[] for i in range(1,13)};item_rows={i:[] for i in range(1,13)}
     def add(rid,raw):
         nonlocal complete
         try:
@@ -199,11 +199,12 @@ def replay_history(current,*,day,repo,key,current_run,roster,starts,cached_prior
         except Exception as exc:
             complete=False;reports.append({'run_id':rid,'error_class':type(exc).__name__})
     try:
-        for rid,raw,error in prior_archives(day,repo,key,current_run,**({'cached':cached_prior} if cached_prior else {})):
+        entries=archive_entries if archive_entries is not None else prior_archives(day,repo,key,current_run,**({'cached':cached_prior} if cached_prior else {}))
+        for rid,raw,error in entries:
             if raw is None:complete=False;reports.append({'run_id':rid,'error_class':error})
             else:add(rid,raw)
     except Exception as exc:complete=False;reports.append({'state':'PRIOR_INDEX_UNAVAILABLE','error_class':type(exc).__name__})
-    add(current_run,current)
+    if current is not None:add(current_run,current)
     races={}
     with tempfile.TemporaryDirectory(prefix='kyoto_postrace_revisions_') as tmp:
         for race,entries in observations.items():
