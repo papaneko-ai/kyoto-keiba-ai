@@ -1,0 +1,49 @@
+name: E47 calendar and reservation routing contract
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'diagnostics/kyoto_meeting_reservation.py'
+      - 'tests/test_kyoto_meeting_reservation.py'
+      - '.github/workflows/kyoto-meeting-reservation.yml'
+      - '.github/workflows/impl47-meeting-reservation-proof.yml'
+      - '.github/workflows/kyoto-meeting-source.yml'
+      - '.github/workflows/kyoto-meeting-handoff.yml'
+permissions:
+  contents: read
+jobs:
+  routing-proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m unittest discover -s tests -p test_kyoto_meeting_reservation.py -v
+      - name: Verify new dispatch interface and scope against the actual workflow files
+        run: |
+          python -m pip install --no-deps PyYAML==6.0.2
+          python - <<'PY'
+          import yaml
+          from pathlib import Path
+          from diagnostics import kyoto_meeting_reservation as r
+          def load(name):
+              return yaml.load(Path('.github/workflows',name).read_text(),Loader=yaml.BaseLoader)
+          router=load('kyoto-meeting-reservation.yml')
+          assert {x['cron'] for x in router['on']['schedule']}==set(r.SLOTS)
+          assert set(router['on']['workflow_dispatch']['inputs'])=={'race_day','phase','slot_id'}
+          assert router['jobs']['route']['permissions']=={'contents':'read','actions':'write'}
+          assert router['concurrency']['cancel-in-progress']=='false'
+          for f in (r.SOURCE,r.HANDOFF):
+              target=load(f)
+              assert 'slot_id' in target['on']['workflow_dispatch']['inputs']
+              assert target['on']['workflow_dispatch']['inputs']['race_day']['type']=='string'
+              assert 'inputs.slot_id' in target['run-name']
+              assert target['permissions']=={'contents':'read','actions':'read'}
+          assert 'Kyoto generic meeting source acquisition' in router['on']['workflow_run']['workflows']
+          print('ACTUAL_WORKFLOW_ROUTING_CONTRACT_OK; no JRA HTTP or production dispatch')
+          PY

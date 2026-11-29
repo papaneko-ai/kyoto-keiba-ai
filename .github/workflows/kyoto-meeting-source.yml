@@ -1,8 +1,12 @@
 name: Kyoto generic meeting source acquisition
-run-name: kyoto-meeting:${{ inputs.race_day }}:${{ inputs.phase }}
+run-name: ${{ inputs.slot_id && format('kyoto-meeting:{0}:{1}:{2}', inputs.race_day, inputs.phase, inputs.slot_id) || format('kyoto-meeting:{0}:{1}', inputs.race_day, inputs.phase) }}
 on:
   workflow_dispatch:
     inputs:
+      slot_id:
+        description: Optional exact reservation identity, not a permission or completion gate
+        type: string
+        required: false
       race_day:
         description: Official meeting date YYYYMMDD (identity, not acquisition time)
         type: string
