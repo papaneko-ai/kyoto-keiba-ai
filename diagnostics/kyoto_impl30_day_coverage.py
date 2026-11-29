@@ -150,10 +150,27 @@ def extract_slot(root,day,run_id):
 def combine(day,slots,*,sp_slots=()):
     """Union by exact roster, never sum slot totals; latest bound observations."""
     if day not in DAYS:raise ValueError("day_identity")
-    ids=set();accepted=[]
+    by_id={};rejected=[];conflicts=set()
     for slot in slots:
-        if slot["day"]!=day or not str(slot["run_id"]).isdigit() or str(slot["run_id"]) in ids:raise ValueError("duplicate_or_wrong_slot")
-        ids.add(str(slot["run_id"]));accepted.append(slot)
+        rid=str(slot.get("run_id","")) if isinstance(slot,dict) else ""
+        if (not isinstance(slot,dict) or slot.get("day")!=day or not rid.isdigit()
+            or not isinstance(slot.get("races"),dict)):
+            rejected.append({"run_id":rid if rid.isdigit() else None,"reason":"INVALID_SLOT_IDENTITY_OR_SHAPE"})
+            continue
+        if rid in conflicts:
+            continue
+        if rid in by_id:
+            if by_id[rid]==slot:
+                rejected.append({"run_id":rid,"reason":"IDENTICAL_DUPLICATE_SLOT_IGNORED"})
+            else:
+                conflicts.add(rid)
+                del by_id[rid]
+                rejected.append({"run_id":rid,"reason":"CONFLICTING_DUPLICATE_SLOT"})
+            continue
+        by_id[rid]=slot
+    accepted=[by_id[rid] for rid in sorted(by_id)]
+    rejected=[r for r in rejected if r["reason"]!="IDENTICAL_DUPLICATE_SLOT_IGNORED" or r["run_id"] not in conflicts]
+    rejected.sort(key=lambda r:(r["run_id"] or "",r["reason"]))
     races={};totals={"racecards":0,"registered_horses_known":0,"paired_same_slot_races":0,
                      **{k:0 for k in HORSE+TRACK+MARKETS}}
     for n in range(1,13):
@@ -264,6 +281,7 @@ def combine(day,slots,*,sp_slots=()):
             row["supplementary_track_observations"]=observations
     return {"schema":"kyoto_impl30_day_source_coverage.v1","day":day,"authenticated_pc_slots":len(accepted),
             "totals":totals,"race_denominator":12,"horse_denominator_complete":totals["racecards"]==12,
+            "rejected_pc_slots":rejected,
             "races":races,"full_data_acquisition_certified":False,"prediction_ready":False}
 
 def include_postrace(coverage,revisions,*,roster,starts):

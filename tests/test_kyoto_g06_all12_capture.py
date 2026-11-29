@@ -48,6 +48,29 @@ class Tests(unittest.TestCase):
             self.assertFalse(got["g06_certified"])
             self.assertFalse(got["prediction_ready"])
             self.assertTrue((Path(tmp)/"proof"/"g06_batch_receipt.json").is_file())
+    def test_optional_gap_plan_failure_preserves_verified_capture(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as tmp,patch("diagnostics.kyoto_g06_all12_capture.plan_gap_recovery",side_effect=ValueError("fixture")):
+            got=run_twelve(Path(tmp)/"proof",records=samples(),runner=mock_collector)
+        self.assertEqual(got["verified_dual_market_races"],12)
+        self.assertTrue(all(x["gap_recovery_plan_error_class"]=="ValueError" for x in got["records"]))
+        self.assertFalse(got["prediction_ready"])
+
+    def test_gap_plan_uses_post_recovery_market_proofs(self):
+        from unittest.mock import patch
+        from diagnostics.kyoto_g06_all12_capture import MARKETS
+        def recovered(both):
+            return {"both_markets_verified":both,"markets":{m:{"state":"VERIFIED" if both or m=="quinella" else "MISSING","selected":{"sha256":"a"*64,"captured_at_utc":"2026-11-21T01:00:00Z","channel":"PC"} if both or m=="quinella" else None} for m in MARKETS}}
+        links={"PC":{"observed":True,"markets":{"bracket_quinella":{}}},"SP":{"observed":False,"markets":{}}}
+        records={r:slot(r) if r==1 else None for r in range(1,13)}
+        with tempfile.TemporaryDirectory() as tmp,patch("diagnostics.kyoto_g06_all12_capture.capture_hybrid",return_value={"state":"CAPTURED","selected_channel":None}),patch("diagnostics.kyoto_g06_all12_capture.recover_saved_markets",side_effect=[recovered(False),recovered(True)]),patch("diagnostics.kyoto_g06_all12_capture.observed_market_links",return_value=links),patch("diagnostics.kyoto_g06_all12_capture.recover_one",return_value={"state":"CAPTURED"}) as retry:
+            got=run_twelve(Path(tmp)/"proof",records=records,authorized_live_http=True)
+        self.assertEqual(retry.call_count,1)
+        row=got["records"][0]
+        self.assertTrue(row["both_markets_verified"])
+        self.assertTrue(row["gap_recovery_plan"]["all_markets_verified"])
+        self.assertFalse(got["prediction_ready"])
+
     def test_verified_start_order_not_race_number_order(self):
         records=samples()
         records[12]["verified_start_utc"]="2026-11-21T02:00:00Z"

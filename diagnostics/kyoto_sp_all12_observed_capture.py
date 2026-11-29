@@ -97,23 +97,38 @@ def capture_all(root, *, day, opener, pacer, deadline_monotonic=None, monotonic=
         raise ValueError("discovery_receipt_day_or_shape_invalid")
     candidates = {str(n): set() for n in range(1, 13)}
     verified_reusable = {}
-    for item in discovery["attempts"]:
+    rejected_pages = []
+    trusted_pages = 0
+    for index, item in enumerate(discovery["attempts"]):
         if not isinstance(item, dict) or "file" not in item:
             continue
-        filename = item["file"]
-        if not isinstance(filename, str) or not filename.startswith("official_sp_discovery_") or not filename.endswith(".html") or "/" in filename or "\\" in filename:
-            raise ValueError("invalid_discovery_file_reference")
-        page = root / filename
-        if not page.is_file() or page.is_symlink():
-            raise ValueError("missing_saved_discovery_page")
-        raw = page.read_bytes()
-        if sha256(raw).hexdigest() != item.get("sha256"):
-            raise ValueError("discovery_original_sha_mismatch")
-        if _verified_archived_sunday_r1(raw,item["url"],item,day):
+        try:
+            filename = item["file"]
+            if not isinstance(filename, str) or not filename.startswith("official_sp_discovery_") or not filename.endswith(".html") or "/" in filename or "\\" in filename:
+                raise ValueError("invalid_discovery_file_reference")
+            page = root / filename
+            if not page.is_file() or page.is_symlink():
+                raise ValueError("missing_saved_discovery_page")
+            raw = page.read_bytes()
+            if sha256(raw).hexdigest() != item.get("sha256"):
+                raise ValueError("discovery_original_sha_mismatch")
+            links = observed_kyoto_race_candidates(raw, item["url"], day)
+            reusable = _verified_archived_sunday_r1(raw,item["url"],item,day)
+        except Exception as exc:
+            # Reject only this original; never use its URLs or publish them.
+            code = str(exc) if isinstance(exc, ValueError) and str(exc) in (
+                "invalid_discovery_file_reference", "missing_saved_discovery_page",
+                "discovery_original_sha_mismatch") else type(exc).__name__
+            rejected_pages.append({"attempt_index":index,"reason":code})
+            continue
+        trusted_pages += 1
+        if reusable:
             verified_reusable[item["url"]] = (raw,item)
             candidates["1"].add(item["url"])
-        for number, urls in observed_kyoto_race_candidates(raw, item["url"], day).items():
+        for number, urls in links.items():
             candidates[number].update(urls)
+    if not trusted_pages and rejected_pages:
+        raise ValueError(rejected_pages[0]["reason"])
     order=list(range(1,13)) if race_order is None else list(race_order)
     if any(type(n) is not int for n in order) or sorted(order)!=list(range(1,13)):
         raise ValueError("invalid_sp_race_order")
@@ -180,6 +195,7 @@ def capture_all(root, *, day, opener, pacer, deadline_monotonic=None, monotonic=
                 if transport.stop_reason is not None:
                     outcomes[str(number)]["transport_stop_reason"]=transport.stop_reason
     report = {"schema": "kyoto_sp_saved_anchor_all12.v1", "day": day, "races": outcomes,
+              "discovery_pages_verified":trusted_pages,"discovery_pages_rejected":rejected_pages,
               "source_only": True, "both_markets_verified": False,
               "prediction_ready": False, "all_twelve_races_verified": False}
     (root / "sp_all12_receipt.json").write_text(json.dumps(report, sort_keys=True, ensure_ascii=False, indent=2) + "\n", encoding="utf8")

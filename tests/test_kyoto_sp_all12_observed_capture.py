@@ -87,6 +87,23 @@ class SPAll12(unittest.TestCase):
                 capture_all(self.root,day=DAY,opener=object(),pacer=Mock())
             fetch.assert_not_called()
 
+    def test_bad_page_never_discards_independently_verified_page(self):
+        self.prepare([3])
+        receipt=json.loads((self.root/"sp_discovery_receipt.json").read_text())
+        wrong=(f'<a href="{link(9)}">京都 9R</a>').encode("cp932")
+        (self.root/"official_sp_discovery_2.html").write_bytes(wrong)
+        receipt["attempts"].insert(0,{"url":SEED,"file":"official_sp_discovery_2.html","sha256":"0"*64})
+        receipt["attempts"].append({"url":SEED,"file":"official_sp_discovery_3.html","sha256":"a"*64})
+        (self.root/"sp_discovery_receipt.json").write_text(json.dumps(receipt))
+        with patch("diagnostics.kyoto_sp_all12_observed_capture.capture_verified_sp_seed",return_value={"state":"CAPTURED","racecard_fetched":True}) as fetch:
+            got=capture_all(self.root,day=DAY,opener=object(),pacer=Mock())
+        self.assertEqual(fetch.call_count,1)
+        self.assertEqual(fetch.call_args.kwargs["race_number"],3)
+        self.assertEqual(got["discovery_pages_verified"],1)
+        self.assertEqual([r["reason"] for r in got["discovery_pages_rejected"]],["discovery_original_sha_mismatch","missing_saved_discovery_page"])
+        self.assertFalse(got["races"]["9"]["racecard_fetched"])
+        self.assertEqual((self.root/"official_sp_discovery_2.html").read_bytes(),wrong)
+
     def test_ambiguous_anchor_skipped(self):
         self.prepare([1,3])
         raw=(f'<a href="{link(1)}">京都 1R</a>'

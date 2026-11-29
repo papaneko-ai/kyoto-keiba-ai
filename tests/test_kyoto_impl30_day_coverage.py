@@ -66,7 +66,24 @@ class ActualOriginalTests(unittest.TestCase):
         b["races"]["1"]["horses"]["1"]["body_weight_kg"]=proof("b"*64,STAMP,452)
         r=combine(DAY,[a,b])
         self.assertEqual(r["races"]["1"]["horses"]["1"]["body_weight_kg"]["state"],"SAME_TIMESTAMP_CONFLICT")
-        with self.assertRaises(ValueError):combine(DAY,[a,a])
+        duplicate=combine(DAY,[a,a])
+        self.assertEqual(duplicate["authenticated_pc_slots"],1)
+        self.assertEqual(duplicate["totals"],combine(DAY,[a])["totals"])
+        self.assertEqual(duplicate["rejected_pc_slots"],[{"run_id":"101","reason":"IDENTICAL_DUPLICATE_SLOT_IGNORED"}])
+
+    def test_invalid_and_conflicting_slots_do_not_veto_independent_rosters(self):
+        good=extract_slot(self.root,DAY,101)
+        a=copy.deepcopy(good);a["run_id"]="102"
+        b=copy.deepcopy(a);b["races"]["1"]["roster_digest"]="conflict"
+        wrong=copy.deepcopy(good);wrong["day"]="20261122";wrong["run_id"]="103"
+        for slots in ([a,wrong,good,b],[b,good,wrong,a]):
+            got=combine(DAY,slots)
+            self.assertEqual(got["totals"],combine(DAY,[good])["totals"])
+            self.assertEqual(got["authenticated_pc_slots"],1)
+            self.assertEqual(got["rejected_pc_slots"],[
+                {"run_id":"102","reason":"CONFLICTING_DUPLICATE_SLOT"},
+                {"run_id":"103","reason":"INVALID_SLOT_IDENTITY_OR_SHAPE"}])
+            self.assertFalse(got["full_data_acquisition_certified"])
 
     def test_postrace_replay_matches_exact_prerace_denominator(self):
         slot=extract_slot(self.root,DAY,101)

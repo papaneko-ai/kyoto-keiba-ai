@@ -194,7 +194,6 @@ def run_twelve(root, *, records, authorized_live_http=False, runner=None,
                 active_runners=item["active_runners"],
                 verified_start_utc=item["verified_start_utc"])
             entry["item_level_recovery"]=recovered
-            proofs={m:recovered["markets"][m]["selected"] for m in MARKETS}
             market_link_proof=observed_market_links(output,race_spec=spec,
                 verified_start_utc=item["verified_start_utc"])
             entry["official_market_link_proof"]=market_link_proof
@@ -257,11 +256,16 @@ def run_twelve(root, *, records, authorized_live_http=False, runner=None,
                 else:
                     entry["live_market_recovery_attempts"].append(
                         {"state":"GLOBAL_ACCESS_REFUSAL_RETAIN_ORIGINALS"})
-            entry["gap_recovery_plan"]=plan_gap_recovery(
-                race_id=spec.race_id,verified_market_receipts=proofs,
-                official_links={ch:proof["observed"] for ch,proof in market_link_proof.items()},
-                attempt_history=[],now_utc=datetime.now(timezone.utc).isoformat(),
-                cutoff_utc=item["verified_start_utc"])
+            # Use the final independently recovered market proofs.
+            proofs={m:recovered["markets"][m]["selected"] for m in MARKETS}
+            try:
+                entry["gap_recovery_plan"]=plan_gap_recovery(
+                    race_id=spec.race_id,verified_market_receipts=proofs,
+                    official_links={ch:proof["observed"] for ch,proof in market_link_proof.items()},
+                    attempt_history=[],now_utc=datetime.now(timezone.utc).isoformat(),
+                    cutoff_utc=item["verified_start_utc"])
+            except Exception as exc:
+                entry["gap_recovery_plan_error_class"]=type(exc).__name__
             if recovered.get("cancellation_conflict"):
                 entry["both_markets_verified"]=False
             if recovered["both_markets_verified"]:
