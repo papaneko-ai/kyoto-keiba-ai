@@ -72,14 +72,24 @@ class ProductionWorkflowContract(unittest.TestCase):
 
     def test_original_and_signed_handoff_retention_matches_90_day_baseline(self):
         # Exact text comparison protects every condition, command, pin and
-        # retry upload against accidental edits while aligning retention only.
+        # retry upload against accidental edits except the verified retention and Sunday pin delta.
         import subprocess
         base="c570098eaff87a2881b549ced6820a83b64211dc"
         for name,count in ((OBS,4),(HAND,2)):
             with self.subTest(workflow=name):
                 original=subprocess.check_output(["git","show",base+":.github/workflows/"+name],cwd=ROOT.parents[1],text=True)
                 self.assertEqual(original.count("retention-days: 30"),count)
-                self.assertEqual((ROOT/name).read_text(),original.replace("retention-days: 30","retention-days: 90"))
+                from diagnostics.kyoto_impl30_collector_selection import DEPLOYED_RECEIPT,IMPL39_DEPLOYED_RECEIPT
+                prior=IMPL39_DEPLOYED_RECEIPT["override"]
+                candidate=DEPLOYED_RECEIPT["override"]
+                self.assertEqual(DEPLOYED_RECEIPT["parent_override"],prior)
+                self.assertEqual(original.count(prior),1)
+                expected=original.replace("retention-days: 30","retention-days: 90").replace(prior,candidate)
+                if name==OBS:
+                    historic="# Preflight run 46102047091; the independent PC and SP lanes share this selected SHA."
+                    self.assertEqual(expected.count(historic),1)
+                    expected=expected.replace(historic,"# Preflight run 46212279186 and actual original replay 46212119164; PC and SP share this selected SHA.")
+                self.assertEqual((ROOT/name).read_text(),expected)
         for lane in ("pc-originals-independent","sp-originals-independent"):
             steps=self.jobs[lane]["steps"]
             uploads=[x for x in steps if x.get("uses","").startswith("actions/upload-artifact@")]
@@ -104,11 +114,11 @@ class ProductionWorkflowContract(unittest.TestCase):
         self.assertIn("kyoto-20261128-29-source-{0}",doc["concurrency"]["group"])
         job=doc["jobs"]["postrace-source-evidence"]
         pin=self.jobs["select-collector"]["env"]["DEFAULT_COLLECTOR_SHA"]
-        from diagnostics.kyoto_impl30_collector_selection import POSTRACE_RECEIPT,POSTRACE_RUNTIME_RECEIPT,POSTRACE_REFUND_RECEIPT,POSTRACE_SP_INPUT_RECEIPT,DEPLOYED_RECEIPT
+        from diagnostics.kyoto_impl30_collector_selection import POSTRACE_RECEIPT,POSTRACE_RUNTIME_RECEIPT,POSTRACE_REFUND_RECEIPT,POSTRACE_SP_INPUT_RECEIPT,IMPL39_DEPLOYED_RECEIPT
         expected_postrace_pin=POSTRACE_SP_INPUT_RECEIPT["source"]
         self.assertEqual(POSTRACE_SP_INPUT_RECEIPT["parent_runtime_source"],POSTRACE_REFUND_RECEIPT["source"])
         self.assertEqual(POSTRACE_SP_INPUT_RECEIPT["independent_reader_source"],POSTRACE_REFUND_RECEIPT["source"])
-        self.assertEqual(POSTRACE_SP_INPUT_RECEIPT["validated_sp_parser_source"],DEPLOYED_RECEIPT["override"])
+        self.assertEqual(POSTRACE_SP_INPUT_RECEIPT["validated_sp_parser_source"],IMPL39_DEPLOYED_RECEIPT["override"])
         self.assertNotEqual(expected_postrace_pin,POSTRACE_REFUND_RECEIPT["source"])
         self.assertEqual(POSTRACE_REFUND_RECEIPT["parent_runtime_source"],POSTRACE_RUNTIME_RECEIPT["source"])
         self.assertEqual(POSTRACE_REFUND_RECEIPT["previous_reader_source"],POSTRACE_RECEIPT["source"])
