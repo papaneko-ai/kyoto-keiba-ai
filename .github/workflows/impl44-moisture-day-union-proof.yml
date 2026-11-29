@@ -22,7 +22,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: '6ab1e5f3500b2ae5808f9a61ac7aed43020aac12'
+          ref: '0ac151792365fabeb0e8e4eb477b73bcb1833307'
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
@@ -56,7 +56,7 @@ jobs:
       - name: Verify exact candidate, last afternoon archive and new daily replay
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = '6ab1e5f3500b2ae5808f9a61ac7aed43020aac12'
+          test "$(git rev-parse HEAD)" = '0ac151792365fabeb0e8e4eb477b73bcb1833307'
           python -m unittest -v tests.test_kyoto_moisture_day_union
           python diagnostics/kyoto_weekend_closure_review.py --day 20261129 --out review --metadata-only
           export KYOTO_WORKOUT_READER="$GITHUB_WORKSPACE/trusted-workout-reader"
