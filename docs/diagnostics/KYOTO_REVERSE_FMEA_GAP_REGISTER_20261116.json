@@ -1231,7 +1231,7 @@
     "diagnostics/kyoto_nov15_encrypted_evidence.py": "9442376e481e47667ed3668778ca23adea286925",
     "diagnostics/jra_benchmark_acceptance.py": "edbd6b5b9479fdbf3fc88c7450c0c7ae3260a76f",
     "diagnostics/jra_market_integrity_gate.py": "e3efc1b45ff18bf6a9cd287cb8b1718cda6f4aa5",
-    "diagnostics/jra_market_source_chain.py": "b4079417da7ba32a449b1cf4c9faedfcd0188c50",
+    "diagnostics/jra_market_source_chain.py": "a6847c1f9ed80dd5a91151dcfcafcde5834ca723",
     "diagnostics/jra_multi_capture_20261106.py": "1566aa2a10b215b267abcce0e37582ee8b36d9d2",
     "diagnostics/jra_odds_matrix_parser.py": "27f73b3be02a48c98d931b99217f9da4aa741a2f",
     "diagnostics/jra_odds_source_archive.py": "04ffb7982da138c611ff622a8fba0c0868b618e4",
@@ -2005,5 +2005,18 @@
       }
     ],
     "reason": "Actual authenticated Nov29 10:17 R3 original contains 13 current debut weights with explicit 初出走 label; independent SP card also has current conditions. Review 46213502156, layout proof 46213565985; no formal risk closure."
+  },
+  "impl43_sp_split_identity_reopen": {
+    "prior_ledger_blob": "e7390f61f4958ed20dc2945b0e122a64ee9b11dd",
+    "sources": [
+      {
+        "source": "diagnostics/jra_market_source_chain.py",
+        "old_blob": "b4079417da7ba32a449b1cf4c9faedfcd0188c50",
+        "new_blob": "a6847c1f9ed80dd5a91151dcfcafcde5834ca723",
+        "review_status": "UNREVIEWED_INDEPENDENT_FMEA",
+        "closed_risks": 0
+      }
+    ],
+    "reason": "Actual authenticated 10:17 SP R3-12 false-negative 10/10; R12 cancellation identity reject reproduced in run46214767076. Align the source chain with the already approved same-channel canonical response host; no live certification."
   }
 }

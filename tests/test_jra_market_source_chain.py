@@ -68,4 +68,23 @@ class Chain(unittest.TestCase):
     self.assertEqual(nav.call_args.kwargs["expected_host"],"www.jra.go.jp")
     self.assertEqual(output["classification"],"VALIDATED_LIVE_MARKETS_NOT_PREDICTION_RELEASED")
     self.assertFalse(output["prediction_ready"])
+ def test_actual_split_mobile_racecard_identity_and_counterexamples(self):
+  from diagnostics.jra_market_source_chain import _html_race_identity
+  raw=('<html><h1>出馬表</h1><h2 class="subTitle">2026年11月29日 京都</h2><div id="raceTitle"><h3 class="titleBox">12R</h3></div><table>'+
+      ''.join('<tr><td class="wban">'+str((n+1)//2)+'</td><td class="uban'+(' keshi' if n==2 else '')+'">'+('取消' if n==2 else str(n))+'</td><td><a href="/JRADB/accessU.html">馬'+str(n)+'</a></td></tr>' for n in range(1,7))+'</table></html>').encode('cp932')
+  self.assertTrue(_html_race_identity(raw,"20261129","京都",12))
+  self.assertFalse(_html_race_identity(raw,"20261129","京都",2))
+  self.assertFalse(_html_race_identity(raw,"20261129","阪神",12))
+  for wrong in (raw.replace("11月29日".encode("cp932"),"11月28日".encode("cp932")),raw.replace(b'>12R<',b'>11R<'),raw.replace(b'>3</td>',b'>4</td>',1),raw.replace("京都".encode("cp932"),"東京".encode("cp932"))):
+   self.assertFalse(_html_race_identity(wrong,"20261129","京都",12))
+ def test_approved_mobile_host_and_mixed_origin_rejection(self):
+  day="20261129"
+  def current(raw):return raw.replace("11月7日".encode("cp932"),"11月29日".encode("cp932")).replace(b"20261107",day.encode()).replace(b"pw154ou",b"sw154ou").replace(b"pw153ou",b"sw153ou")
+  kwargs=dict(race_key="2026-11-29_KYOTO_11R",race_day=day,venue="京都",race_number=11,channel="SP",captured_at_utc="2026-11-29T00:00:00Z",verified_start_utc="2026-11-29T06:45:00Z",active_runners=RUNNERS)
+  menu=current(html("単勝・複勝オッズ",MENU));markets={"quinella":current(html("馬連オッズ",Q)),"bracket_quinella":current(html("枠連オッズ",B))}
+  for host in ("sp.jra.jp","app.jra.jp"):
+   urls={k:"https://"+host+"/JRADB/accessO.html" for k in markets}
+   self.assertEqual(audit_source_originals(menu,markets,urls,**kwargs)["classification"],"VALIDATED_LIVE_MARKETS_NOT_PREDICTION_RELEASED")
+  for wrong in ("https://jra.jp/JRADB/accessO.html","https://app.jra.jp/JRADB/accessO.html?wrong=1"):
+   with self.assertRaises(SourceChainError):audit_source_originals(menu,markets,{"quinella":"https://app.jra.jp/JRADB/accessO.html","bracket_quinella":wrong},**kwargs)
 if __name__=="__main__":unittest.main()
