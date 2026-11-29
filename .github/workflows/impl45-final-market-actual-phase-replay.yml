@@ -1,0 +1,94 @@
+name: Impl45 final-market actual original matrix replay
+on:
+  push:
+    branches: ['proof/impl45-final-market-actual-phase-replay']
+    paths: ['.github/workflows/impl45-final-market-actual-phase-replay.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ARCHIVE_KEY: ${{ secrets.KYOTO_JRA_ARCHIVE_AES256_HEX }}
+      KYOTO_TARGET_DAY: '20261129'
+      KYOTO_FINAL_MARKET_RESEARCH_APPROVED: 'NO'
+      KYOTO_WEEKEND_HTTP_APPROVED: 'NO'
+      KYOTO_POSTRACE_HTTP_APPROVED: 'NO'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: '359d25f7681c4d18ead94088e1bbeaede723b800'
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11.18'
+      - run: python -m pip install --no-deps beautifulsoup4==4.15.0 soupsieve==4.1.3 typing-extensions==4.16.0 cryptography==46.0.7 cffi==2.1.1 pycparser==3.12
+      - name: Exact scope and fixture regression
+        run: |
+          test "$(git rev-parse HEAD)" = '359d25f7681c4d18ead94088e1bbeaede723b800'
+          python -m unittest -v tests.test_kyoto_impl45_final_market_research tests.test_jra_odds_matrix_parser
+      - name: Authenticate original and independently parse both historical markets
+        run: |
+          python - <<'PY'
+          import os,subprocess,hashlib,io,zipfile,json,tempfile,socket
+          from pathlib import Path
+          from diagnostics.kyoto_nov15_encrypted_evidence import decrypt_evidence
+          from diagnostics.kyoto_impl45_final_market_research import input_archive,inspect,final_phase,FILES,utc
+          from diagnostics.jra_official_market_navigation import find_market_links
+          from diagnostics.jra_one_shot_market_capture import exact_odds_action
+          from diagnostics.jra_market_source_chain import _html_race_identity
+          from urllib.parse import urlsplit
+          repo='papaneko-ai/kyoto-keiba-ai';rid='46235599305';aid=15299965958
+          zraw=subprocess.check_output(['gh','api',f'repos/{repo}/actions/artifacts/{aid}/zip'],timeout=30)
+          assert len(zraw)==77905 and hashlib.sha256(zraw).hexdigest()=='8ecf54618a64d06d34c4c80f958729b0918d7a36b10b5854e67315422349b0cf'
+          with tempfile.TemporaryDirectory() as t:
+              p=Path(t);c=p/'cipher';c.mkdir();q=p/'input';q.mkdir()
+              card,record,evidence=input_archive(q,os.environ['ARCHIVE_KEY'])
+              spec=record['race_spec']
+              def denied(*a,**k):raise RuntimeError('source_network_forbidden')
+              socket.socket.connect=denied;socket.create_connection=denied
+              with zipfile.ZipFile(io.BytesIO(zraw)) as z:
+                  files=[i for i in z.infolist() if not i.is_dir()]
+                  assert len(files)==2 and {Path(i.filename).name for i in files}=={'manifest.json','originals.tar.gz.aesgcm'}
+                  for i in files:
+                      assert '..' not in Path(i.filename).parts and 0<i.file_size<5000000
+                      (c/Path(i.filename).name).write_bytes(z.read(i))
+              root=p/'raw'
+              decrypt_evidence(c,root,key_hex=os.environ['ARCHIVE_KEY'],repo=repo,run_id=rid)
+              receipt=json.loads((root/'receipt.json').read_text())
+              assert (root/'official_racecard.html').read_bytes()==card and receipt['source_card']==evidence
+              assert receipt['prestart_credit']==0 and receipt['prediction_ready'] is False
+              host=urlsplit(spec.pc_racecard_url).hostname;url=f'https://{host}/JRADB/accessO.html'
+              def verified(filename,token):
+                  raw=(root/filename).read_bytes()
+                  s=[s for s in receipt['requests'] if s['file']==filename]
+                  assert len(s)==1
+                  s=s[0]
+                  assert s['sha256']==hashlib.sha256(raw).hexdigest() and s['bytes']==len(raw)
+                  assert s['requested_url']==url and s['response_url']==url and s['method']=='POST' and s['observed_action_token']==token
+                  assert utc(s['captured_at_utc'])>=utc(record['verified_start_utc'])
+                  return raw,s
+              menu,step=verified('official_odds_menu.html',exact_odds_action(card,'PC',race_day=spec.race_day,race_number=spec.race_number))
+              assert _html_race_identity(menu,spec.race_day,spec.venue,spec.race_number)
+              assert final_phase(menu)
+              links=find_market_links(menu,expected_race_day=spec.race_day,expected_race_number=spec.race_number,expected_host=host,allow_partial=True)
+              results={}
+              for market,filename in FILES.items():
+                  raw,s=verified(filename,links['markets'][market]['cname'])
+                  assert utc(s['captured_at_utc'])>=utc(step['captured_at_utc'])
+                  results[market]={**inspect(raw,market,spec,record['active_runners']),'source_sha256':s['sha256'],'captured_at_utc':s['captured_at_utc']}
+              out={'scope':'HISTORICAL_ONLY','source_revision':'359d25f7681c4d18ead94088e1bbeaede723b800','source_artifact_id':aid,'race':1,'registered_horses':len(record['active_runners']),'markets':results,'new_source_http_requests':0,'prestart_credit':0,'prediction_ready':False}
+              Path('matrix-proof.json').write_text(json.dumps(out,sort_keys=True))
+              print('ACTUAL_FINAL_MATRIX_PROOF',json.dumps(out,sort_keys=True))
+              assert all(v['final_page_observed'] for v in results.values())
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: actual-final-market-matrix-proof
+          path: matrix-proof.json
+          if-no-files-found: error
+          retention-days: 90
