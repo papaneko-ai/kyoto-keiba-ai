@@ -79,6 +79,52 @@ class OneShotTests(unittest.TestCase):
       active_runners=((1,1),(2,2)),now_utc="2026-11-06T10:00:00Z",opener=stub)
    self.assertTrue(all(x["captured_at_utc"] for x in r["request_receipts"]))
 
+class ItemIndependentMarketTests(unittest.TestCase):
+ def test_local_first_market_failure_does_not_stop_second(self):
+  from urllib.error import HTTPError
+  from unittest.mock import patch
+  from pathlib import Path
+  from tests.test_jra_market_source_chain import MENU,Q,B,RUNNERS,html as page
+  from diagnostics.jra_one_shot_market_capture import DEFAULT_RACE_SPEC
+  stamp=datetime(2026,11,7,0,tzinfo=timezone.utc)
+  def response(raw,url,token=None):
+   from hashlib import sha256
+   return {"raw":raw,"bytes":len(raw),"sha256":sha256(raw).hexdigest(),"captured_at_utc":stamp.isoformat(),"requested_url":url,"response_url":url,"method":"POST" if token else "GET","observed_action_token":token}
+  card=html(LINK);menu=page("オッズ",MENU);bracket=page("枠連",B);q=page("馬連",Q)
+  for code in (503,403,429,401):
+   calls=[]
+   def fetch(opener,channel,url,**kw):
+    token=kw.get("cname");calls.append(token)
+    if len(calls)==1:return response(card,url)
+    if len(calls)==2:return response(menu,url,token)
+    if len(calls)==3:raise HTTPError(url,code,"fixture",{},None)
+    return response(bracket,url,token)
+   with tempfile.TemporaryDirectory() as d,patch("diagnostics.jra_one_shot_market_capture.datetime") as clock,patch("diagnostics.jra_one_shot_market_capture.http_fetch",side_effect=fetch):
+    clock.now.return_value=stamp
+    r=capture(d,channel="PC",race_spec=DEFAULT_RACE_SPEC,verified_start_utc="2026-11-07T06:45:00Z",active_runners=RUNNERS,now_utc=stamp.isoformat(),opener=object())
+    self.assertEqual(len(calls),4 if code==503 else 3)
+    self.assertEqual((Path(d)/"bracket_quinella_original.html").is_file(),code==503)
+    self.assertFalse(r["pre_race_prices_accepted"])
+    self.assertEqual(r["market_errors"]["quinella"]["isolated"],code==503)
+  calls=[]
+  def targeted(opener,channel,url,**kw):
+   token=kw.get("cname");calls.append(token)
+   return response((card,menu,q)[len(calls)-1],url,token)
+  with tempfile.TemporaryDirectory() as d,patch("diagnostics.jra_one_shot_market_capture.datetime") as clock,patch("diagnostics.jra_one_shot_market_capture.http_fetch",side_effect=targeted):
+   clock.now.return_value=stamp
+   r=capture(d,channel="PC",race_spec=DEFAULT_RACE_SPEC,verified_start_utc="2026-11-07T06:45:00Z",active_runners=RUNNERS,now_utc=stamp.isoformat(),opener=object(),requested_markets=("quinella",))
+   self.assertEqual(len(calls),3);self.assertTrue((Path(d)/"quinella_original.html").is_file())
+   self.assertFalse((Path(d)/"bracket_quinella_original.html").exists())
+   self.assertFalse(r["pre_race_prices_accepted"])
+ def test_per_market_recovery_prefers_other_only_for_local_failure(self):
+  from diagnostics.kyoto_market_recovery_source_order import recovery_order
+  links={c:{"observed":True,"markets":{"quinella":{},"bracket_quinella":{}}} for c in ("PC","SP")}
+  attempts=[{"channel":"PC","market_errors":{"quinella":{"isolated":True}}}]
+  self.assertEqual(recovery_order("quinella","PC",links,attempts)["channels"],["SP","PC"])
+  self.assertEqual(recovery_order("bracket_quinella","PC",links,attempts)["channels"],["PC","SP"])
+  self.assertEqual(recovery_order("quinella","SP",links,[{"channel":"SP","market_errors":{"quinella":{"isolated":True}}}])["channels"],["PC","SP"])
+  self.assertEqual(recovery_order("quinella","PC",{"PC":links["PC"]},attempts)["channels"],["PC"])
+
 class FutureRaceCaptureTests(unittest.TestCase):
  FUTURE_PC='https://jra.jp/JRADB/accessD.html?CNAME=pw01dde0108202605011120261114%2F13'
  FUTURE_SP='https://sp.jra.jp/JRADB/accessD.html?CNAME=sw01dde0108202605011120261114%2FA0'

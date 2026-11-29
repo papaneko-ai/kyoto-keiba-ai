@@ -394,9 +394,23 @@ def persist_receipt_once(folder,name,receipt):
     except FileExistsError as exc:
         raise SourceChainError("source_receipt_already_exists") from exc
 
+MARKET_FAMILIES=("quinella","bracket_quinella")
+
+def isolated_market_failure(exc):
+    """Only proven local transport failure may allow the next market.
+    Explicit access refusal, origin/identity/cutoff violation and unknown
+    transport conditions remain terminal. Never use the other host to evade.
+    """
+    from urllib.error import HTTPError,URLError
+    if isinstance(exc,HTTPError):return exc.code in (404,408,410,500,502,503,504)
+    if isinstance(exc,(TimeoutError,ConnectionResetError,ConnectionAbortedError)):return True
+    if isinstance(exc,URLError):return isinstance(exc.reason,(TimeoutError,ConnectionResetError,ConnectionAbortedError))
+    return False
+
 def capture(out,*,channel,verified_start_utc,active_runners,now_utc=None,opener=None,
             race_spec=None,authorized_live_http=False,pacer=None,
-            expected_named_runners=None,auto_repair_broken_pc_link=False):
+            expected_named_runners=None,auto_repair_broken_pc_link=False,requested_markets=MARKET_FAMILIES):
+    if not isinstance(requested_markets,(tuple,list)) or not requested_markets or len(set(requested_markets))!=len(requested_markets) or not set(requested_markets)<=set(MARKET_FAMILIES):raise SourceChainError('invalid_requested_markets')
     spec=(race_spec or DEFAULT_RACE_SPEC).validate(require_channels=(channel,))
     folder=prepare_empty_original_directory(out)
     start=aware_utc(verified_start_utc)
@@ -550,14 +564,21 @@ def capture(out,*,channel,verified_start_utc,active_runners,now_utc=None,opener=
                     result["state"]="OFFICIAL_NOT_PUBLISHED"
                     return result
         market_originals={};urls={};times={}
-        for market in ("quinella","bracket_quinella"):
+        result["requested_markets"]=list(requested_markets)
+        result["market_errors"]={}
+        for market in requested_markets:
             if market not in markets["markets"]:continue
             record=markets["markets"][market]
             link=record["cname"]
             url=record["official_post_url"]
             if datetime.now(timezone.utc)>=start-timedelta(minutes=10):
                 raise SourceChainError("cutoff_reached_during_acquisition")
-            page=http_fetch(opener,channel,url,cname=link,referer=menu_url,pacer=pacer)
+            try:
+                page=http_fetch(opener,channel,url,cname=link,referer=menu_url,pacer=pacer)
+            except Exception as exc:
+                result["market_errors"][market]={"error_class":type(exc).__name__,"reason":str(exc)[:160],"isolated":isolated_market_failure(exc)}
+                if not isolated_market_failure(exc):raise
+                continue
             market_originals[market]=page["raw"]
             urls[market]=url
             times[market]=page["captured_at_utc"]
@@ -565,7 +586,8 @@ def capture(out,*,channel,verified_start_utc,active_runners,now_utc=None,opener=
             result["request_receipts"].append({"step":market,**{k:v for k,v in page.items() if k!="raw"}})
         if len(market_originals)!=2:
             result["state"]="PARTIAL_MARKET_ORIGINALS_CAPTURED"
-            result["missing_markets"]=[m for m in ("quinella","bracket_quinella") if m not in market_originals]
+            result["missing_markets"]=[m for m in requested_markets if m not in market_originals]
+            result["not_requested_markets"]=[m for m in MARKET_FAMILIES if m not in requested_markets]
             return result
         chain=audit_source_originals(menu["raw"],market_originals,urls,
           race_key=spec.race_id,race_day=spec.race_day,venue=spec.venue,race_number=spec.race_number,
@@ -639,7 +661,7 @@ def capture_hybrid(out, *, primary_channel, verified_start_utc, active_runners,
     runner=capture_fn or capture
     shared_pacer=shared_pacer or (RequestPacer() if authorized_live_http else None)
     outcomes=[]
-    def one(channel):
+    def one(channel,targets=None):
         channel_dir=folder / channel.lower()
         args=dict(channel=channel, verified_start_utc=verified_start_utc,
                   active_runners=active_runners, race_spec=spec,
@@ -647,6 +669,7 @@ def capture_hybrid(out, *, primary_channel, verified_start_utc, active_runners,
                   now_utc=now_utc)
         if capture_fn is None:
             args["expected_named_runners"]=expected_named_runners
+            if targets is not None:args["requested_markets"]=tuple(targets)
         if shared_pacer is not None and capture_fn is None:
             args["pacer"]=shared_pacer
         if openers is not None:
@@ -670,6 +693,8 @@ def capture_hybrid(out, *, primary_channel, verified_start_utc, active_runners,
                         accepted=state=="SOURCE_FROZEN",
                         saved_racecard_original=has_saved_original,
                         reason=result.get("reason"),
+                        market_errors=result.get("market_errors",{}),
+                        requested_markets=result.get("requested_markets",list(MARKET_FAMILIES)),
                         receipt_path=str(channel_dir/"receipt.json"))
         except Exception as exc:
             saved=(channel_dir/"official_racecard.html")
@@ -684,7 +709,7 @@ def capture_hybrid(out, *, primary_channel, verified_start_utc, active_runners,
     # Do not turn publication/permission/cutoff refusals into a second GET.
     fallback_allowed={"CAPTURE_BLOCKED",
                       "OFFICIAL_MENU_NEEDS_RACE_NAVIGATION",
-                      "MARKETS_FAILED_VALIDATION"}
+                      "MARKETS_FAILED_VALIDATION","PARTIAL_MARKET_ORIGINALS_CAPTURED"}
     selected=primary_channel if first["accepted"] else None
     # Do not camouflage a wrong identity, source-content contradiction or
     # unsafe market phase as a normal transient-channel failure.
@@ -709,7 +734,7 @@ def capture_hybrid(out, *, primary_channel, verified_start_utc, active_runners,
     # a second official host. Link-not-found (404/410) may use an
     # independently verified alternative under the existing one-shot policy.
     terminal_transport_conflicts=(
-        "HTTP Error 403", "HTTP Error 429", "HTTPError:HTTP Error 403",
+        "HTTP Error 401", "HTTP Error 403", "HTTP Error 429", "HTTPError:HTTP Error 403",
         "HTTPError:HTTP Error 429", "redirect_forbidden",
         "official_http_response_invalid", "invalid_target_origin",
         "LIVE_HTTP_NOT_AUTHORIZED", "race_spec_unverified",
@@ -720,8 +745,24 @@ def capture_hybrid(out, *, primary_channel, verified_start_utc, active_runners,
                        terminal_conflicts+terminal_transport_conflicts)
     if (not selected and first["state"] in fallback_allowed
             and not unsafe_primary and other_source_available):
-        second=one(other)
-        outcomes.append(second)
+        targets=MARKET_FAMILIES
+        # Verify original bytes before deciding which market to request on the
+        # other channel. A partial receipt flag alone never suppresses a fetch.
+        if capture_fn is None:
+            try:
+                from diagnostics.kyoto_g06_item_level_recovery import recover_saved_markets
+                independent=recover_saved_markets(folder,race_spec=spec,active_runners=active_runners,
+                    verified_start_utc=verified_start_utc)
+                targets=tuple(m for m in MARKET_FAMILIES if independent["markets"][m]["state"]!="VERIFIED")
+                if independent.get("cancellation_conflict"):targets=MARKET_FAMILIES
+            except (ValueError,KeyError,TypeError,OSError,AttributeError):targets=MARKET_FAMILIES
+        route_basis["missing_market_targets"]=list(targets)
+        if targets:
+            second=one(other,targets)
+            outcomes.append(second)
+        else:
+            second={"accepted":False}
+        
         if second["accepted"]:
             selected=other
     elif selected and independent_crosscheck and other_source_available:

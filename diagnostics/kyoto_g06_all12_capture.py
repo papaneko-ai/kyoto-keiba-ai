@@ -205,8 +205,9 @@ def run_twelve(root, *, records, authorized_live_http=False, runner=None,
                 attempts=receipt.get("attempts",[])
                 refusal=any(
                     any(token in str(a.get("reason") or "").lower()
-                        for token in ("403","429","redirect_forbidden",
-                                      "access_denied","permission","unauthorized"))
+                        for token in ("401","403","429","redirect_forbidden",
+                                      "access_denied","permission","unauthorized","forbidden",
+                                      "aux_recovery_boundary","cutoff_reached_during","official_http_response_invalid","invalid_target_origin"))
                     for a in attempts if isinstance(a,dict))
                 if not refusal:
                     for missing in MARKETS:
@@ -219,8 +220,12 @@ def run_twelve(root, *, records, authorized_live_http=False, runner=None,
                                 {"state":"G06_TIME_BUDGET_RESERVED_FOR_SEALING",
                                  "market":missing})
                             break
-                        for channel in (item["primary_channel"],
-                                        "SP" if item["primary_channel"]=="PC" else "PC"):
+                        # Decide per missing market, using the exact observed
+                        # link and local failure evidence, not blanket PC priority.
+                        from diagnostics.kyoto_market_recovery_source_order import recovery_order
+                        order=recovery_order(missing,item["primary_channel"],market_link_proof,attempts)
+                        entry.setdefault("per_market_source_order",{})[missing]=order
+                        for channel in order["channels"]:
                             if capture_deadline_monotonic is not None and budget_clock()>=capture_deadline_monotonic:
                                 entry["live_market_recovery_attempts"].append(
                                     {"state":"G06_TIME_BUDGET_RESERVED_FOR_SEALING",
@@ -238,7 +243,9 @@ def run_twelve(root, *, records, authorized_live_http=False, runner=None,
                                 state=response["state"]
                                 entry["live_market_recovery_attempts"].append(
                                     {"channel":channel,"market":missing,"state":state})
-                                if "403" in str(response.get("reason","")) or "429" in str(response.get("reason","")):
+                                reason=str(response.get("reason","")).lower()
+                                if any(x in reason for x in ("401","403","429","redirect_forbidden","permission","unauthorized","forbidden","invalid_target_origin","official_http_response_invalid")):
+                                    refusal=True
                                     break
                                 recovered=recover_saved_markets(output,race_spec=spec,
                                     active_runners=item["active_runners"],
@@ -250,6 +257,9 @@ def run_twelve(root, *, records, authorized_live_http=False, runner=None,
                                     {"channel":channel,"market":missing,
                                      "state":"RECOVERY_NOT_EXECUTED",
                                      "reason":type(exc).__name__+":"+str(exc)[:120]})
+                        # A refusal is global: do not continue to the other
+                        # market or channel to evade it.
+                        if refusal:break
                         # Each existing channel gets at most one bounded
                         # recovery attempt. No fabricated URL or blind replay.
                     entry["item_level_recovery"]=recovered
