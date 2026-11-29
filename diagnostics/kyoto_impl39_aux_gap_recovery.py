@@ -119,7 +119,7 @@ def load_prior(day,repo,key,run_id,*,monotonic=time.monotonic):
             with tempfile.TemporaryDirectory(prefix="kyoto_aux_recovery_prior_") as tmp:
                 base=Path(tmp);cipher=base/"cipher";cipher.mkdir();raw=base/"raw"
                 subprocess.run(["gh","run","download",str(rid),"--repo",repo,"--name",name,"--dir",str(cipher)],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=True,timeout=timeout(12))
-                decrypt_evidence(cipher,raw,key_hex=key,repo=repo,run_id=str(rid))
+                decrypt_evidence(cipher,raw,key_hex=key,repo=repo,run_id=str(rid),day=day)
                 if lane=="sp":
                     from diagnostics.kyoto_weekend_postflight import check_originals
                     from diagnostics.kyoto_impl31_sp_saved_roster_audit import assess_checked

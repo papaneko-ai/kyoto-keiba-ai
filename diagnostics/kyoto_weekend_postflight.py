@@ -17,7 +17,7 @@ def _utc(value):
     except (ValueError,TypeError,AttributeError):
         return False
 
-def check_originals(root, *, day, channel):
+def check_originals(root, *, day, channel, legacy_racewise=False):
     root=Path(root)
     if not valid_meeting_day(day) or channel not in ("PC","SP"):
         raise ValueError("invalid_identity")
@@ -80,6 +80,7 @@ def check_originals(root, *, day, channel):
     if not saved_path.is_file() and not discovery_path.is_file() and not racewise:
         report["state"]="SP_RECEIPT_MISSING"
         return report
+    discovery_errors=[]
     try:
         if saved_path.is_file():
             saved=json.loads(saved_path.read_text(encoding="utf8"))
@@ -117,26 +118,44 @@ def check_originals(root, *, day, channel):
             discovery=json.loads(discovery_path.read_text(encoding="utf8"))
             if discovery.get("day")!=day or not discovery.get("not_pc_derived"):
                 raise ValueError("discovery_day_or_provenance_invalid")
-            for item in discovery.get("attempts",[]):
-                if not item.get("file"):
-                    continue
-                name=item["file"]
-                if not re.fullmatch(r"official_sp_discovery_[1-6]\.html",name):
-                    raise ValueError("discovery_original_name_invalid")
-                path=root/name
-                if (not path.is_file() or path.is_symlink()
-                    or hashlib.sha256(path.read_bytes()).hexdigest()!=item.get("sha256")
-                    or not _utc(item.get("captured_at_utc"))):
-                    raise ValueError("discovery_original_invalid")
-                if "adaptive_navigation_repair" in item:
-                    from diagnostics.kyoto_adaptive_repair import recover_action
-                    stage="entry" if item.get("url")=="https://sp.jra.jp/" else "meeting"
-                    _,_,_,recomputed=recover_action(path.read_bytes(),day,"SP",stage)
-                    if recomputed!=item["adaptive_navigation_repair"]:
-                        raise ValueError("adaptive_sp_repair_receipt_mismatch")
-                report["source_rows"].append({"filename":name,
-                    "sha256":item["sha256"],
-                    "captured_at_utc":item["captured_at_utc"]})
+            attempts=discovery.get("attempts",[])
+            local_discovery=racewise and not legacy_racewise
+            conflicts=set();seen={}
+            if local_discovery:
+                if not isinstance(attempts,list):raise ValueError("discovery_attempts_shape")
+                for item in attempts:
+                    if isinstance(item,dict) and isinstance(item.get("file"),str):
+                        name=item["file"]
+                        if name in seen and seen[name]!=item:conflicts.add(name)
+                        seen[name]=item
+                seen={}
+            for index,item in enumerate(attempts):
+                try:
+                    if not isinstance(item,dict):raise ValueError("discovery_attempt_shape")
+                    if not item.get("file"):continue
+                    name=item["file"]
+                    if not re.fullmatch(r"official_sp_discovery_[1-6]\.html",name):
+                        raise ValueError("discovery_original_name_invalid")
+                    if local_discovery and name in conflicts:raise ValueError("discovery_original_conflicting_receipts")
+                    if local_discovery and name in seen:continue
+                    seen[name]=item
+                    path=root/name
+                    if (not path.is_file() or path.is_symlink()
+                        or hashlib.sha256(path.read_bytes()).hexdigest()!=item.get("sha256")
+                        or not _utc(item.get("captured_at_utc"))):
+                        raise ValueError("discovery_original_invalid")
+                    if "adaptive_navigation_repair" in item:
+                        from diagnostics.kyoto_adaptive_repair import recover_action
+                        stage="entry" if item.get("url")=="https://sp.jra.jp/" else "meeting"
+                        _,_,_,recomputed=recover_action(path.read_bytes(),day,"SP",stage)
+                        if recomputed!=item["adaptive_navigation_repair"]:
+                            raise ValueError("adaptive_sp_repair_receipt_mismatch")
+                    report["source_rows"].append({"filename":name,
+                        "sha256":item["sha256"],
+                        "captured_at_utc":item["captured_at_utc"]})
+                except (OSError,ValueError,TypeError,KeyError,AttributeError) as exc:
+                    if not local_discovery:raise
+                    discovery_errors.append({"attempt_index":index,"error_class":type(exc).__name__})
         if racewise:
             # The live all-12 adapter prefixes each original and its receipt.
             # Do not confuse a verified discovery page with verified race bytes.
@@ -182,6 +201,7 @@ def check_originals(root, *, day, channel):
                                 raise ValueError("sp_race_original_sha_or_day_utc_mismatch")
                             race_rows.append({"filename":path.name,"sha256":digest,"captured_at_utc":stamp})
                         except (OSError,ValueError,TypeError,KeyError,AttributeError) as exc:
+                            if legacy_racewise:raise
                             rejected_files.append({"filename":prefix+name,"error_class":type(exc).__name__})
                     report["source_rows"].extend(race_rows)
                     names={r["filename"] for r in race_rows}
@@ -194,7 +214,8 @@ def check_originals(root, *, day, channel):
                     checks[str(number)]={"state":"RACE_ORIGINAL_REJECTED","verified_files":0,"error_class":type(exc).__name__}
             # Keep independently verified bytes from unaffected races. A bad
             # race prevents a lane-wide integrity claim, not the AES archive.
-            rejected=any(v["state"] in ("RACE_ORIGINAL_REJECTED","DIGEST_UTC_PARTIAL") for v in checks.values())
+            if discovery_errors:report["sp_discovery_rejected"]=discovery_errors
+            rejected=bool(discovery_errors) or any(v["state"] in ("RACE_ORIGINAL_REJECTED","DIGEST_UTC_PARTIAL") for v in checks.values())
             report["state"]="SP_RACEWISE_PARTIAL_INTEGRITY" if rejected else "SP_RAW_ORIGINALS_DIGEST_UTC_CONSISTENT_ONLY"
             report["source_verified"]=bool(report["source_rows"]) and not rejected
         else:

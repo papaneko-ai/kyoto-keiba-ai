@@ -11,7 +11,7 @@ from diagnostics.kyoto_g03_independent_partial import verify_partial
 from diagnostics.jra_pending_profile_plan import trusted_url
 from diagnostics.kyoto_g04_all_horse_profiles import _utc,MAX_PROFILE,MAX_HORSES
 from diagnostics.kyoto_nov15_encrypted_evidence import decrypt_evidence
-from diagnostics.kyoto_meeting_source_index import source_runs,source_run_batches,legacy_observer
+from diagnostics.kyoto_meeting_source_index import source_run_batches,legacy_observer,legacy_auxiliary
 from diagnostics.kyoto_acquisition_context import valid_meeting_day
 
 def candidates(root,day,run_id,*,include_partial=False):
@@ -59,7 +59,7 @@ def candidates(root,day,run_id,*,include_partial=False):
             continue
     return found
 
-def recover(day,repo,key,run_id,*,deadline,monotonic=time.monotonic):
+def recover(day,repo,key,run_id,*,deadline,monotonic=time.monotonic,api=None,download=None):
     """Spend at most the remaining bounded resume window on GitHub, not JRA."""
     if not valid_meeting_day(day) or not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+",repo) or not str(run_id).isdigit():
         raise ValueError("resume_identity")
@@ -67,26 +67,48 @@ def recover(day,repo,key,run_id,*,deadline,monotonic=time.monotonic):
         remaining=deadline-monotonic()
         if remaining<=0:raise TimeoutError("resume_budget_exhausted")
         return min(cap,remaining)
-    def api(path):
+    def default_api(path):
         return json.loads(subprocess.check_output(["gh","api",path],stderr=subprocess.DEVNULL,text=True,timeout=timeout(8)))
-    found={};errors=[]
+    def default_download(rid,name,cipher):
+        subprocess.run(["gh","run","download",str(rid),"--repo",repo,"--name",name,"--dir",str(cipher)],
+            stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=True,timeout=timeout(20))
+    api=api or default_api;download=download or default_download
+    found={};errors=[];opened=[]
     try:
-        for rid in source_runs(day,repo,api,"pc",errors,legacy=legacy_observer(day),exclude_run_id=run_id):
+        # Auxiliary repair archives contain the same independently bound G03/
+        # G04 originals as ordinary PC slots. Search repair archives first
+        # for historical meetings; generic pages contain both lanes. Process
+        # each discovered page before the next; absent auxiliary data does not
+        # veto PC originals.
+        from itertools import chain
+        historical=legacy_auxiliary(day)+legacy_observer(day)
+        batches=source_run_batches(day,repo,api,("pc","auxiliary"),errors,
+            legacy=historical,exclude_run_id=run_id)
+        for rid,lane in chain.from_iterable(batches):
             if monotonic()>=deadline:break
             try:
-                listing=api(f"repos/{repo}/actions/runs/{rid}/artifacts?per_page=100")
+                name=f"kyoto-{lane}-{rid}-{day}"
+                listing=api(f"repos/{repo}/actions/runs/{rid}/artifacts?name={name}&per_page=100")
                 arts=listing["artifacts"]
-                if listing["total_count"]!=len(arts):raise ValueError("resume_artifact_index_incomplete")
-                name=f"kyoto-pc-{rid}-{day}"
-                matches=[a for a in arts if a["name"]==name and a["expired"] is False]
+                if not isinstance(arts,list) or type(listing["total_count"]) is not int or listing["total_count"]!=len(arts):
+                    raise ValueError("resume_artifact_index_incomplete")
+                matches=[a for a in arts if isinstance(a,dict) and a.get("name")==name and a.get("expired") is False]
                 if len(matches)!=1:continue
+                binding=matches[0].get("workflow_run")
+                if binding is not None and (not isinstance(binding,dict) or binding.get("id")!=rid):
+                    raise ValueError("resume_artifact_run_mismatch")
                 with tempfile.TemporaryDirectory(prefix="kyoto_profile_resume_") as d:
                     cipher=Path(d)/"cipher";cipher.mkdir();raw=Path(d)/"raw"
-                    subprocess.run(["gh","run","download",str(rid),"--repo",repo,"--name",name,"--dir",str(cipher)],
-                        stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=True,timeout=timeout(20))
-                    decrypt_evidence(cipher,raw,key_hex=key,repo=repo,run_id=str(rid))
-                    for k,item in candidates(raw,day,rid).items():
-                        if k not in found:found[k]=item
-            except Exception as exc:errors.append({"run_id":str(rid),"error_class":type(exc).__name__})
+                    download(rid,name,cipher)
+                    decrypt_evidence(cipher,raw,key_hex=key,repo=repo,run_id=str(rid),day=day)
+                    items=candidates(raw,day,rid)
+                    opened.append({"run_id":str(rid),"lane":lane,"candidates":len(items)})
+                    for k,item in items.items():
+                        # Preserve newest independently bound raw observation.
+                        # The live consumer still revalidates both parsers.
+                        old=found.get(k)
+                        if old is None or (_utc(item["captured_at_utc"]),int(item["run_id"]))>(_utc(old["captured_at_utc"]),int(old["run_id"])):
+                            found[k]=item
+            except Exception as exc:errors.append({"run_id":str(rid),"lane":lane,"error_class":type(exc).__name__})
     except Exception as exc:errors.append({"error_class":type(exc).__name__})
-    return found,{"cached_candidates":len(found),"errors":errors}
+    return found,{"cached_candidates":len(found),"opened_sources":opened,"errors":errors}

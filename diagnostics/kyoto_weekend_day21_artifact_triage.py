@@ -4,7 +4,7 @@ Do not use Actions job success or artifact existence as proof of JRA success.
 Decrypted HTML is ephemeral and never included in the published triage report.
 """
 from __future__ import annotations
-import argparse,hashlib,json,os,tempfile
+import argparse,hashlib,json,os,tempfile,re
 from datetime import datetime,timezone
 from pathlib import Path
 from diagnostics.kyoto_nov15_encrypted_evidence import decrypt_evidence
@@ -75,6 +75,21 @@ def assess_lane(root,*,day,channel,key,repo,run_id,sp_context=None,planning_only
             if post.get("day")!=day or post.get("channel")!=channel:
                 result["state"]="POSTFLIGHT_DAY_OR_CHANNEL_MISMATCH"
                 return result
+            # Recompute the old report exactly before accepting a format
+            # migration. Never accept arbitrary new rows or stale PASS flags.
+            # AES has already authenticated the entire immutable archive.
+            fresh=None
+            racewise=channel=="SP" and any(re.fullmatch(r"r(?:0[1-9]|1[0-2])_(?:official_sp_.*\.html|sp_receipt\.json)|sp_all12_receipt\.json",p.name) for p in source.iterdir())
+            if racewise or (channel=="SP" and (day in ("20261128","20261129") or "sp_race_integrity" in post)):
+                from diagnostics.kyoto_weekend_postflight import check_originals
+                fresh=check_originals(source,day=day,channel=channel)
+                if "sp_race_integrity" in fresh and fresh!=post:
+                    legacy=check_originals(source,day=day,channel=channel,legacy_racewise=True)
+                    if legacy!=post:
+                        result["state"]="SP_RACEWISE_POSTFLIGHT_MISMATCH"
+                        return result
+                    post=fresh
+                    result["sp_postflight_replay_upgrade"]="EXACT_LEGACY_RECOMPUTED"
             rows=post.get("source_rows")
             if not isinstance(rows,list) or not rows:
                 result["state"]="POSTFLIGHT_NO_SOURCE_ROWS"
@@ -87,9 +102,7 @@ def assess_lane(root,*,day,channel,key,repo,run_id,sp_context=None,planning_only
                     not _utc(row.get("captured_at_utc"))):
                     result["state"]="SOURCE_SHA_UTC_MISMATCH"
                     return result
-            if channel=="SP" and (day in ("20261128","20261129") or "sp_race_integrity" in post):
-                from diagnostics.kyoto_weekend_postflight import check_originals
-                fresh=check_originals(source,day=day,channel=channel)
+            if fresh is not None:
                 if "sp_race_integrity" in fresh:
                     if fresh!=post:
                         result["state"]="SP_RACEWISE_POSTFLIGHT_MISMATCH"

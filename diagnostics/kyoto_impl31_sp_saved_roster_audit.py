@@ -130,18 +130,22 @@ def assess_checked(root,day,post,*,observed_links=None):
         doc=json.loads(discovery.read_text(encoding='utf8'))
         if doc.get('day')==day and doc.get('not_pc_derived') is True:
             for x in doc.get('attempts',[]):
-                name=x.get('file')
-                if name not in verified or not re.fullmatch(r'official_sp_discovery_[1-6]\.html',name):continue
-                row=verified[name];raw=(root/name).read_bytes()
-                if digest(raw)!=row['sha256'] or utc(row['captured_at_utc']).strftime('%Y%m%d')!=day:continue
-                if not isinstance(x.get('url'),str):continue
-                u=urlsplit(x['url'])
-                if u.scheme!='https' or u.netloc not in ('sp.jra.jp','app.jra.jp') or u.fragment:continue
-                for n,links in observed_kyoto_race_candidates(raw,x['url'],day).items():
-                    for v in links:
-                        if exact_mobile_race(v,day,int(n)):
-                            stamp=utc(row['captured_at_utc'])
-                            anchors[n][v]=min(stamp,anchors[n].get(v,stamp))
+                try:
+                    name=x.get('file')
+                    if name not in verified or not re.fullmatch(r'official_sp_discovery_[1-6]\.html',name):continue
+                    row=verified[name];raw=(root/name).read_bytes()
+                    if (digest(raw)!=row['sha256'] or x.get('sha256')!=row['sha256']
+                        or utc(x['captured_at_utc'])!=utc(row['captured_at_utc'])
+                        or utc(row['captured_at_utc']).strftime('%Y%m%d')!=day):continue
+                    if not isinstance(x.get('url'),str):continue
+                    u=urlsplit(x['url'])
+                    if u.scheme!='https' or u.netloc not in ('sp.jra.jp','app.jra.jp') or u.fragment:continue
+                    for n,links in observed_kyoto_race_candidates(raw,x['url'],day).items():
+                        for v in links:
+                            if exact_mobile_race(v,day,int(n)):
+                                stamp=utc(row['captured_at_utc'])
+                                anchors[n][v]=min(stamp,anchors[n].get(v,stamp))
+                except (ValueError,TypeError,KeyError,OSError,AttributeError):continue
     # Optional local-only navigation evidence from the same authenticated
     # discovery originals. This is not a roster or market certificate.
     if observed_links is not None and post.get("state")!="SP_PROVENANCE_REJECTED":
