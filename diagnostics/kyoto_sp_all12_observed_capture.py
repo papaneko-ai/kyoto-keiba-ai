@@ -132,7 +132,7 @@ def capture_all(root, *, day, opener, pacer, deadline_monotonic=None, monotonic=
     order=list(range(1,13)) if race_order is None else list(race_order)
     if any(type(n) is not int for n in order) or sorted(order)!=list(range(1,13)):
         raise ValueError("invalid_sp_race_order")
-    transport=_SPTransportBoundary(opener,deadline_monotonic,monotonic) if day in ("20261128","20261129") else None
+    transport=_SPTransportBoundary(opener,deadline_monotonic,monotonic)
     outcomes = {}
     for number in order:
         urls = candidates[str(number)]

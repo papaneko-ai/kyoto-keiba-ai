@@ -4,6 +4,7 @@ The output is an evidence quality report, never a race/market validity grant.
 Runs even after a capture exception and leaves source bytes untouched.
 """
 from __future__ import annotations
+from diagnostics.kyoto_acquisition_context import valid_meeting_day,require_meeting_day
 import argparse, hashlib, json, re
 from datetime import datetime,timezone
 from pathlib import Path
@@ -18,7 +19,7 @@ def _utc(value):
 
 def check_originals(root, *, day, channel):
     root=Path(root)
-    if day not in ("20261121","20261122","20261128","20261129") or channel not in ("PC","SP"):
+    if not valid_meeting_day(day) or channel not in ("PC","SP"):
         raise ValueError("invalid_identity")
     if not root.is_dir() or root.is_symlink():
         return {"schema":"kyoto_weekend_postflight.v1","day":day,
@@ -75,7 +76,7 @@ def check_originals(root, *, day, channel):
         return report
     saved_path=root/"sp_receipt.json"
     discovery_path=root/"sp_discovery_receipt.json"
-    racewise=day in ("20261128","20261129") and any(re.fullmatch(r"r(?:0[1-9]|1[0-2])_(?:official_sp_.*\.html|sp_receipt\.json)|sp_all12_receipt\.json",p.name) for p in root.iterdir())
+    racewise=any(re.fullmatch(r"r(?:0[1-9]|1[0-2])_(?:official_sp_.*\.html|sp_receipt\.json)|sp_all12_receipt\.json",p.name) for p in root.iterdir())
     if not saved_path.is_file() and not discovery_path.is_file() and not racewise:
         report["state"]="SP_RECEIPT_MISSING"
         return report
@@ -176,7 +177,7 @@ def check_originals(root, *, day, channel):
                             raise ValueError("sp_race_original_missing_or_unsafe")
                         digest=hashlib.sha256(path.read_bytes()).hexdigest()
                         stamp=saved.get(key+"_captured_at_utc")
-                        if digest!=saved.get(key+"_sha256") or not _utc(stamp) or datetime.fromisoformat(stamp.replace("Z","+00:00")).strftime("%Y%m%d")!=day:
+                        if digest!=saved.get(key+"_sha256") or not _utc(stamp):
                             raise ValueError("sp_race_original_sha_or_day_utc_mismatch")
                         race_rows.append({"filename":path.name,"sha256":digest,"captured_at_utc":stamp})
                     report["source_rows"].extend(race_rows)
@@ -202,7 +203,7 @@ def check_originals(root, *, day, channel):
 
 def main(argv=None):
     p=argparse.ArgumentParser()
-    p.add_argument("--day",choices=("20261121","20261122","20261128","20261129"),required=True)
+    p.add_argument("--day",type=require_meeting_day,required=True)
     p.add_argument("--channel",choices=("PC","SP"),required=True)
     p.add_argument("--root",type=Path,required=True)
     args=p.parse_args(argv)

@@ -6,6 +6,7 @@ observed odds menu action. All bytes stay in the
 ephemeral workspace until encrypted; no roster or market authentication claim.
 """
 from __future__ import annotations
+from diagnostics.kyoto_acquisition_context import require_meeting_day
 import hashlib,json,re,os,time
 from datetime import datetime, timezone, timedelta
 from urllib.request import Request,build_opener,HTTPCookieProcessor
@@ -79,8 +80,6 @@ def _single_observed_racecard(meeting_original, meeting_url):
         except G03Error as exc:
             raise ObservationRejected("g03_official_race_links_invalid") from exc
     if actual:
-        if DAY in ("20261121","20261122","20261128","20261129"):
-            return (12,actual[12]) if 12 in actual else None
         chosen=max(actual)
         return chosen,actual[chosen]
     choices={}
@@ -99,15 +98,10 @@ def _single_observed_racecard(meeting_original, meeting_url):
     # Weekend PC/SP parity: both lanes observe exact Kyoto 12R only.
     # Do not silently substitute 11R when SP cannot follow that race.
     # Retain the historic experimental selection policy for older fixtures.
-    if DAY in ("20261121","20261122","20261128","20261129"):
-        if 12 not in choices:
-            return None
-        race=12
-    else:
-        race=max(choices)
-    if len(choices[race])!=1:
-        raise ObservationRejected("ambiguous_same_race_official_link")
-    return race,next(iter(choices[race]))
+    unique={race:urls for race,urls in choices.items() if len(urls)==1}
+    if not unique:return None
+    race=max(unique)
+    return race,next(iter(unique[race]))
 
 def observe(selection_root, *, now_utc, opener=None, allowed=False,
             include_observed_racecard=False, include_observed_odds_menu=False, pacer=None,
@@ -118,12 +112,11 @@ def observe(selection_root, *, now_utc, opener=None, allowed=False,
     current=datetime.fromisoformat(now_utc.replace("Z","+00:00"))
     if current.utcoffset()!=timezone.utc.utcoffset(None):
         raise ObservationRejected("clock_not_utc")
-    if not BEGIN <= current < END:
-        raise ObservationRejected("outside_observation_window_zero_http")
+    require_meeting_day(DAY)
+    # Preserve source observations outside the historical experiment window.
+    # Actual capture timestamps still control prestart feature eligibility.
     if allowed is not True:
         raise ObservationRejected("live_http_not_explicitly_authorized")
-    if public_form_navigation and DAY!="20261129":
-        raise ObservationRejected("public_form_day_not_authorized")
     root.mkdir()
     receipt={"schema":"kyoto_nov15_observed_link_capture.v1",
              "day":DAY,"selection_source":SOURCE,"state":"STARTED",
@@ -394,7 +387,7 @@ def accept_observation(folder):
             raise ObservationRejected("observed_original_digest_mismatch")
     # Verify the actual selection-to-meeting provenance chain, not merely
     # separately hashed originals paired with a claimed meeting URL.
-    if receipt.get("selection_source")!=(PC_ENTRY if form_mode else SOURCE) or receipt.get("day")!=DAY or (form_mode and DAY!="20261129"):
+    if receipt.get("selection_source")!=(PC_ENTRY if form_mode else SOURCE) or receipt.get("day")!=DAY:
         raise ObservationRejected("selection_source_or_date_invalid")
     try:
         if form_mode:

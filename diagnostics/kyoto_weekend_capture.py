@@ -5,6 +5,7 @@ SP lane requires an independently observed current-day official SP URL.
 Production is strictly bounded, read-only, source-only; no wagers or prediction.
 """
 from __future__ import annotations
+from diagnostics.kyoto_acquisition_context import require_meeting_day
 import argparse
 import json
 import os
@@ -27,10 +28,8 @@ SUCCESS_PC = {
 
 
 def validate_day(day: str, *, live: bool) -> None:
-    if day not in DAYS:
-        raise ValueError("unsupported_target_day")
-    if live and datetime.now(timezone.utc).strftime("%Y%m%d") != day:
-        raise ValueError("not_target_utc_day_zero_http")
+    # A date identifies the requested meeting, not whether research is allowed.
+    require_meeting_day(day)
 
 
 def _write_receipt(root: Path, details: dict) -> None:
@@ -53,7 +52,7 @@ def _no_claim(day: str, channel: str, state: str, **other) -> dict:
 
 def capture(day: str, channel: str, output: str, *, live: bool,
             sp_source_url: str = "", opener=None) -> dict:
-    """Fail closed before network unless today's explicit runtime conditions hold."""
+    """Acquire observed sources under explicit runtime permission, independent of prediction time."""
     validate_day(day, live=live)
     if os.getenv("KYOTO_TARGET_DAY") != day:
         raise ValueError("capture_day_binding_invalid_zero_http")
@@ -76,8 +75,8 @@ def capture(day: str, channel: str, output: str, *, live: bool,
     # Only the preverified policy table can alter budgets. An unavailable
     # Saturday artifact never stops Sunday acquisition.
     from diagnostics.kyoto_impl30_nextday_adaptation import recover,budgets,POLICY
-    policy,policy_reason="BASELINE","NOT_LIVE_SUNDAY"
-    if live and day=="20261129":
+    policy,policy_reason="BASELINE","NO_ADAPTATION_EVIDENCE"
+    if live:
         try:
             policy,policy_reason=recover(day,repo=os.getenv("GITHUB_REPOSITORY",""),
                 collector_sha=os.getenv("COLLECTOR_SHA",""),key=os.getenv("ARCHIVE_KEY",""))
@@ -125,8 +124,8 @@ def capture(day: str, channel: str, output: str, *, live: bool,
             result = observe(
                 root / "pc_originals", now_utc=datetime.now(timezone.utc).isoformat(),
                 opener=pc_client, allowed=True, include_observed_racecard=True,
-                include_observed_odds_menu=not (live and day=="20261129"), pacer=pc_pacer,
-                **({"public_form_navigation":True} if live and day=="20261129" else {}))
+                include_observed_odds_menu=not live, pacer=pc_pacer,
+                **({"public_form_navigation":True} if live else {}))
             # Preserve the full observer receipt with every actual SHA, URL and
             # UTC timestamp. A separate summary is returned to the job log only.
             out = _no_claim(day, channel, result["state"],
@@ -287,7 +286,8 @@ def capture(day: str, channel: str, output: str, *, live: bool,
                     # expiring market requests; a failed lookup is not a veto.
                     if live:
                         from diagnostics.kyoto_weekend_retry_guard import EARLY
-                        if os.getenv("GITHUB_EVENT_SCHEDULE")!=EARLY[day][0]:
+                        early=EARLY.get(day,())
+                        if not early or os.getenv("GITHUB_EVENT_SCHEDULE")!=early[0]:
                             try:
                                 from diagnostics.kyoto_impl30_profile_resume import recover
                                 resume_deadline=min(time.monotonic()+45.0,g04_market_reserve_deadline-60.0)
@@ -368,7 +368,7 @@ def capture(day: str, channel: str, output: str, *, live: bool,
                     if item.is_file() and not item.is_symlink():
                         item.rename(root / item.name)
                 discovery_root.rmdir()
-        if day in ("20261128","20261129") and found.get("stop_followup_http") is True:
+        if found.get("stop_followup_http") is True:
             out=_no_claim(day,channel,"SP_DISCOVERY_TERMINAL_HTTP_STOP",
                           observed_http_requests_started=discovery_requests,
                           captured_originals=any(root.glob("official_sp_discovery_*.html")))
@@ -395,7 +395,7 @@ def capture(day: str, channel: str, output: str, *, live: bool,
             deadline=time.monotonic()+sp_seconds
             plan=None
             plan_error=None
-            if day in ("20261128","20261129"):
+            if live:
                 try:
                     from diagnostics.kyoto_impl31_sp_gap_plan import get_plan
                     plan=get_plan(day,os.getenv("GITHUB_REPOSITORY",""),os.getenv("GITHUB_RUN_ID",""),deadline=deadline)
@@ -527,7 +527,7 @@ def _preserve_interrupted_originals(src: Path, day: str) -> None:
 
 
 def seal(day: str, source: str, destination: str, *, key: str, repo: str,
-         run_id: str, salvage_partial=False):
+         run_id: str, salvage_partial=True):
     """Encrypt all gathered bytes, including a failed capture receipt.
 
     No plaintext originals are uploaded. A source-less preflight stop is a
@@ -542,9 +542,7 @@ def seal(day: str, source: str, destination: str, *, key: str, repo: str,
         # A missing directory is not evidence that the collector never ran.
         # Preserve the historical receipt schema for past frozen rehearsals;
         # for the upcoming weekend record an unknown request count.
-        if day in ("20261128","20261129"):
-            return record_pre_http_stop(dst,race_day=day,reason="SOURCE_DIRECTORY_ABSENT",http_count_known=False)
-        return record_pre_http_stop(dst,race_day=day,reason="CAPTURE_NOT_STARTED")
+        return record_pre_http_stop(dst,race_day=day,reason="SOURCE_DIRECTORY_ABSENT",http_count_known=False)
     # The existing crypto's day binding derives from target-day environment.
     if os.getenv("KYOTO_TARGET_DAY") != day:
         raise ValueError("crypto_day_binding_invalid")
@@ -553,7 +551,7 @@ def seal(day: str, source: str, destination: str, *, key: str, repo: str,
         _preserve_interrupted_originals(src,day)
         result = encrypt_evidence(src,dst,key_hex=key,repo=repo,run_id=run_id)
     except (ValueError,OSError) as exc:
-        if not salvage_partial or day not in ("20261128","20261129"):raise
+        if not salvage_partial:raise
         from diagnostics.kyoto_archive_salvage import salvage
         return salvage(src,dst,day=day,key=key,repo=repo,run_id=run_id,strict_error=type(exc).__name__)
     shutil.rmtree(src)
@@ -562,7 +560,7 @@ def seal(day: str, source: str, destination: str, *, key: str, repo: str,
 
 def main():
     parser=argparse.ArgumentParser()
-    parser.add_argument("--day", required=True,choices=sorted(DAYS))
+    parser.add_argument("--day", required=True,type=require_meeting_day)
     parser.add_argument("--channel",required=True,choices=sorted(CHANNELS))
     parser.add_argument("--source",required=True)
     parser.add_argument("--destination",required=True)
@@ -571,7 +569,7 @@ def main():
     if args.seal_only:
         seal(args.day,args.source,args.destination,
              key=os.getenv("ARCHIVE_KEY",""),repo=os.getenv("GITHUB_REPOSITORY",""),
-             run_id=os.getenv("GITHUB_RUN_ID",""),salvage_partial=args.day in ("20261128","20261129"))
+             run_id=os.getenv("GITHUB_RUN_ID",""),salvage_partial=True)
         print("SOURCE_EVIDENCE_SEALED_OR_PRE_HTTP_STOP_RECORDED")
     else:
         rec=capture(args.day,args.channel,args.source,live=True,

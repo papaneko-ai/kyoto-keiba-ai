@@ -4,6 +4,7 @@ The strict archive path remains unchanged. Recovery never reads unknown files
 or follows symlinks, never overwrites an original, never assigns source credit.
 Only a fresh, encrypted, independently round-tripped archive is published.
 """
+from diagnostics.kyoto_acquisition_context import valid_meeting_day
 import hashlib,json,os,re,stat,tempfile,shutil
 from pathlib import Path
 
@@ -31,7 +32,7 @@ def salvage(source,destination,*,day,key,repo,run_id,strict_error):
     from diagnostics.kyoto_nov15_encrypted_evidence import FILES,_file_cap,encrypt_evidence,decrypt_evidence
     from diagnostics.kyoto_g06_nested_bundle import verify_bundle,bundle_g06,bundle_interrupted_g06,_accepted
     src,dst=Path(source),Path(destination)
-    if day not in ("20261128","20261129") or not src.is_dir() or src.is_symlink() or dst.exists() or dst.is_symlink():
+    if not valid_meeting_day(day) or not src.is_dir() or src.is_symlink() or dst.exists() or dst.is_symlink():
         raise SalvageRejected("invalid_salvage_boundary")
     candidates={};rejected=[];g06_entries=[]
     def reject(p,reason):
