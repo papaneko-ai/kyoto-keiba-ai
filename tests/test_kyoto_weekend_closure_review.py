@@ -597,3 +597,102 @@ class DayItemRepairTests(unittest.TestCase):
   r=self.report(assess(DAY,data(),[1]))
   r["coverage"]["races"][0]["missing"].append({"family":"racecard"})
   with self.assertRaises(ValueError):build(r)
+
+class MeetingTrackUnionTests(unittest.TestCase):
+ def fixture(self):
+  from diagnostics.kyoto_semantic_data import digest
+  d=data()
+  for race in range(1,13):
+   row=d["races"][str(race)]
+   row["start_utc"]="2026-11-29T05:00:00+00:00"
+   row["racecard"]["utc"]="2026-11-29T00:30:00+00:00"
+  for race in (1,2):
+   d["races"][str(race)]["track"]["dirt_going"]={"state":"MISSING"}
+  d["races"]["3"]["track"]["dirt_going"]={"state":"SAME_TIMESTAMP_CONFLICT"}
+  d["races"]["4"]["start_utc"]="2026-11-29T01:00:00+00:00"
+  d["races"]["4"]["track"]["dirt_going"]={"state":"MISSING"}
+  def slot(rid,race,when,value):
+   proof={"sha256":str(race)*64 if race<10 else "c"*64,"utc":when,"value_digest":digest(value)}
+   return {"day":DAY,"run_id":str(rid),"races":{str(race):{"roster_digest":"a"*64,"named_roster_digest":"b"*64,
+       "start_utc":"2026-11-29T05:00:00+00:00","racecard":{**proof,"value_digest":"a"*64},"track":{"dirt_going":proof}}}}
+  slots=[slot(1,5,"2026-11-29T01:00:00+00:00","良"),slot(2,6,"2026-11-29T02:00:00+00:00","重")]
+  return d,assess(DAY,d,[1,2]),slots
+ def test_compensate_only_missing_and_preserve_asof_provenance(self):
+  from diagnostics.kyoto_meeting_track_union import apply,SCOPE
+  d,checked,slots=self.fixture();before=copy.deepcopy(checked)
+  got,ledger=apply(DAY,checked,d,slots,allowed=[1,2])
+  self.assertEqual(checked,before)
+  self.assertEqual(ledger["added_by_field"],{"weather":0,"turf_going":0,"dirt_going":2})
+  self.assertEqual(got["counts"]["dirt_going"]["verified"],before["counts"]["dirt_going"]["verified"]+2)
+  self.assertEqual(got["counts_before_meeting_track_union"],before["counts"])
+  self.assertEqual({(x["race"],x["family"]) for x in ledger["added"]},{(1,"dirt_going"),(2,"dirt_going")})
+  for x in ledger["added"]:
+   self.assertEqual(x["source_race"],6);self.assertEqual(x["run_id"],"2")
+   self.assertEqual(x["source_scope"],SCOPE);self.assertEqual(x["observation_age_seconds"],10800)
+   self.assertFalse(x["race_time_value_verified"]);self.assertFalse(x["publication_time_independently_verified"])
+  self.assertTrue(any(x["race"]==3 and x["reason"]=="TARGET_EVIDENCE_OR_CONFLICT_PROTECTED" for x in ledger["unresolved"]))
+  self.assertTrue(any(x["race"]==4 and x["reason"]=="NO_AUTHENTICATED_PEER_OBSERVATION_BEFORE_START" for x in ledger["unresolved"]))
+  self.assertEqual(got,apply(DAY,got,d,slots,allowed=[1,2])[0])
+  self.assertEqual((got,ledger),apply(DAY,checked,d,list(reversed(slots)),allowed=[2,1]))
+ def test_wrong_date_run_card_and_conflicts_are_not_credited(self):
+  from diagnostics.kyoto_meeting_track_union import apply
+  from diagnostics.kyoto_semantic_data import digest
+  d,checked,slots=self.fixture()
+  self.assertEqual(apply(DAY,checked,d,slots,allowed=[])[1]["added"],[])
+  for change in ("date","digest","time","value","source_start"):
+   bad=copy.deepcopy(slots[0])
+   row=bad["races"]["5"]
+   if change=="date":bad["day"]="20261128"
+   elif change=="digest":row["track"]["dirt_going"]["sha256"]="c"*64
+   elif change=="time":row["track"]["dirt_going"]["utc"]="2026-11-29T01:00:01+00:00"
+   elif change=="value":row["track"]["dirt_going"]["value_digest"]="a"*64
+   else:row["start_utc"]=row["racecard"]["utc"]
+   self.assertEqual(apply(DAY,checked,d,[bad],allowed=[1])[1]["added"],[],change)
+  conflict=copy.deepcopy(slots[1]);conflict["run_id"]="3"
+  conflict["races"]["6"]["track"]["dirt_going"]["value_digest"]=digest("良")
+  self.assertEqual(apply(DAY,checked,d,slots+[conflict],allowed=[1,2,3])[1]["added"],[])
+  # Conflicting duplicate run must not be accepted; older evidence remains.
+  conflict["run_id"]="2"
+  got,ledger=apply(DAY,checked,d,slots+[conflict],allowed=[1,2])
+  self.assertTrue(all(x["run_id"]=="1" for x in ledger["added"]))
+  self.assertEqual(len(ledger["errors"]),1)
+ def test_sp_requires_independently_verified_card_and_worklist_preserves_scope(self):
+  from diagnostics.kyoto_meeting_track_union import apply,SCOPE
+  from diagnostics.kyoto_day_item_repair_worklist import build
+  d,checked,slots=self.fixture()
+  sp=copy.deepcopy(slots[1]);row=sp["races"]["6"]
+  row["racecard"].update(channel="SP",source_kind="INDEPENDENT_SP_PRESTART_ROSTER")
+  row["track"]["dirt_going"].update(channel="SP",source_kind="INDEPENDENT_SP_PRESTART_CARD")
+  got,ledger=apply(DAY,checked,d,[],[sp],allowed=[1],allowed_sp=[2])
+  self.assertEqual(len(ledger["added"]),2)
+  self.assertTrue(all(x["source_channel"]=="SP" for x in ledger["added"]))
+  report={"schema":"kyoto_weekend_closure_review.v1","day":DAY,"observed_utc":"2026-11-29T07:00:00Z","coverage":got,"workflows":{}}
+  work=build(report)
+  rows=[x for x in work["verified_bound_cells"] if x["race"] in (1,2) and x["family"]=="dirt_going"]
+  self.assertEqual(len(rows),2)
+  self.assertTrue(all(x["proof"]["source_scope"]==SCOPE and x["proof"]["race_time_value_verified"] is False for x in rows))
+  row["racecard"].pop("source_kind")
+  self.assertEqual(apply(DAY,checked,d,[],[sp],allowed=[1],allowed_sp=[2])[1]["added"],[])
+
+ def test_pc_matched_mobile_card_is_independent_of_redundant_roster_weight_market(self):
+  from diagnostics.kyoto_meeting_track_union import apply
+  d,checked,slots=self.fixture()
+  pc=copy.deepcopy(slots[1]);sp=copy.deepcopy(pc)
+  mobile=sp["races"]["6"];mobile.pop("racecard")
+  mobile["track"]["dirt_going"].update(channel="SP",source_kind="INDEPENDENT_SP_PRESTART_CARD")
+  # No weight observations, market observations, or standalone SP card.
+  pc["races"]["6"]["track"]={}
+  got,ledger=apply(DAY,checked,d,[pc],[sp],allowed=[2],allowed_sp=[2])
+  self.assertEqual(ledger["added_by_field"]["dirt_going"],2)
+  self.assertTrue(all(x["source_binding"]=="INDEPENDENT_SP_CARD_MATCHED_PC_CONTEXT" for x in ledger["added"]))
+  for k in ("roster_digest","named_roster_digest","start_utc"):
+   bad=copy.deepcopy(sp)
+   bad["races"]["6"][k]="2026-11-29T04:30:00+00:00" if k=="start_utc" else "f"*64
+   self.assertEqual(apply(DAY,checked,d,[pc],[bad],allowed=[2],allowed_sp=[2])[1]["added"],[],k)
+  for k,value in (("source_kind","UNVERIFIED"),("sha256","invalid"),("utc","2026-11-29T05:00:00+00:00")):
+   bad=copy.deepcopy(sp)
+   bad["races"]["6"]["track"]["dirt_going"][k]=value
+   self.assertEqual(apply(DAY,checked,d,[pc],[bad],allowed=[2],allowed_sp=[2])[1]["added"],[],k)
+  other=copy.deepcopy(pc);other["run_id"]="3";other["races"]["6"]["named_roster_digest"]="c"*64
+  self.assertEqual(apply(DAY,checked,d,[pc,other],[sp],allowed=[2,3],allowed_sp=[2])[1]["added"],[])
+  self.assertEqual(apply(DAY,checked,d,[],[sp],allowed=[],allowed_sp=[2])[1]["added"],[])

@@ -14,6 +14,7 @@ if __package__:
     from .kyoto_day_item_repair_worklist import build as item_repair_worklist
     from .kyoto_market_applicability import replay_reports,apply as apply_market_applicability
     from .kyoto_sp_weight_union import apply_sp_weights
+    from .kyoto_meeting_track_union import apply as apply_meeting_track
     from .kyoto_semantic_data import apply_first_starts, summarize as semantic_summary
     from .kyoto_semantic_weight_replay import review as review_weight_meaning
     from .kyoto_moisture_day_union import review as review_moisture, apply as apply_moisture
@@ -25,6 +26,7 @@ else:
     from kyoto_day_item_repair_worklist import build as item_repair_worklist
     from kyoto_market_applicability import replay_reports,apply as apply_market_applicability
     from kyoto_sp_weight_union import apply_sp_weights
+    from kyoto_meeting_track_union import apply as apply_meeting_track
     from kyoto_semantic_data import apply_first_starts, summarize as semantic_summary
     from kyoto_semantic_weight_replay import review as review_weight_meaning
     from kyoto_moisture_day_union import review as review_moisture, apply as apply_moisture
@@ -795,6 +797,13 @@ def review(day,now,out,*,use_checkpoint=False):
             report["cancellation_review"]=cr
         except Exception as exc:report["cancellation_review_error"]=type(exc).__name__
         report["coverage"]=coverage_gaps(day,coverage,allowed,wr,workout_allowed,cr,allowed_sp_market_run_ids=sp_allowed,verified_sp_roster_slots=sp_roster_slots)
+        if day=="20261129":
+            try:
+                merged,track_ledger=apply_meeting_track(day,report["coverage"],coverage,proof["authenticated_coverage_slots"],sp_roster_slots,allowed=allowed,allowed_sp=sp_allowed)
+                report["coverage"]=merged
+                report["meeting_track_union"]=track_ledger
+                (out/"meeting_track_ledger.json").write_bytes(canon(track_ledger)+b"\n")
+            except Exception as exc:report["meeting_track_union_error"]=type(exc).__name__
         if day=="20261129":
             try:
                 merged,weight_ledger=apply_sp_weights(report["coverage"],coverage,sp_roster_slots,sp_allowed,day)
