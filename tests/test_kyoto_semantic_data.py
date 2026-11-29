@@ -46,6 +46,29 @@ class Semantic(unittest.TestCase):
         self.assertEqual(apply_first_starts(c,[p],DAY,["12"],r,[(1,"1")])[0],c)
         r["races"]["1"]["horses"]["1"][F]["state"]="SAME_TIMESTAMP_CONFLICT"
         self.assertEqual(apply_first_starts(c,[p],DAY,["12"],r)[0],c)
+    def test_invalid_first_start_claim_cannot_block_valid_horse(self):
+        c,r,p=fixture()
+        got,ledger=apply_first_starts(c,[None,{"race":1},p],DAY,["12"],r)
+        self.assertEqual(len(ledger["first_start_rows"]),1)
+        self.assertEqual(len(ledger["rejected"]),2)
+        self.assertEqual(got["counts"],c["counts"])
+    def test_common_transaction_independence_for_all_families(self):
+        from diagnostics.kyoto_semantic_data import commit_verified_cell
+        from diagnostics.kyoto_day_item_repair_worklist import ROUTES,HORSE
+        for f in ROUTES:
+            # A malformed claim has no mutation; an independent valid claim still commits.
+            h="1" if f in HORSE else None
+            gap={"family":f,**({"horse":h} if h else {})}
+            row={"missing":[gap],"bound_evidence":[]}
+            c={"counts":{f:{"expected":1,"verified":0}}}
+            proof={**gap,"run_id":"1","utc":UTC,"sha256":H,"value_digest":digest(0)}
+            old=copy.deepcopy((c,row))
+            self.assertEqual(commit_verified_cell(c,row,f,{**proof,"sha256":"bad"},horse=h),"PROOF_IDENTITY")
+            self.assertEqual((c,row),old)
+            self.assertEqual(commit_verified_cell(c,row,f,proof,horse=h),"ADDED")
+            saved=copy.deepcopy((c,row))
+            self.assertEqual(commit_verified_cell(c,row,f,proof,horse=h),"ALREADY_PRESENT")
+            self.assertEqual((c,row),saved)
     def test_common_rules_do_not_exempt_other_families(self):
         with self.assertRaises(ValueError):nonapplicable("profile","OFFICIAL_FIRST_START",{"proof":1})
         with self.assertRaises(ValueError):nonapplicable(F,"UNKNOWN",{"proof":1})
