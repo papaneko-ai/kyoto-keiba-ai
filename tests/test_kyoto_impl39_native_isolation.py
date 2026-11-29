@@ -169,6 +169,11 @@ class Isolation(unittest.TestCase):
         expected=expected.replace("python -m unittest -v tests.test_kyoto_weekend_closure_review tests.test_kyoto_repair_control tests.test_kyoto_fixed_risk_worklist","python -m unittest -v tests.test_kyoto_weekend_closure_review tests.test_kyoto_repair_control tests.test_kyoto_fixed_risk_worklist tests.test_kyoto_market_applicability")
         self.assertEqual(expected.count("      - name: Save independent metadata before original replay"),1)
         expected=expected.replace("      - name: Save independent metadata before original replay","      - name: Prepare independent official PDF replay without blocking other sources\n        continue-on-error: true\n        run: python -m pip install --no-deps pymupdf==1.26.5\n      - name: Save independent metadata before original replay")
+        sp_filter="      - 'diagnostics/kyoto_market_applicability.py'\n"
+        self.assertEqual(expected.count(sp_filter),2)
+        expected=expected.replace(sp_filter,sp_filter+"      - 'diagnostics/kyoto_sp_weight_union.py'\n      - 'tests/test_kyoto_sp_weight_union.py'\n")
+        self.assertEqual(expected.count("tests.test_kyoto_fixed_risk_worklist tests.test_kyoto_market_applicability"),1)
+        expected=expected.replace("tests.test_kyoto_fixed_risk_worklist tests.test_kyoto_market_applicability","tests.test_kyoto_fixed_risk_worklist tests.test_kyoto_market_applicability tests.test_kyoto_sp_weight_union")
         self.assertEqual((ROOT/path).read_text(),expected)
     def test_native_probe(self):
         d=doc("native-scheduler-diagnostic")
