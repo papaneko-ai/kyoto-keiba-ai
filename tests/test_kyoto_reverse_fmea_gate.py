@@ -39,7 +39,7 @@ class SourceFirstCoverageTests(unittest.TestCase):
         self.assertIs(result["completeness_demonstrated"],False)
 
     def assert_current_or_reopened(self,source,prior):
-        for key in ("impl37_emergency_source_reopen","impl37_public_form_reopen","impl37_cancelled_number_reopen","impl37_adaptive_repair_reopen","impl37_both_days_aux_reopen","impl37_archive_salvage_reopen","impl37_g05_cancellation_isolation_reopen","impl37_track_canonical_source_reopen","impl37_cross_day_canonical_reopen","impl38_g05_current_layout_reopen","impl38_g05_freshness_reopen","impl38_g05_measurement_binding_reopen","impl39_market_recovery_host_reopen","impl39_independent_sp_market_origin_reopen","impl39_aux_sp_transport_reopen","impl39_saved_sp_origin_reopen","impl43_race_scoped_odds_reopen","impl43_debut_weight_reopen","impl43_sp_split_identity_reopen","impl43_odds_phase_reopen","impl43_positive_status_reopen","impl43_no_cascade_reopen","impl43_market_failure_isolation_reopen","impl44_market_primary_reopen"):
+        for key in ("impl37_emergency_source_reopen","impl37_public_form_reopen","impl37_cancelled_number_reopen","impl37_adaptive_repair_reopen","impl37_both_days_aux_reopen","impl37_archive_salvage_reopen","impl37_g05_cancellation_isolation_reopen","impl37_track_canonical_source_reopen","impl37_cross_day_canonical_reopen","impl38_g05_current_layout_reopen","impl38_g05_freshness_reopen","impl38_g05_measurement_binding_reopen","impl39_market_recovery_host_reopen","impl39_independent_sp_market_origin_reopen","impl39_aux_sp_transport_reopen","impl39_saved_sp_origin_reopen","impl43_race_scoped_odds_reopen","impl43_debut_weight_reopen","impl43_sp_split_identity_reopen","impl43_odds_phase_reopen","impl43_positive_status_reopen","impl43_no_cascade_reopen","impl43_market_failure_isolation_reopen","impl44_market_primary_reopen","impl46_source_intake_and_condition_reopen"):
             rows=[r for r in self.doc[key]["sources"] if r["source"]==source]
             self.assertLessEqual(len(rows),1)
             if rows:
@@ -49,6 +49,40 @@ class SourceFirstCoverageTests(unittest.TestCase):
                 self.assertEqual(rows[0]["closed_risks"],0)
                 prior=rows[0]["new_blob"]
         self.assertEqual(self.doc["source_git_blob_sha1"][source],prior)
+
+    def assert_latest_impl46_or_current(self,source,prior):
+        rows=[r for r in self.doc["impl46_source_intake_and_condition_reopen"]["sources"] if r["source"]==source]
+        self.assertLessEqual(len(rows),1)
+        if rows:
+            self.assertEqual(rows[0]["old_blob"],prior)
+            self.assertNotEqual(rows[0]["new_blob"],prior)
+            self.assertEqual(rows[0]["review_status"],"UNREVIEWED_INDEPENDENT_FMEA")
+            self.assertEqual(rows[0]["closed_risks"],0)
+            prior=rows[0]["new_blob"]
+        self.assertEqual(self.doc["source_git_blob_sha1"][source],prior)
+
+    def test_impl46_reopens_exact_changed_source_and_preserves_risk_status(self):
+        import subprocess
+        receipt=self.doc["impl46_source_intake_and_condition_reopen"]
+        expected={
+            "diagnostics/jra_one_shot_market_capture.py":"f8d7628ce902e0264ad38a299840e1e832a633fb",
+            "diagnostics/kyoto_g05_conditions.py":"48de9b820c9d815ff7aceed87467c9fa38a4c414",
+            "diagnostics/kyoto_g06_missing_market_retry.py":"5cd6cf1f4aa0035ee1a3b2a77c874ef37b9bf7bd",
+        }
+        self.assertEqual(receipt["prior_ledger_blob"],"990dfc8bdfe33dd9a6f30e773b481208e5917e40")
+        self.assertEqual({r["source"]:r["old_blob"] for r in receipt["sources"]},expected)
+        self.assertEqual(len(receipt["sources"]),len(expected))
+        for row in receipt["sources"]:
+            source=row["source"]
+            self.assert_latest_impl46_or_current(source,expected[source])
+            self.assertEqual(row["new_blob"],subprocess.check_output(["git","hash-object",source],cwd=ROOT,text=True).strip())
+            self.assertEqual(set(row["reopened_functions"]),{s["function"] for s in self.doc["surfaces"] if s["source"]==source})
+            self.assertEqual(row["added_functions"],[])
+        for row in receipt["additional_changed_sources"]:
+            self.assertEqual(row["review_status"],"UNREVIEWED_INDEPENDENT_FMEA")
+            self.assertEqual(row["new_blob"],subprocess.check_output(["git","hash-object",row["source"]],cwd=ROOT,text=True).strip())
+        self.assertEqual(len(self.doc["risks"]),25)
+        self.assertTrue(all(not r["remediated"] and not r["test_proven"] for r in self.doc["risks"]))
 
     def test_emergency_source_reopen_keeps_exact_hash_and_unresolved_risks(self):
         import subprocess
@@ -167,7 +201,7 @@ class SourceFirstCoverageTests(unittest.TestCase):
         self.assertEqual(final["old_blob"],successor["new_blob"])
         next_row=next(z for z in self.doc["impl44_market_primary_reopen"]["sources"] if z["source"]==row["source"])
         self.assertEqual(next_row["old_blob"],final["new_blob"])
-        self.assertEqual(next_row["new_blob"],self.doc["source_git_blob_sha1"][row["source"]])
+        self.assert_latest_impl46_or_current(row["source"],next_row["new_blob"])
         self.assertEqual(self.doc["source_git_blob_sha1"][row["source"]],subprocess.check_output(["git","hash-object",row["source"]],cwd=ROOT,text=True).strip())
         self.assertEqual(len(self.doc["risks"]),25)
         self.assertTrue(all(not r["remediated"] and not r["test_proven"] for r in self.doc["risks"]))
@@ -198,7 +232,7 @@ class SourceFirstCoverageTests(unittest.TestCase):
             if later44:
                 self.assertEqual(later44[0]["old_blob"],final_blob)
                 final_blob=later44[0]["new_blob"]
-            self.assertEqual(final_blob,self.doc["source_git_blob_sha1"][source])
+            self.assert_latest_impl46_or_current(source,final_blob)
             self.assertEqual(self.doc["source_git_blob_sha1"][source],subprocess.check_output(["git","hash-object",source],cwd=ROOT,text=True).strip())
         self.assertEqual(len(self.doc["risks"]),25)
         self.assertTrue(all(not r["remediated"] and not r["test_proven"] for r in self.doc["risks"]))

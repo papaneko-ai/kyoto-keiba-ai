@@ -1245,7 +1245,7 @@
     "diagnostics/jra_odds_source_archive.py": "892c0a7d72890167444c13381f24db26370f3494",
     "diagnostics/jra_official_link_repair.py": "b6f451910e0052047bd884dacd99c01df800e715",
     "diagnostics/jra_official_market_navigation.py": "6695312d0de3afa1f539bf0f03c0302e76fd40a2",
-    "diagnostics/jra_one_shot_market_capture.py": "f8d7628ce902e0264ad38a299840e1e832a633fb",
+    "diagnostics/jra_one_shot_market_capture.py": "e983005fd07460a9363ba29d4218d5f9fafc9154",
     "diagnostics/jra_pc_sp_benchmark.py": "68b93993c7c67b231153a4a6052d36a9ef3763eb",
     "diagnostics/jra_source_router.py": "d7eae104adecd60374ac0b6cc9ee622f9e47df95",
     "diagnostics/kyoto_p1_nov14_official_one_shot_nav.py": "0aa2e6e53cb78f317d77c001ce55e101f45b8c50",
@@ -1256,9 +1256,9 @@
     "diagnostics/jra_pending_profile_plan.py": "eab63366494467f5b52d070c1773436bdca2d398",
     "diagnostics/jra_prior_form_offline.py": "bd986d15d642dd8388643825941893d3a8c69045",
     "diagnostics/kyoto_g03_proof_verify.py": "9eb905f489b050c842b2793bd43e1c5385d77df0",
-    "diagnostics/kyoto_g05_conditions.py": "48de9b820c9d815ff7aceed87467c9fa38a4c414",
+    "diagnostics/kyoto_g05_conditions.py": "536c14c923a1799cf9d5969843fb75f4f4d5faa6",
     "diagnostics/kyoto_g05_official_track.py": "7c4651e3844124c3b9026c6f97bd106d73b7ccbd",
-    "diagnostics/kyoto_g06_missing_market_retry.py": "5cd6cf1f4aa0035ee1a3b2a77c874ef37b9bf7bd"
+    "diagnostics/kyoto_g06_missing_market_retry.py": "9eec624f083e88f34d1f0977349692b3ab127bde"
   },
   "revision_note": "Impl30 exact source re-enumeration, 29 registered modules compared; changed source functions reopened, not certified. Historical ledger preserved in parent; all 25 risk records unchanged.",
   "previous_source_commit": "7e88a7d4dadcbdc56495f9c5a4b43fd8806c510f",
@@ -2232,5 +2232,104 @@
       }
     ],
     "reason": "Runtime family-specific path plan from authenticated originals and fair bounded archive retrieval, optional archive lookup no longer vetoes fresh capture. Not matched performance calibration; no risk closed."
+  },
+  "impl46_source_intake_and_condition_reopen": {
+    "prior_ledger_blob": "990dfc8bdfe33dd9a6f30e773b481208e5917e40",
+    "source_candidate": "9b8b9171d485c81189ef1900ad41d973e861d5b4",
+    "sources": [
+      {
+        "source": "diagnostics/jra_one_shot_market_capture.py",
+        "old_blob": "f8d7628ce902e0264ad38a299840e1e832a633fb",
+        "new_blob": "e983005fd07460a9363ba29d4218d5f9fafc9154",
+        "added_functions": [],
+        "reopened_functions": [
+          "verified_roster_from_snapshot",
+          "verify_live_racecard_roster",
+          "exact_odds_action",
+          "observed_next_market_action",
+          "http_fetch",
+          "prepare_empty_original_directory",
+          "persist_original_once",
+          "persist_receipt_once",
+          "isolated_market_failure",
+          "capture",
+          "capture_hybrid"
+        ],
+        "review_status": "UNREVIEWED_INDEPENDENT_FMEA",
+        "closed_risks": 0,
+        "affected_risk_ids": []
+      },
+      {
+        "source": "diagnostics/kyoto_g05_conditions.py",
+        "old_blob": "48de9b820c9d815ff7aceed87467c9fa38a4c414",
+        "new_blob": "536c14c923a1799cf9d5969843fb75f4f4d5faa6",
+        "added_functions": [],
+        "reopened_functions": [
+          "_ev",
+          "_race_fields",
+          "_body_weights",
+          "compile_saved"
+        ],
+        "review_status": "UNREVIEWED_INDEPENDENT_FMEA",
+        "closed_risks": 0,
+        "affected_risk_ids": [
+          "GAP-24",
+          "GAP-25"
+        ]
+      },
+      {
+        "source": "diagnostics/kyoto_g06_missing_market_retry.py",
+        "old_blob": "5cd6cf1f4aa0035ee1a3b2a77c874ef37b9bf7bd",
+        "new_blob": "9eec624f083e88f34d1f0977349692b3ab127bde",
+        "added_functions": [],
+        "reopened_functions": [
+          "_date",
+          "_verified_file",
+          "recover_one"
+        ],
+        "review_status": "UNREVIEWED_INDEPENDENT_FMEA",
+        "closed_risks": 0,
+        "affected_risk_ids": []
+      }
+    ],
+    "additional_changed_sources": [
+      {
+        "source": "diagnostics/kyoto_g06_downstream_intake.py",
+        "new_blob": "8b8f8a25698ee42bb833faf2a2c0cef53f8fb02e",
+        "review_status": "UNREVIEWED_INDEPENDENT_FMEA"
+      },
+      {
+        "source": "diagnostics/kyoto_g06_item_level_recovery.py",
+        "new_blob": "f6d45d56384fc0c47274e31a0113ab7cfad91f66",
+        "review_status": "UNREVIEWED_INDEPENDENT_FMEA"
+      },
+      {
+        "source": "diagnostics/kyoto_g06_market_link_evidence.py",
+        "new_blob": "1421788ad00ae21e7ca1730445e6e0b945c73589",
+        "review_status": "UNREVIEWED_INDEPENDENT_FMEA"
+      },
+      {
+        "source": "diagnostics/kyoto_impl39_aux_gap_recovery.py",
+        "new_blob": "1d81a976e387735566f4c3ea636b5ea2ec00024b",
+        "review_status": "UNREVIEWED_INDEPENDENT_FMEA"
+      }
+    ],
+    "reason": "Source-to-intake local-failure isolation, separate prediction freeze and acquisition cutoff, and actual PC condition caption/value extraction. Reopen all changed surfaces; no risk closed. Associated risk review scope includes GAP-04,05,07,08,11,14,15,20,23,24,25; original and prediction provenance remain separate.",
+    "review_scope_risk_ids": [
+      "GAP-04",
+      "GAP-05",
+      "GAP-07",
+      "GAP-08",
+      "GAP-11",
+      "GAP-14",
+      "GAP-15",
+      "GAP-20",
+      "GAP-23",
+      "GAP-24",
+      "GAP-25"
+    ],
+    "prior_source_proof_run": 46244373248,
+    "actual_condition_proof_run": 46246586727,
+    "actual_condition_proof_status": "PENDING_NO_CERTIFICATION"
   }
 }
