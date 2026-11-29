@@ -71,6 +71,19 @@ def standalone_roster(raw,day,number,stamp,sha):
             "racecard":{**proof(sha,stamp.isoformat(),ident),"channel":"SP","source_kind":"INDEPENDENT_SP_PRESTART_ROSTER"},
             "horses":{str(n):{} for n,_,_ in named},"track":{}}
 
+def card_track(raw,sha,stamp):
+    """Read current conditions independently of navigation and odds parsing."""
+    from diagnostics.kyoto_g05_conditions import _race_fields
+    result={}
+    try:
+        for field,value in _race_fields(raw).items():
+            if field in ("weather","turf_going","dirt_going") and value is not None:
+                result[field]={**proof(sha,stamp.isoformat(),value),"channel":"SP","source_kind":"INDEPENDENT_SP_PRESTART_CARD"}
+    except (ValueError,TypeError,KeyError,OSError,AttributeError,IndexError):
+        # A conditions parse failure does not veto independent market originals.
+        pass
+    return result
+
 def assess(root,day,run_id,post,rosters,pc_context):
     root=Path(root)
     out={"day":day,"run_id":str(run_id),"races":{},"network_requests":0}
@@ -97,8 +110,9 @@ def assess(root,day,run_id,post,rosters,pc_context):
                 raw=p.read_bytes();stamp=utc(meta["captured_at_utc"])
                 if sha256(raw).hexdigest()!=meta["sha256"] or meta["sha256"]!=observed["source_sha256"] or stamp!=utc(observed["captured_at_utc"]):continue
                 standalone=standalone_roster(raw,day,number,stamp,meta["sha256"])
+                standalone["track"]=card_track(raw,meta["sha256"],stamp)
                 pc=standalone
-                # Preserve the verified roster even if an odds page is missing.
+                # Preserve both independent roster and conditions before odds.
                 out["races"][n]={**standalone,"markets":{},"paired_same_slot":False}
             start=utc(pc["start_utc"])
             def raw_at(name):
@@ -117,14 +131,9 @@ def assess(root,day,run_id,post,rosters,pc_context):
             # The authenticated, prestart, PC-roster-matched mobile card
             # contains current conditions independently of its odds route.
             # Preserve those fields even when the menu or market is absent.
-            track={}
-            if standalone is None:
-                from diagnostics.kyoto_g05_conditions import _race_fields
-                for field,value in _race_fields(card).items():
-                    if value is not None:
-                        track[field]={**proof(card_sha,card_time.isoformat(),value),"channel":"SP","source_kind":"INDEPENDENT_SP_PRESTART_CARD"}
-                if track:
-                    out["races"][n]={**{k:pc[k] for k in ("roster_digest","named_roster_digest","start_utc")},"track":track,"markets":{},"paired_same_slot":False}
+            track=standalone["track"] if standalone is not None else card_track(card,card_sha,card_time)
+            if standalone is None and track:
+                out["races"][n]={**{k:pc[k] for k in ("roster_digest","named_roster_digest","start_utc")},"track":track,"markets":{},"paired_same_slot":False}
             token=exact_odds_action(card,"SP",race_day=day,race_number=number)
             if token!=rec.get("sp_odds_menu_action"):continue
             menu,menu_time,_=raw_at("official_sp_odds_menu.html")

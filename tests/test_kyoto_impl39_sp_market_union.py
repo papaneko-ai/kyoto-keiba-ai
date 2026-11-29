@@ -82,6 +82,30 @@ class SPUnion(unittest.TestCase):
                 self.assertFalse(recovered["prediction_ready"])
                 self.assertEqual(recovered["totals"]["profile"],0)
                 self.assertEqual(recovered,combine(DAY,[],sp_slots=[mobile]))
+                # Independent SP card also fills weather/going without PC or
+                # odds menu. An unrelated bad field must not veto its roster.
+                save("official_sp_racecard.html","racecard",full.replace(b"<table>",conditions+b"<table>"));emit()
+                rec["sp_odds_menu_action"]="swBad/A0";emit()
+                standalone_conditions=independent()
+                source=combine(DAY,[],sp_slots=[standalone_conditions])
+                self.assertEqual(source["totals"]["racecards"],1)
+                self.assertEqual(source["totals"]["weather"],1)
+                self.assertEqual(source["totals"]["dirt_going"],1)
+                self.assertEqual(source["totals"]["paired_same_slot_races"],0)
+                import copy
+                forged=copy.deepcopy(standalone_conditions)
+                forged["races"]["11"]["track"]["weather"]["sha256"]="f"*64
+                checked=combine(DAY,[],sp_slots=[forged])
+                self.assertEqual(checked["totals"]["racecards"],1)
+                self.assertEqual(checked["totals"]["weather"],0)
+                self.assertEqual(checked["totals"]["dirt_going"],1)
+                rec["sp_odds_menu_action"]="swMenu/A0";emit()
+                save("official_sp_racecard.html","racecard",full);emit()
+                # Failed condition parsing must not suppress both genuine
+                # market originals in the same authenticated SP race.
+                from unittest.mock import patch
+                with patch("diagnostics.kyoto_g05_conditions._race_fields",side_effect=ValueError("fixture")):
+                    self.assertTrue(replay()["races"]["11"]["paired_same_slot"])
                 for bad in (card,full.replace("6頭".encode("cp932"),"7頭".encode("cp932")),full.replace("15時45分".encode("cp932"),"10時00分".encode("cp932")),full.replace("</h2>".encode("cp932")," 発走16:00</h2>".encode("cp932")),full.replace(b'class="uban">1',b'class="uban keshi">'+ "取消".encode("cp932"))):
                     save("official_sp_racecard.html","racecard",bad);emit()
                     self.assertEqual(combine(DAY,[],sp_slots=[independent()])["totals"]["racecards"],0)

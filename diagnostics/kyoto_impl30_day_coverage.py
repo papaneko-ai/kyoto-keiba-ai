@@ -211,9 +211,22 @@ def combine(day,slots,*,sp_slots=()):
                         or p["roster_digest"]!=digest({"kind":"INDEPENDENT_SP_PRESTART_ROSTER","named_digest":p["named_roster_digest"]})
                         or card["value_digest"]!=digest(p["roster_digest"]) or not re.fullmatch(r"[0-9a-f]{64}",card["sha256"])
                         or set(p["horses"])!={str(x) for x in nums} or any(p["horses"].values())
-                        or p.get("track")!={}
                         or _utc(card["utc"])>=_utc(p["start_utc"]) or _utc(card["utc"]).strftime("%Y%m%d")!=day):continue
-                    rows.append((slot["run_id"],p))
+                    # Only condition proofs from this exact independent card
+                    # are eligible. A bad condition never vetoes its roster.
+                    track={}
+                    source=p.get("track",{})
+                    if isinstance(source,dict):
+                        for field in TRACK:
+                            q=source.get(field)
+                            if not isinstance(q,dict):continue
+                            try:
+                                if (q.get("channel")=="SP" and q.get("source_kind")=="INDEPENDENT_SP_PRESTART_CARD"
+                                    and q.get("sha256")==card["sha256"] and _utc(q["utc"])==_utc(card["utc"])
+                                    and re.fullmatch(r"[0-9a-f]{64}",q["value_digest"])):
+                                    track[field]=q
+                            except (ValueError,TypeError,KeyError,AttributeError):continue
+                    rows.append((slot["run_id"],{**p,"track":track}))
                 except (KeyError,ValueError,TypeError,AttributeError):continue
             standalone=bool(rows)
         if not rows:
