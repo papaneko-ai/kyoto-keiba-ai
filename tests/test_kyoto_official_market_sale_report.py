@@ -24,6 +24,10 @@ class SaleReportTests(unittest.TestCase):
             self.assertNotEqual(inspect_panel(bad,DAY,5,8)[1]["state"],"NOT_OFFERED_EXPLICIT_BOTH_SECTIONS")
         bad=copy.deepcopy(rows);bad[-1]["text"]=bad[-1]["text"].replace("発売なし","")
         self.assertEqual(inspect_panel(bad,DAY,5,8)[1]["state"],"NOT_ESTABLISHED")
+        bad=copy.deepcopy(rows);bad[1]["text"]=bad[1]["text"].replace("枠連:発売なし","枠連:123円")
+        self.assertEqual(inspect_panel(bad,DAY,5,8)[1]["state"],"CONFLICT")
+        bad=copy.deepcopy(rows);bad[-1]["text"]=bad[-1]["text"].replace("枠連発売なし","枠連(1-2)123円")
+        self.assertEqual(inspect_panel(bad,DAY,5,8)[1]["state"],"CONFLICT")
         self.assertIsNone(inspect_panel(rows,"20261128",5,8))
         self.assertIsNone(inspect_panel(rows,DAY,5,7))
     def test_two_panels_never_mix(self):

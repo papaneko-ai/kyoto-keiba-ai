@@ -110,12 +110,12 @@ def inspect_panel(rows,day,meeting,meeting_day):
         pay=re.search(r"枠連発売なし$",br["text"])
         positive=re.search(r"枠連:[1-9][0-9,]*円",ar["text"])
         positive_pay=re.search(r"枠連(?:\([^)]*\)|[0-9]+[-－ー][0-9]+)[0-9,]+円",br["text"])
-        if sections and sale and pay:
+        if sections and (sale or pay) and (positive or positive_pay):
+            state="CONFLICT"
+        elif sections and sale and pay:
             state="NOT_OFFERED_EXPLICIT_BOTH_SECTIONS"
         elif sections and positive:
             state="OFFERED_POSITIVE_TURNOVER"
-        elif sections and (sale or pay) and (positive or positive_pay):
-            state="CONFLICT"
         if state!="NOT_ESTABLISHED":
             evidence={"turnover_bbox":ar["bbox"],"payout_bbox":br["bbox"],"turnover_row_sha256":sha(ar["text"].encode()),"payout_row_sha256":sha(br["text"].encode()),"heading_bbox":rows[start]["bbox"]}
     return race,{"state":state,**evidence}
