@@ -20,7 +20,7 @@ def match_rosters(coverage,candidates):
                 roster[n]=named;starts[n]=row["start_utc"];break
     return roster,starts
 
-def build(day,coverage,candidates,*,repo,key,get,fetch_zip):
+def build(day,coverage,candidates,*,repo,key,get,fetch_zip,sale_report_loader=None):
     roster,starts=match_rosters(coverage,candidates);errors=[];opened=[]
     selected={};seeds={};found={};parent_errors=[];final_errors=[]
     with tempfile.TemporaryDirectory(prefix="kyoto_meeting_postrace_union_") as tmp:
@@ -46,8 +46,18 @@ def build(day,coverage,candidates,*,repo,key,get,fetch_zip):
     if revisions:
         try:coverage=include_postrace(coverage,revisions,roster=roster,starts=starts)
         except Exception as exc:errors.append({"scope":"strict_coverage_join","error_class":type(exc).__name__})
-    return coverage,{"schema":"kyoto_meeting_postrace_union.v1","day":day,"roster_races":len(starts),
+    united={"schema":"kyoto_meeting_postrace_union.v1","day":day,"roster_races":len(starts),
         "result_seed_races":len(selected),"item_observation_counts":counts,"item_chains":revisions.get("item_chains",{}),
         "postrace_revisions":revisions,"final_markets":markets,"final_market_counts":final_counts,
         "history_errors":parent_errors+final_errors+errors,"history_index_complete":not(parent_errors or final_errors or errors) and revisions.get("prior_artifact_index_complete") is True,
         "source_network_requests":0,"settlement_authorized":False,"full_data_acquisition_certified":False}
+    # Independent report loader is optional; PDF/metadata failures never erase
+    # a valid result, payout, or final-odds observation.
+    if sale_report_loader is not None:
+        try:
+            from diagnostics.kyoto_sale_report_union import attach
+            report=sale_report_loader(day)
+            united["sale_report_union"]=report
+            united["market_applicability"]=attach(coverage,united,report)
+        except Exception as exc:united["sale_report_error"]=type(exc).__name__
+    return coverage,united

@@ -176,7 +176,18 @@ def main():
             if remaining<=0:raise TimeoutError("postrace_union_deadline")
             raw=subprocess.check_output(["gh","api",f"repos/{repo}/{path}"],stderr=subprocess.DEVNULL,timeout=min(35,remaining))
             return raw if binary else json.loads(raw)
-        return build(day,coverage,candidates,repo=repo,key=key,get=gh,fetch_zip=lambda aid:gh(f"actions/artifacts/{aid}/zip",True))
+        def sale_report_loader(day):
+            from diagnostics.kyoto_sale_report_union import build as sale_report
+            # Use an independent small replay allowance so unavailable PDF
+            # metadata cannot erase the already built postrace union.
+            report_end=time.monotonic()+75
+            def report_gh(path,binary=False):
+                remaining=report_end-time.monotonic()
+                if remaining<=0:raise TimeoutError("sale_report_deadline")
+                raw=subprocess.check_output(["gh","api",f"repos/{repo}/{path}"],stderr=subprocess.DEVNULL,timeout=min(25,remaining))
+                return raw if binary else json.loads(raw)
+            return sale_report(day,repo=repo,key=key,get=report_gh,fetch_zip=lambda aid:report_gh(f"actions/artifacts/{aid}/zip",True))
+        return build(day,coverage,candidates,repo=repo,key=key,get=gh,fetch_zip=lambda aid:gh(f"actions/artifacts/{aid}/zip",True),sale_report_loader=sale_report_loader)
     def workout_loader(day,coverage,candidates):
         from diagnostics.kyoto_meeting_workout_union import build
         end=time.monotonic()+180
