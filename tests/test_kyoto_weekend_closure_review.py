@@ -23,7 +23,13 @@ class ClosureTests(unittest.TestCase):
   from diagnostics.kyoto_impl30_collector_selection import POSTRACE_INDEPENDENT_READER_RECEIPT as rec, POSTRACE_REFUND_RECEIPT as previous, POSTRACE_SP_INPUT_RECEIPT as producer
   wf=Path(__file__).resolve().parents[1]/".github/workflows"
   text=(wf/"kyoto-weekend-closure-review.yml").read_text()
-  pin="${{ env.TARGET_DAY == '20261129' && '"+rec["source"]+"' || '"+rec["previous_reader_source"]+"' }}"
+  from diagnostics.kyoto_impl30_collector_selection import SP_CURRENT_WEIGHT_READER_RECEIPT as weight_reader
+  self.assertEqual(weight_reader["previous_reader_source"],rec["source"])
+  self.assertEqual(weight_reader["preflight_run"],46228036279)
+  self.assertEqual(weight_reader["original_replay_run"],46228065299)
+  self.assertEqual(weight_reader["day"],DAY)
+  self.assertNotEqual(weight_reader["source"],producer["source"])
+  pin="${{ env.TARGET_DAY == '20261129' && '"+weight_reader["source"]+"' || '"+rec["previous_reader_source"]+"' }}"
   self.assertIn("ref: "+pin+"\n          path: trusted-reader",text)
   self.assertIn('test "$(git rev-parse HEAD)" = "'+pin+'"',text)
   self.assertEqual(rec["previous_reader_source"],previous["source"])
@@ -33,6 +39,7 @@ class ClosureTests(unittest.TestCase):
   producer_text=(wf/"kyoto-20261128-29-postrace-evidence.yml").read_text()
   self.assertIn("ref: '"+producer["source"]+"'",producer_text)
   self.assertNotIn(rec["source"],producer_text)
+  self.assertNotIn(weight_reader["source"],producer_text)
  def test_exact_native_slots_not_inferred_from_dispatch_count(self):
   rs=[run()]+[run(i,"workflow_dispatch","workflow_dispatch") for i in (2,3,4)]
   v=slots(DAY,FILE,index(DAY,FILE,{"total_count":4,"workflow_runs":rs}),NOW)
