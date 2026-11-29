@@ -125,19 +125,21 @@ def parse_final_matrix(raw,market,registered,active):
 
 def local_failure(exc):
     if isinstance(exc,HTTPError):
-        return exc.code in (500,502,503,504) and not (exc.headers and exc.headers.get("Retry-After"))
+        return exc.code in (404,410,500,502,503,504) and not (exc.headers and exc.headers.get("Retry-After"))
     if isinstance(exc,URLError):return isinstance(exc.reason,TimeoutError)
     return isinstance(exc,TimeoutError)
 
-def collect_one(root,*,result_raw,result_meta,day,race,fetch,expected_registered=None):
+def collect_one(root,*,result_raw,result_meta,day,race,fetch,expected_registered=None,requested_markets=MARKETS):
     """Transport must enforce the approved shared cap, pacing and global refusal.
     The independent original collector receives only a verified result seed.
     No source request occurs until the seed is independently identified.
     """
+    requested=tuple(requested_markets)
+    if not requested or len(set(requested))!=len(requested) or any(m not in MARKETS for m in requested):raise FinalOddsRejected("requested_market_identity")
     root=Path(root);root.mkdir()
     out={"schema":"kyoto_final_odds_historical_capture.v1","day":day,"race":race,
         "prestart_credit":0,"prediction_ready":False,"source_only":True,
-        "requests":[],"markets":{m:{"state":"UNOBSERVED"} for m in MARKETS},"global_stop":False}
+        "requests":[],"requested_markets":list(requested),"markets":{m:{"state":"UNOBSERVED" if m in requested else "NOT_REQUESTED_PRIOR_VERIFIED"} for m in MARKETS},"global_stop":False}
     def save(name,token,referer,seed):
         url=seed["origin"]+"/JRADB/accessO.html"
         page=fetch("PC",url,cname=token,referer=referer)
@@ -173,11 +175,14 @@ def collect_one(root,*,result_raw,result_meta,day,race,fetch,expected_registered
                 if token in seen:raise FinalOddsRejected("navigation_cycle")
                 seen.add(token);menu=save(f"odds_navigation_{step+1}.html",token,url,seed)
         for market in MARKETS:
+            if market not in requested:continue
             if market not in links["markets"]:
                 out["markets"][market]={"state":"OBSERVED_LINK_UNAVAILABLE","link_state":links.get("market_link_states",{}).get(market)}
                 continue
             link=links["markets"][market]
-            if link["official_post_url"]!=url:raise FinalOddsRejected("market_origin")
+            if link["official_post_url"]!=url:
+                out["markets"][market]={"state":"MARKET_LINK_ORIGIN_REJECTED"}
+                continue
             try:
                 raw=save(market+".html",link["cname"],url,seed)
             except Exception as e:
