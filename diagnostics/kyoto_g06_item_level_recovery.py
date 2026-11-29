@@ -13,6 +13,27 @@ from diagnostics.jra_market_integrity_gate import MarketEvidence, check
 MARKETS=("quinella","bracket_quinella")
 FILES={"quinella":"quinella_original.html","bracket_quinella":"bracket_quinella_original.html"}
 
+def index_request_steps(receipt):
+    """Canonical per-step inventory: malformed siblings cannot veto good bytes.
+
+    Conflicting duplicates are never resolved by list order. A conflict in a
+    shared navigation dependency blocks that chain; a market conflict blocks
+    only that market. The receipt and original files remain untouched.
+    """
+    rows=receipt.get("request_receipts")
+    if not isinstance(rows,list):raise ValueError("request_inventory_invalid")
+    groups={};invalid=[]
+    for row in rows:
+        if not isinstance(row,dict) or not isinstance(row.get("step"),str) or not row["step"]:
+            invalid.append("INVALID_REQUEST_STEP");continue
+        name=row["step"]
+        groups.setdefault(name,{})[json.dumps(row,sort_keys=True,ensure_ascii=False)]=row
+    conflicts=sorted(name for name,group in groups.items() if len(group)>1)
+    steps={name:next(iter(group.values())) for name,group in groups.items() if len(group)==1}
+    if any(name in ("racecard","odds_menu") or name.startswith("odds_navigation_") for name in conflicts):
+        raise ValueError("shared_navigation_receipt_conflict")
+    return steps,conflicts,invalid
+
 def _read_verified(directory,name,step):
     path=directory/name
     if path.is_symlink() or not path.is_file():
@@ -88,7 +109,9 @@ def recover_saved_markets(folder, *, race_spec,active_runners,verified_start_utc
                 raise ValueError("receipt_race_channel_mismatch")
             if rec.get("state") in ("REJECT_FINAL_ODDS","OFFICIAL_NOT_PUBLISHED","CUTOFF_PASSED_NO_HTTP","WAIT_FOR_OFFICIAL_SALES"):
                 raise ValueError("unsafe_market_phase")
-            steps={x["step"]:x for x in rec["request_receipts"]}
+            steps,conflicts,invalid=index_request_steps(rec)
+            for name in conflicts:blocked.append({"channel":channel,"market":name if name in MARKETS else None,"reason":"CONFLICTING_REQUEST_STEP"})
+            for reason in invalid:blocked.append({"channel":channel,"market":None,"reason":reason})
             if "racecard" not in steps or "odds_menu" not in steps:
                 raise ValueError("missing_racecard_or_menu_receipt")
             racecard=_read_verified(directory,"official_racecard.html",steps["racecard"])
@@ -143,7 +166,7 @@ def recover_saved_markets(folder, *, race_spec,active_runners,verified_start_utc
                         "sha256":step["sha256"],"captured_at_utc":step["captured_at_utc"],
                         "pair_count":len(quotes),"cancelled_horses":parsed.get("cancelled_horses",[]),"source_menu_sha256":steps[menu_step]["sha256"]}
                     verified.setdefault(market,[]).append(row)
-                except (ValueError,KeyError,TypeError,IndexError) as exc:
+                except (ValueError,KeyError,TypeError,IndexError,AttributeError,OSError) as exc:
                     blocked.append({"channel":channel,"market":market,"reason":str(exc)[:150]})
         except (ValueError,KeyError,TypeError,IndexError,OSError) as exc:
             blocked.append({"channel":channel,"market":None,"reason":str(exc)[:150]})
