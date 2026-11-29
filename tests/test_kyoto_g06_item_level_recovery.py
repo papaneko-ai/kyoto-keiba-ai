@@ -213,6 +213,24 @@ class BatchIntegration(unittest.TestCase):
         def runner(out,**kwargs):
             setup(out,"PC",["quinella"])
             setup(out,"SP",["bracket_quinella"])
+            # The modern collector receives an actual observed racecard URL.
+            # Model its GET and observed POST chain, not an incomplete legacy
+            # receipt that cannot authenticate a modern SP route.
+            p=Path(out)/"sp";rp=p/"receipt.json";rec=json.loads(rp.read_text())
+            source=DEFAULT_RACE_SPEC.sp_racecard_url
+            post="https://sp.jra.jp/JRADB/accessO.html";token="swMenu/A0"
+            for row in rec["request_receipts"]:
+                step=row["step"]
+                name={"racecard":"official_racecard.html","odds_menu":"official_odds_menu.html"}.get(step,step+"_original.html")
+                raw=(p/name).read_bytes()
+                if step=="racecard":
+                    raw=raw.replace(b"</body>",'<a onclick="return doAction(\'/JRADB/accessO.html\',\'swMenu/A0\')">オッズ</a></body>'.encode("cp932"))
+                    (p/name).write_bytes(raw)
+                    row.update(bytes=len(raw),sha256=sha256(raw).hexdigest(),requested_url=source,response_url=source,method="GET")
+                else:
+                    row.update(requested_url=post,response_url=post,method="POST")
+                    if step=="odds_menu":row["observed_action_token"]=token
+            rp.write_text(json.dumps(rec))
             return {"state":"SAFE_STOP","selected_channel":None}
         item={"race_spec":DEFAULT_RACE_SPEC,"verified_start_utc":START,
               "active_runners":RUNNERS,
