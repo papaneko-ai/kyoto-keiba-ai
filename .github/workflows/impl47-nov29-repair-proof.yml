@@ -1,0 +1,36 @@
+name: E47 November 29 original repair evidence routing
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'diagnostics/kyoto_repair_evidence_router.py'
+      - 'diagnostics/impl47_nov29_repair_proof.py'
+      - 'tests/test_kyoto_repair_evidence_router.py'
+      - '.github/workflows/impl47-nov29-repair-proof.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  repair-evidence:
+    if: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11.18'
+      - run: python -m unittest discover -s tests -p test_kyoto_repair_evidence_router.py -v
+      - run: python -m diagnostics.impl47_nov29_repair_proof
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nov29-repair-proof
+          path: nov29-repair-proof/
+          retention-days: 90
+          if-no-files-found: warn

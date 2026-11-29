@@ -104,6 +104,24 @@ class ReservationTests(unittest.TestCase):
         calls.clear()
         result=r.route_opportunities(request,repo=REPO,calendar=lambda _:self.fail("no calendar"),list_runs=lambda _:[],dispatch=lambda f,i:calls.append((f,i)),from_source_completion=True)
         self.assertEqual([f for f,_ in calls],[r.HANDOFF])
+    def test_workout_preday_and_morning_slots_bind_intended_meeting(self):
+        for cron,actual in [("30 11 * * *",datetime(2027,1,3,11,45,tzinfo=timezone.utc)),
+                            ("30 11 * * *",datetime(2027,1,4,1,0,tzinfo=timezone.utc)),
+                            ("30 22 * * *",datetime(2027,1,3,23,10,tzinfo=timezone.utc))]:
+            v=r.scheduled_reservation(cron,actual)
+            self.assertEqual((v["race_day"],v["phase"]),("20270104","workout"))
+    def test_independent_workout_after_failed_core_or_aux(self):
+        for phase in ("daytime","PC","SP","auxiliary"):
+            event={"workflow_run":{"id":321,"head_repository":{"full_name":REPO},"head_branch":"main",
+                "event":"workflow_dispatch","status":"completed","conclusion":"failure",
+                "path":".github/workflows/"+r.SOURCE,"display_title":f"kyoto-meeting:20270104:{phase}:utc-0015"}}
+            v=r.trusted_source_handoff(event,REPO)
+            self.assertEqual(v,r.reservation("20270104","workout","source-321"))
+            calls=[]
+            result=r.route_opportunities(v,repo=REPO,calendar=lambda _:self.fail("no calendar dependency"),
+                list_runs=lambda _:[],dispatch=lambda f,i:calls.append((f,i)),from_source_completion=True)
+            self.assertEqual([f for f,_ in calls],[r.WORKOUT]);self.assertEqual(calls[0][1]["race_day"],"20270104")
+            self.assertFalse(result[0]["acquisition_proved"])
     def test_dispatch_failure_is_not_success(self):
         def broken(*_):raise OSError()
         result=r.route(r.reservation("20270104","SP","recovery-1"),repo=REPO,
