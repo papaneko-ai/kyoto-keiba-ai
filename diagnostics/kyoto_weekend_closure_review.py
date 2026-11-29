@@ -871,7 +871,9 @@ def review(day,now,out,*,use_checkpoint=False):
         (out/"day_item_repair_worklist.json").write_bytes(canon(items)+b"\n")
         report["day_item_repair_worklist"]={"sha256":digest(canon(items)),"repair_rows":len(items["repair_rows"]),
             "unknown_denominator_rows":len(items["unknown_denominator_rows"]),"not_due_rows":len(items["not_due_rows"]),
-            "verified_bound_cells":len(items["verified_bound_cells"]),"root_causes_closed":0}
+            "verified_bound_cells":len(items["verified_bound_cells"]),"root_causes_closed":0,
+            "isolated_cell_conflicts":len(items["cell_conflicts"]),"invalid_cell_claims":len(items["invalid_cell_claims"]),
+            "invalid_race_rows":len(items["invalid_race_rows"])}
     except Exception as exc:report["day_item_repair_worklist_error"]=type(exc).__name__
     report["release_state"]="REPAIR_REQUIRED_OR_INDEPENDENT_CERTIFICATION_PENDING"
     out=Path(out);out.mkdir(parents=True,exist_ok=True)
