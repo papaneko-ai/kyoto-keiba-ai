@@ -7,7 +7,10 @@ the original receipt and G06 bundle. No source request in prior-archive replay.
 import json,subprocess,tempfile,time,re
 from hashlib import sha256
 from pathlib import Path
-from datetime import timedelta
+from datetime import timedelta,datetime,timezone
+from zoneinfo import ZoneInfo
+from types import SimpleNamespace
+from diagnostics.kyoto_acquisition_context import valid_meeting_day
 from dataclasses import replace
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
@@ -93,7 +96,7 @@ def load_prior(day,repo,key,run_id,*,monotonic=time.monotonic):
     from diagnostics.kyoto_impl25_c12_all_runs_handoff import WEEKENDS,_date,run_name_matches
     from diagnostics.kyoto_impl30_auxiliary_refresh import WORKFLOW,NAME
     result=empty_prior()
-    if day!=DAY or repo!=REPO or not str(run_id).isdigit():
+    if not valid_meeting_day(day) or repo!=REPO or not str(run_id).isdigit():
         raise ValueError("aux_recovery_identity")
     end=monotonic()+45
     def timeout(cap):
@@ -103,8 +106,11 @@ def load_prior(day,repo,key,run_id,*,monotonic=time.monotonic):
     def api(path):
         return json.loads(subprocess.check_output(["gh","api",path],text=True,stderr=subprocess.DEVNULL,timeout=timeout(8)))
     observed=[]
-    name,wf,_=WEEKENDS[day]
-    for name,wf,lane in ((name,wf,"pc"),(NAME,WORKFLOW,"auxiliary")):
+    sources=[(NAME,WORKFLOW,"auxiliary")]
+    entry=WEEKENDS.get(day)
+    if entry is not None:sources.insert(0,(entry[0],entry[1],"pc"))
+    else:result["errors"].append({"lane":"prior","error_class":"HISTORICAL_WORKFLOW_NOT_INDEXED"})
+    for name,wf,lane in sources:
         try:
             index=api(f"repos/{repo}/actions/workflows/{wf}/runs?created={_date(day)}&per_page=100")
             rows=index["workflow_runs"]
@@ -188,7 +194,7 @@ class RecoveryTransport:
             or self.monotonic()>=self.end):
             raise ValueError("aux_recovery_boundary")
         cutoff=self.profile_cutoffs.get(url) if profile else self.race_cutoff
-        if cutoff is None or self.clock is None or _utc(self.clock())>=cutoff:
+        if cutoff is None or self.clock is None or (not profile and _utc(self.clock())>=cutoff):
             raise ValueError("aux_recovery_race_cutoff")
         if not profile and (self.state["requests"]-self.initial>=self.market_cap or self.monotonic()>=self.market_end):
             raise ValueError("aux_market_reserve_for_profiles")
@@ -198,7 +204,8 @@ class RecoveryTransport:
         self.check(url,profile=profile)
         limit=self.end if profile else self.market_end
         cutoff=self.profile_cutoffs[url] if profile else self.race_cutoff
-        remaining=min(limit-self.monotonic(),(cutoff-_utc(self.clock())).total_seconds())
+        remaining=limit-self.monotonic()
+        if not profile:remaining=min(remaining,(cutoff-_utc(self.clock())).total_seconds())
         if remaining<=0:raise ValueError("aux_recovery_boundary")
         self.state["requests"]+=1
         try:return self.client.open(request,timeout=min(timeout,remaining))
@@ -250,13 +257,14 @@ def bind_observed_sp(records,prior,clock):
         try:
             spec=item["race_spec"]
             cutoff=_utc(item["verified_start_utc"]);now=_utc(clock())
-            if spec.race_day!=DAY or spec.race_number!=n or now>=cutoff:continue
+            day=spec.race_day
+            if not valid_meeting_day(day) or spec.race_number!=n or now>=cutoff:continue
             links=prior.get("sp_links",{}).get(str(n),{})
             eligible=[]
             for url,stamp in links.items():
                 try:
                     t=_utc(stamp)
-                    if t.strftime("%Y%m%d")==DAY and t<=now and t<cutoff and exact_mobile_race(url,DAY,n):eligible.append(url)
+                    if t.strftime("%Y%m%d")==day and t<=now and t<cutoff and exact_mobile_race(url,day,n):eligible.append(url)
                 except (ValueError,TypeError,AttributeError):continue
             if len(eligible)!=1:continue
             bound=replace(spec,sp_racecard_url=eligible[0]).validate(require_channels=("PC","SP"))
@@ -298,7 +306,7 @@ def plan_profile_reserve(records,current,roster,prior,transport,day,clock):
     proven=set();unresolved=set()
     for n,item in records.items():
         row=current.get(str(n))
-        if not item or not row:continue
+        if not item:continue
         try:runners=roster[str(n)]["runners"]
         except (KeyError,TypeError,AttributeError):
             unresolved.add((n,None));continue
@@ -310,10 +318,9 @@ def plan_profile_reserve(records,current,roster,prior,transport,day,clock):
                 parent="www.jra.go.jp" if item["race_spec"].pc_racecard_url.startswith("https://www.jra.go.jp/") else "jra.jp"
                 url=trusted_url(h["profile_navigation"],parent_host=parent)
                 cutoff=_utc(item["verified_start_utc"]);now=_utc(clock())
-                if now>=cutoff:continue
                 transport.profile_cutoffs[url]=min(cutoff,transport.profile_cutoffs.get(url,cutoff))
                 key=(n,h["number"])
-                if cached_profile_proved(prior,row,n,h,url,day,cutoff,now):proven.add(key)
+                if row and cached_profile_proved(prior,row,n,h,url,day,cutoff,now):proven.add(key)
                 else:unresolved.add(key)
             except (ValueError,TypeError,KeyError,AttributeError):continue
     # The existing total/time/refusal constraints are unchanged. Only release
@@ -330,17 +337,33 @@ def repair(root,*,day,prior,transport,clock):
     from diagnostics.kyoto_g04_all_horse_profiles import capture
     root=Path(root)
     out={"schema":"kyoto_aux_gap_recovery.v1","prior_slots":len(prior["slots"]),"prior_errors":prior["errors"],"markets_attempted":False,"profiles_attempted":False,"source_only":True}
-    if day!=DAY:raise ValueError("aux_recovery_day")
+    if not valid_meeting_day(day):raise ValueError("aux_recovery_day")
     transport.clock=clock
     try:
-        current=extract_slot(root,day,0)
-        records=records_from_g03(root,day=day,skip_invalid_races=True)
+        try:current=extract_slot(root,day,0)
+        except Exception as exc:
+            current={"races":{}}
+            out["coverage_replay_error_class"]=type(exc).__name__
+        try:records=records_from_g03(root,day=day,skip_invalid_races=True)
+        except Exception as exc:
+            records={n:None for n in range(1,13)}
+            out["market_input_error_class"]=type(exc).__name__
         roster=json.loads((root/"g03_receipt.json").read_text())["races"]
+        # Profile navigation needs an authenticated roster, not a successful
+        # prestart market input. Reuse that original even after the race.
+        profile_records=dict(records)
+        try:
+            from diagnostics.kyoto_g03_independent_partial import verify_partial
+            for n in verify_partial(root,expected_day=day)["observed_race_numbers"]:
+                original=roster[str(n)]
+                start=datetime.fromisoformat(f"{day[:4]}-{day[4:6]}-{day[6:]}T{original['start_time_jst']}:00").replace(tzinfo=ZoneInfo("Asia/Tokyo")).astimezone(timezone.utc).isoformat()
+                profile_records[n]={"race_spec":SimpleNamespace(pc_racecard_url=original["source_url"]),"verified_start_utc":start}
+        except Exception as exc:out["profile_source_replay_error_class"]=type(exc).__name__
         # The profile reserve and market route plans are independent.
         # If either planner fails retain its error, use no unproved route,
         # and continue with the independently eligible other family.
         try:
-            out["profile_reserve_plan"]=plan_profile_reserve(records,current["races"],roster,prior,transport,day,clock)
+            out["profile_reserve_plan"]=plan_profile_reserve(profile_records,current["races"],roster,prior,transport,day,clock)
         except Exception as exc:
             out["profile_reserve_error_class"]=type(exc).__name__
             transport.market_cap=min(transport.market_cap,12)
@@ -384,7 +407,7 @@ def repair(root,*,day,prior,transport,clock):
                             try:bundle_interrupted_g06(stage,root/"g06_source_bundle.tar.gz")
                             except (BundleError,OSError,ValueError,TypeError,KeyError) as fallback:
                                 out["market_bundle_recovery_error_class"]=type(fallback).__name__
-        if current["races"] and not transport.state["refused"]:
+        if (current["races"] or any(profile_records.values())) and not transport.state["refused"]:
             out["profiles_attempted"]=True
             summary=capture(root=root,day=day,fetch=transport.profile,clock=clock,allowed=True,
                 allow_partial=True,isolate_invalid_links=True,deadline_monotonic=transport.end,

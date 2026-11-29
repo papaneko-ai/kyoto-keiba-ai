@@ -29,4 +29,4 @@ jobs:
       - name: Verify changed paths and no new source requests
         run: |
           python -m compileall -q diagnostics
-          python -m unittest -v tests.test_kyoto_acquisition_independence tests.test_kyoto_g03_all_races tests.test_kyoto_g04_all_horse_profiles tests.test_jra_official_market_navigation tests.test_kyoto_impl30_day_coverage tests.test_kyoto_impl39_sp_market_union tests.test_kyoto_impl31_sp_saved_roster_audit
+          python -m unittest -v tests.test_kyoto_acquisition_independence tests.test_kyoto_g03_all_races tests.test_kyoto_g04_all_horse_profiles tests.test_jra_official_market_navigation tests.test_kyoto_impl30_day_coverage tests.test_kyoto_impl39_sp_market_union tests.test_kyoto_impl31_sp_saved_roster_audit tests.test_kyoto_impl31_auxiliary_priority tests.test_kyoto_impl32_auxiliary_track_reserve tests.test_kyoto_impl39_aux_gap_recovery

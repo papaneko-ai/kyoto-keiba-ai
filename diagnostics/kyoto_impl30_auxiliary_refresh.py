@@ -7,6 +7,7 @@ Nov29: bounded missing-market/profile recovery after the existing refresh. Encry
 """
 import argparse,json,os,re,tempfile,time,subprocess
 from datetime import datetime,timedelta,timezone
+from diagnostics.kyoto_acquisition_context import valid_meeting_day,require_meeting_day
 from pathlib import Path
 from hashlib import sha256
 from diagnostics.kyoto_nov29_public_forms import PC_HOME,PC_ENTRY,observed_action,post_form
@@ -30,7 +31,9 @@ WORKFLOW="kyoto-20261128-29-auxiliary-refresh.yml"
 NAME="Kyoto Nov28-29 afternoon auxiliary refresh"
 
 def prior_starts(day,repo,key):
-    workflow,file,_=WEEKENDS[day]
+    entry=WEEKENDS.get(day)
+    if entry is None:return {}
+    workflow,file,_=entry
     found={};conflicts=set()
     deadline=time.monotonic()+45
     def remaining(cap):
@@ -67,10 +70,17 @@ def prior_starts(day,repo,key):
     return {r:s for r,s in found.items() if r not in conflicts}
 
 def targets(observed,starts,now,*,horizon_minutes=75):
-    # Exact start times, not assumed race numbers. Unknown times may be
-    # inspected once from the observed current-day page; no promotion after start.
-    return [race for race in sorted(observed,key=lambda r:(starts.get(r,"9999"),r))
-            if race not in starts or now<_utc(starts[race])<=now+timedelta(minutes=horizon_minutes)]
+    # Start times prioritize urgent observations, not membership in the
+    # acquisition set. Late/future/unknown-time originals remain researchable.
+    def priority(race):
+        try:
+            start=_utc(starts[race])
+            if now<start<=now+timedelta(minutes=horizon_minutes):return (0,start,race)
+            if start>now:return (2,start,race)
+            return (3,start,race)
+        except (ValueError,KeyError,TypeError,AttributeError):
+            return (1,now,race)
+    return sorted(observed,key=priority)
 
 def collect(root,*,day,starts,fetch,clock,public_form_navigation=False):
     root=Path(root);root.mkdir()
@@ -78,7 +88,7 @@ def collect(root,*,day,starts,fetch,clock,public_form_navigation=False):
             "prediction_ready":False,"target_races":[],"verified_races":[]}
     try:
         if public_form_navigation:
-            if day not in DAYS:raise ValueError("auxiliary_form_day_invalid")
+            require_meeting_day(day)
             home=fetch(PC_HOME)
             (root/"official_pc_navigation_home.html").write_bytes(home)
             report["navigation_home_sha256"]=sha256(home).hexdigest()
@@ -109,9 +119,7 @@ def collect(root,*,day,starts,fetch,clock,public_form_navigation=False):
         report["target_races"]=chosen
         reverse={url:race for race,url in observed.items()}
         def selected_fetch(url):
-            r=reverse[url]
-            if r not in chosen:raise ValueError("NOT_IN_CURRENT_REFRESH_WINDOW")
-            if r in starts and _utc(clock())>=_utc(starts[r]):raise ValueError("START_ALREADY_PASSED")
+            if url not in reverse:raise ValueError("unobserved_race_url")
             return fetch(url)
         stage=root/"g03_tmp"
         try:
@@ -124,7 +132,9 @@ def collect(root,*,day,starts,fetch,clock,public_form_navigation=False):
                     name=p.name if p.name in ("official_meeting.html","g03_receipt.json") else "g03_"+p.name
                     p.rename(root/name)
                 stage.rmdir()
-        report["verified_races"]=verify_partial(root,expected_day=day)["verified_race_numbers"]
+        evidence=verify_partial(root,expected_day=day)
+        report["observed_races"]=evidence["observed_race_numbers"]
+        report["verified_races"]=evidence["verified_race_numbers"]
         if report["verified_races"]:
             conditions=compile_saved(root,day=day,allow_partial=True)
             report["observed_field_values"]=conditions["observed_field_values"]
@@ -167,18 +177,19 @@ def bounded_auxiliary_fetch(client,within,*,monotonic=time.monotonic,pacer=None,
     return fetch,state
 
 def main():
-    p=argparse.ArgumentParser();p.add_argument("--day",required=True,choices=DAYS);p.add_argument("--out",required=True,type=Path);a=p.parse_args()
+    p=argparse.ArgumentParser();p.add_argument("--day",required=True,type=require_meeting_day);p.add_argument("--out",required=True,type=Path);a=p.parse_args()
     day=a.day;repo=os.environ["GITHUB_REPOSITORY"];rid=os.environ["GITHUB_RUN_ID"];key=os.environ["ARCHIVE_KEY"]
     now=lambda:datetime.now(timezone.utc)
     def within():
-        t=now()
-        return t.strftime("%Y%m%d")==day and 3<=t.hour<8
+        # Execution permission and finite shared transport budgets remain.
+        # The clock identifies the observation, not an acquisition whitelist.
+        return os.environ.get("KYOTO_TARGET_DAY")==day and os.environ.get("KYOTO_AUX_HTTP_APPROVED")=="YES"
     if os.environ.get("KYOTO_TARGET_DAY")!=day or os.environ.get("KYOTO_AUX_HTTP_APPROVED")!="YES" or os.environ.get("GITHUB_EVENT_NAME") not in ("schedule","workflow_dispatch") or not re.fullmatch(r"[a-fA-F0-9]{64}",key) or not within():
         raise ValueError("auxiliary_live_window_or_authorization")
     # Use the latest authenticated morning slot, but do not block live work
     # merely because it was not available. All HTTP still follows fresh links.
     from diagnostics.kyoto_impl39_aux_gap_recovery import load_prior,RecoveryTransport,repair,empty_prior,REPO
-    recovery_enabled=day=="20261129"
+    recovery_enabled=True
     prior=None
     if recovery_enabled:
         if repo!=REPO or not str(rid).isdigit():raise ValueError("aux_recovery_identity")
@@ -195,7 +206,7 @@ def main():
     start=time.monotonic()
     fetch,state=bounded_auxiliary_fetch(client,within,pacer=pacer)
     with tempfile.TemporaryDirectory(prefix="kyoto_aux_refresh_") as d:
-        root=Path(d)/"raw";report=collect(root,day=day,starts=starts,fetch=fetch,clock=lambda:now().isoformat(),public_form_navigation=day in DAYS)
+        root=Path(d)/"raw";report=collect(root,day=day,starts=starts,fetch=fetch,clock=lambda:now().isoformat(),public_form_navigation=True)
         if recovery_enabled:
             import shutil
             candidate=Path(d)/"recovery"

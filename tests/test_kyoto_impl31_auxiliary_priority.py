@@ -23,20 +23,21 @@ class Aux(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             root=Path(d)/'raw';r=collect(root,day=DAY,starts={1:'2026-11-28T04:40:00Z',4:'2026-11-28T04:10:00Z',3:'2026-11-28T03:00:00Z'},fetch=fetch,clock=lambda:STAMP)
             got=[source_race(u) for u in calls if u not in (SOURCE,PARENT,KYOTO_TRACK_PAGE)]
-            self.assertEqual(got[:2],[4,1]);self.assertNotIn(3,got)
+            self.assertEqual(got[:2],[4,1]);self.assertIn(3,got)
+            self.assertEqual(len(set(got)),12)
             self.assertIn(4,r['verified_races']);self.assertEqual(calls[-1],KYOTO_TRACK_PAGE)
             slot=extract_slot(root,DAY,1);self.assertIn('turf_moisture_finish_pct',slot['independent_track'])
             result=combine(DAY,[slot]);self.assertIn('turf_moisture_finish_pct',result['races']['4']['supplementary_track_observations'])
             self.assertFalse(result['full_data_acquisition_certified'])
-    def test_both_days_observed_form_navigation_and_repair_evidence(self):
+    def test_observed_form_navigation_and_repair_evidence_on_arbitrary_dates(self):
         from diagnostics.kyoto_nov29_public_forms import PC_HOME,PC_ENTRY
-        for day in ("20261128","20261129"):
+        for day in ("20261128","20261129","20270104"):
             form='<form id="new" method="post" action="/JRADB/accessD.html"><input type="hidden" name="cname"></form>'
             entry="pw01dli00/F3"
-            token="pw01drl000820260508"+day+"/6B"
+            token="pw01drl0008"+day[:4]+"0508"+day+"/6B"
             home=(form+f'<button onclick="doAction (\'/JRADB/accessD.html\',\'{entry}\')">出馬表</button>').encode("cp932")
             sel=(form+f'<a href="javascript:doAction (\'/JRADB/accessD.html\',\'{token}\')">京都</a>').encode("cp932")
-            urls={n:PC_ENTRY+f"?CNAME=pw01dde010820260508{n:02d}{day}/A1" for n in range(1,13)}
+            urls={n:PC_ENTRY+f"?CNAME=pw01dde0108{day[:4]}0508{n:02d}{day}/A1" for n in range(1,13)}
             meet="".join(f'<a href="{u}">出馬表</a>' for u in urls.values()).encode("cp932")
             calls=[]
             def fetch(url,*,token=None,referer=None):
@@ -48,7 +49,7 @@ class Aux(unittest.TestCase):
                 race=next(n for n,u in urls.items() if u==url)
                 return card(race=race,day=day,time="発走 14:00")
             with tempfile.TemporaryDirectory() as d:
-                stamp=f"2026-11-{day[-2:]}T04:00:00Z"
+                stamp=f"{day[:4]}-{day[4:6]}-{day[6:]}T04:00:00Z"
                 r=collect(Path(d)/"raw",day=day,starts={},fetch=fetch,clock=lambda:stamp,public_form_navigation=True)
                 self.assertEqual(calls[:3],[(PC_HOME,None,None),(PC_ENTRY,entry,PC_HOME),(PC_ENTRY,token,PC_ENTRY)])
                 self.assertEqual(len(r["adaptive_navigation_repairs"]),2)

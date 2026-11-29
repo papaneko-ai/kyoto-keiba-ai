@@ -52,8 +52,11 @@ class AuxGap(unittest.TestCase):
         t.profile(u)
         self.assertEqual(len(c.calls),13)
         t.pacer.before_request=lambda:setattr(t,"clock",lambda:END)
-        with self.assertRaisesRegex(ValueError,"race_cutoff"):t.profile(u)
-        self.assertEqual(len(c.calls),13)
+        # An authenticated profile URL remains researchable after its race.
+        # The market request path still rejects late prestart capture.
+        t.profile(u)
+        self.assertEqual(len(c.calls),14)
+        with self.assertRaisesRegex(ValueError,"race_cutoff"):t.open(Request(URL))
     def test_sp_market_hosts_share_budget_refusal_and_keep_profiles_pc_only(self):
         c,s,t=self.make()
         for host in ("sp.jra.jp","app.jra.jp"):
