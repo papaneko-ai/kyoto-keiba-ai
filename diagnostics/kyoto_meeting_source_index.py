@@ -21,6 +21,9 @@ def legacy_auxiliary(day):
     # This workflow was deployed for these two historical meetings only.
     return [("Kyoto Nov28-29 afternoon auxiliary refresh",AUX,("auxiliary",),True)] if day in ("20261128","20261129") else []
 
+def legacy_postrace(day):
+    return [("Kyoto Nov28-29 postrace result and payout evidence","kyoto-20261128-29-postrace-evidence.yml",("postrace",),True)] if day in ("20261128","20261129") else []
+
 def _repo_run(row,repo,file):
     head=row.get("head_repository")
     return (isinstance(head,dict) and head.get("full_name")==repo and

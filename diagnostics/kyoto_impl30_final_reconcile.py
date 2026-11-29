@@ -81,30 +81,42 @@ def _official_sections(result_raw,payout_raw,day,race):
     if [x.get_text(' ',strip=True) for x in ra[0].select('h2')]!=['払戻金']:raise FinalEvidenceRejected('official_payout_heading_missing')
     return ra[0],unit
 
-def _official_refunds(node,rows,cancelled):
+def _official_refunds(node,rows,cancelled,*,only_market=None):
     # Only the race-local explicit refund definition list is admissible.
     matches=[]
     for dl in node.select('dl'):
         if any(dt.get_text(' ',strip=True)=='返還' for dt in dl.select('dt')):
             matches.append(dl)
     if len(matches)>1:raise FinalEvidenceRejected('official_refund_ambiguous')
-    horses,frames=set(),set()
+    horses,frames=set(),set();frame_label=None
     if matches:
         dd=matches[0].select('dd')
         if len(dd)!=1:raise FinalEvidenceRejected('official_refund_value_ambiguous')
         t=dd[0].get_text(' ',strip=True)
-        m=re.fullmatch(r'返還馬番\s*((?:\d{1,2}番[\s、,]*)+)(?:返還枠番\s*((?:[1-8]枠[\s、,]*)+))?',t)
+        m=re.fullmatch(r'返還馬番\s*((?:\d{1,2}番[\s、,]*)+)(?:(返還枠番|返還同枠)\s*((?:[1-8]枠[\s、,]*)+))?',t)
         if not m:raise FinalEvidenceRejected('official_refund_layout_unverified')
         horses={int(x) for x in re.findall(r'(\d+)番',m[1])}
-        frames={int(x) for x in re.findall(r'(\d+)枠',m[2] or '')}
+        frame_label=m[2]
+        frames={int(x) for x in re.findall(r'(\d+)枠',m[3] or '')}
     if horses!=cancelled:raise FinalEvidenceRejected('official_refund_horse_mismatch')
     all_pairs=list(combinations(rows,2))
+    q={tuple(sorted((x['horse_number'],y['horse_number']))) for x,y in all_pairs if {x['horse_number'],y['horse_number']}&horses}
+    # A missing or ambiguous FRAME refund cannot erase an explicitly verified
+    # horse-number refund. The old full-market contract stays unchanged.
+    if only_market=='quinella':return {'quinella':q}
+    if only_market not in (None,'bracket_quinella'):raise FinalEvidenceRejected('unknown_refund_market')
     initial={tuple(sorted((x['frame_number'],y['frame_number']))) for x,y in all_pairs}
     available={tuple(sorted((x['frame_number'],y['frame_number']))) for x,y in all_pairs if x['horse_number'] not in horses and y['horse_number'] not in horses}
     lost=initial-available
     affected={r['frame_number'] for r in rows if r['horse_number'] in horses}
     required={f for f in affected if (f,f) in lost or not any(r['frame_number']==f and r['horse_number'] not in horses for r in rows)}
     if frames!=required:raise FinalEvidenceRejected('official_refund_frame_mismatch')
+    # The independently observed official label distinguishes the same-frame
+    # combination from withdrawal of every runner in that frame. Never use
+    # the same-frame label as evidence of an entirely unavailable frame.
+    if frame_label=='返還同枠':
+        same_frame={f for f in affected if (f,f) in lost and any(r['frame_number']==f and r['horse_number'] not in horses for r in rows)}
+        if frames!=same_frame:raise FinalEvidenceRejected('official_same_frame_refund_mismatch')
     return {'quinella':{tuple(sorted((x['horse_number'],y['horse_number']))) for x,y in all_pairs if {x['horse_number'],y['horse_number']}&horses},'bracket_quinella':lost}
 
 def reconcile(*,result_raw,payout_raw,day,race,registered,result_url,result_utc,payout_utc,start_utc):
