@@ -96,6 +96,39 @@ class ActualOriginalTests(unittest.TestCase):
         self.assertEqual(result["races"]["1"]["state"],"ROSTER_OR_START_CONFLICT")
         self.assertEqual(result["totals"]["racecards"],11)
         self.assertFalse(result["horse_denominator_complete"])
+        evidence=result["races"]["1"]["retained_conflict_sources"]
+        self.assertEqual(len(evidence),2)
+        self.assertEqual(set(evidence[0]["markets"]),{"quinella"})
+        self.assertEqual(set(evidence[1]["markets"]),{"bracket_quinella"})
+        self.assertEqual(result["races"]["1"]["markets"],{})
+        self.assertEqual(result["totals"]["quinella"],0)
+        self.assertEqual(result["totals"]["bracket_quinella"],0)
+        self.assertTrue(all(not e["pair_certified"] for e in evidence))
+
+    def test_roster_conflict_retains_race_bound_track_without_merging_horses(self):
+        a=extract_slot(self.root,DAY,101)
+        b=copy.deepcopy(a);b["run_id"]="102"
+        x=a["races"]["1"];y=b["races"]["1"]
+        y["roster_digest"]="conflicting"
+        x["track"]["weather"]=proof(x["racecard"]["sha256"],x["racecard"]["utc"],"sun")
+        y["track"]["dirt_going"]=proof(y["racecard"]["sha256"],y["racecard"]["utc"],"good")
+        y["track"]["turf_going"]=proof("f"*64,y["racecard"]["utc"],"forged-unbound")
+        x["horses"]["1"]["profile"]=proof("a"*64,STAMP,"horse-a")
+        y["horses"]["1"]["prior_form"]=proof("b"*64,STAMP,"horse-b")
+        r=combine(DAY,[a,b]);row=r["races"]["1"]
+        self.assertEqual(row["state"],"ROSTER_OR_START_CONFLICT")
+        self.assertEqual(row["track"]["weather"]["state"],"SOURCE_VERIFIED")
+        self.assertEqual(row["track"]["dirt_going"]["state"],"SOURCE_VERIFIED")
+        self.assertEqual(row["track"]["turf_going"]["state"],"MISSING")
+        self.assertEqual(row["horses"],{})
+        self.assertEqual(r["totals"]["profile"],0)
+        self.assertEqual(r["totals"]["prior_form"],0)
+        self.assertIn("profile",row["retained_conflict_sources"][0]["horses"]["1"])
+        self.assertIn("prior_form",row["retained_conflict_sources"][1]["horses"]["1"])
+        self.assertEqual(r,combine(DAY,[b,a]))
+        # Conflicting simultaneous weather is not selected.
+        y["track"]["weather"]=proof(y["racecard"]["sha256"],y["racecard"]["utc"],"rain")
+        self.assertEqual(combine(DAY,[a,b])["races"]["1"]["track"]["weather"]["state"],"SAME_TIMESTAMP_CONFLICT")
 
     def test_same_timestamp_disagreement_is_not_selected(self):
         a=extract_slot(self.root,DAY,101)

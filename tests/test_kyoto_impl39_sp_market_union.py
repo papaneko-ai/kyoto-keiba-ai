@@ -115,12 +115,28 @@ class SPUnion(unittest.TestCase):
                 conflict=copy.deepcopy(pc);conflict["run_id"]="3";conflict["races"]["11"]["roster_digest"]="c"*64
                 self.assertEqual(combine(DAY,[pc,conflict],sp_slots=[mobile])["races"]["11"]["state"],"ROSTER_OR_START_CONFLICT")
                 post=check_originals(p,day=DAY,channel="SP")
-                self.assertEqual(assess(p,DAY,2,post,assess_checked(p,DAY,post),context([pc,conflict],DAY))["races"],{})
+                separate=assess(p,DAY,2,post,assess_checked(p,DAY,post),context([pc,conflict],DAY))
+                self.assertEqual(separate["races"]["11"]["pc_context_state"],"PC_ROSTER_CONFLICT")
+                self.assertTrue(separate["races"]["11"]["paired_same_slot"])
+                conflict_day=combine(DAY,[pc,conflict],sp_slots=[separate])
+                conflict_row=conflict_day["races"]["11"]
+                self.assertEqual(conflict_row["state"],"ROSTER_OR_START_CONFLICT")
+                self.assertEqual(conflict_day["totals"]["paired_same_slot_races"],0)
+                self.assertEqual(conflict_row["markets"],{})
+                self.assertEqual(len(conflict_row["retained_conflict_sources"]),3)
+                mobile_source=next(x for x in conflict_row["retained_conflict_sources"] if x["origin"]=="SP_INDEPENDENT")
+                self.assertEqual(set(mobile_source["markets"]),{"quinella","bracket_quinella"})
+                self.assertFalse(mobile_source["pair_certified"])
+                self.assertEqual(combine(DAY,[pc],sp_slots=[separate])["totals"]["paired_same_slot_races"],1)
                 # Different SP names with independently valid originals remain a conflict.
                 different=full.replace("馬1".encode("cp932"),"別馬".encode("cp932"))
                 save("official_sp_racecard.html","racecard",different);emit()
                 other=independent();other["run_id"]="4"
                 self.assertEqual(combine(DAY,[],sp_slots=[mobile,other])["races"]["11"]["state"],"ROSTER_OR_START_CONFLICT")
+                self.assertEqual(combine(DAY,[pc],sp_slots=[other])["races"]["11"]["state"],"ROSTER_OR_START_CONFLICT")
+                mismatched=replay()
+                self.assertEqual(mismatched["races"]["11"]["pc_context_state"],"PC_SP_ROSTER_OR_START_DISAGREEMENT")
+                self.assertEqual(combine(DAY,[pc],sp_slots=[mismatched])["totals"]["racecards"],0)
                 # Card-only evidence remains available even if market navigation fails.
                 rec["sp_odds_menu_action"]="swBad/A0";emit()
                 only=combine(DAY,[],sp_slots=[independent()])

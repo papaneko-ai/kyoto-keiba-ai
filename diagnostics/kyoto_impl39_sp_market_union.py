@@ -91,7 +91,8 @@ def assess(root,day,run_id,post,rosters,pc_context):
     verified={x["filename"]:x for x in post.get("source_rows",[])}
     for n in map(str,range(1,13)):
         pc=pc_context.get(n)
-        if pc and pc.get('conflict'):continue
+        pc_context_state="PC_ROSTER_CONFLICT" if pc and pc.get("conflict") else None
+        if pc_context_state:pc=None
         try:
             number=int(n)
             if n!=str(number) or not 1<=number<=12:continue
@@ -103,16 +104,35 @@ def assess(root,day,run_id,post,rosters,pc_context):
             url=rec["observed_sp_source_url"]
             if not exact_mobile_race(url,day,number):continue
             host=urlsplit(url).hostname
+            # Authenticate the same SP original independently of any PC
+            # roster. An inconsistent PC observation cannot veto valid SP.
+            name=prefix+"official_sp_racecard.html";p=root/name;meta=verified[name]
+            if p.is_symlink() or not p.is_file() or not 0<p.stat().st_size<=1500000:continue
+            raw=p.read_bytes();stamp=utc(meta["captured_at_utc"])
+            if (sha256(raw).hexdigest()!=meta["sha256"] or meta["sha256"]!=observed["source_sha256"]
+                or stamp!=utc(observed["captured_at_utc"]) or stamp.strftime("%Y%m%d")!=day):continue
+            independent=None
+            try:
+                independent=standalone_roster(raw,day,number,stamp,meta["sha256"])
+            except (ValueError,TypeError,KeyError,OSError,AttributeError,IndexError):pass
+            if pc is not None:
+                try:
+                    if independent is not None and (
+                        independent["named_roster_digest"]!=pc["named_roster_digest"]
+                        or independent["numbers"]!=pc["numbers"]
+                        or utc(independent["start_utc"])!=utc(pc["start_utc"])):
+                        pc_context_state="PC_SP_ROSTER_OR_START_DISAGREEMENT"
+                        pc=None
+                except (ValueError,TypeError,KeyError,AttributeError):
+                    pc_context_state="PC_CONTEXT_INVALID";pc=None
             standalone=None
             if pc is None:
-                name=prefix+"official_sp_racecard.html";p=root/name;meta=verified[name]
-                if p.is_symlink() or not p.is_file() or not 0<p.stat().st_size<=1500000:continue
-                raw=p.read_bytes();stamp=utc(meta["captured_at_utc"])
-                if sha256(raw).hexdigest()!=meta["sha256"] or meta["sha256"]!=observed["source_sha256"] or stamp!=utc(observed["captured_at_utc"]):continue
-                standalone=standalone_roster(raw,day,number,stamp,meta["sha256"])
+                if independent is None:continue
+                standalone=independent
+                if pc_context_state:standalone["pc_context_state"]=pc_context_state
                 standalone["track"]=card_track(raw,meta["sha256"],stamp)
                 pc=standalone
-                # Preserve both independent roster and conditions before odds.
+                # Preserve independently proved card and track before odds.
                 out["races"][n]={**standalone,"markets":{},"paired_same_slot":False}
             start=utc(pc["start_utc"])
             def raw_at(name):
