@@ -1,0 +1,111 @@
+name: E45 distinguish official first-start weight from true missing change
+on:
+  push:
+    branches: ['proof/impl45-weight-change-applicability-20261129']
+    paths: ['.github/workflows/impl45-weight-change-applicability-proof.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ARCHIVE_KEY: ${{ secrets.KYOTO_JRA_ARCHIVE_AES256_HEX }}
+      KYOTO_TARGET_DAY: '20261129'
+      KYOTO_WEEKEND_HTTP_APPROVED: 'NO'
+      KYOTO_AUX_HTTP_APPROVED: 'NO'
+      KYOTO_POSTRACE_HTTP_APPROVED: 'NO'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: '9942f44f080f95820465cea7057f949523dc5988'
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11.18'
+      - run: python -m pip install --no-deps beautifulsoup4==4.15.0 soupsieve==4.1.3 typing-extensions==4.16.0 cryptography==46.0.7 cffi==2.1.1 pycparser==3.12
+      - name: Reopen day review and two PC originals; classify actual missing cells
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '9942f44f080f95820465cea7057f949523dc5988'
+          python - <<'PY'
+          import hashlib,io,json,os,re,socket,subprocess,tempfile,zipfile
+          from pathlib import Path
+          from bs4 import BeautifulSoup
+          from unittest.mock import patch
+          from diagnostics.kyoto_nov15_encrypted_evidence import decrypt_evidence
+          from diagnostics.kyoto_g03_independent_partial import verify_partial
+          from diagnostics.kyoto_g05_conditions import _body_weights
+          repo='papaneko-ai/kyoto-keiba-ai'; day='20261129'
+          def sha(raw):return hashlib.sha256(raw).hexdigest()
+          def getzip(rid,aid,digest,name):
+              index=json.loads(subprocess.check_output(['gh','api',f'repos/{repo}/actions/runs/{rid}/artifacts?per_page=100'],timeout=20))
+              assert len(index['artifacts'])==index['total_count']
+              a=[x for x in index['artifacts'] if x['id']==aid and x['name']==name and x['digest']=='sha256:'+digest and x['expired'] is False]
+              assert len(a)==1
+              raw=subprocess.check_output(['gh','api',f'repos/{repo}/actions/artifacts/{aid}/zip'],timeout=30)
+              assert sha(raw)==digest and len(raw)==a[0]['size_in_bytes']
+              return raw
+          dayzip=getzip(46235173738,15299424090,'a65693f4100c8dbd7075c309e285b0b005783518b7d380d14453e0cabe0d9455','impl44-moisture-day-union-proof')
+          with zipfile.ZipFile(io.BytesIO(dayzip)) as z:
+              files=[i for i in z.infolist() if not i.is_dir() and Path(i.filename).name=='review.json']
+              assert len(files)==1 and files[0].file_size<15000000
+              checked=json.loads(z.read(files[0]))['coverage']
+          f='body_weight_change_kg'
+          assert checked['counts'][f]['expected']==150 and checked['counts'][f]['verified']==123
+          missing={(r['race'],int(x['horse'])) for r in checked['races'] for x in r['missing'] if x.get('family')==f}
+          assert len(missing)==27
+          roots={}
+          sources=[(46210472820,15289746344,'732f0e641fccf6e7ecbe2a82639f1ee090f793177aaaa0220c36c51eb6d3e68e',3),(46218138450,15293191028,'43639b09126e5b41dbd5dc570960d549719bc71c7324a48b87808e6fae0691b6',6)]
+          zips=[(rid,aid,digest,race,getzip(rid,aid,digest,f'kyoto-pc-{rid}-{day}')) for rid,aid,digest,race in sources]
+          def denied(*a,**kw):raise RuntimeError('network_forbidden_during_replay')
+          rows=[]; proved=set()
+          with tempfile.TemporaryDirectory() as t,patch('socket.socket.connect',side_effect=denied),patch('socket.create_connection',side_effect=denied):
+              for rid,aid,digest,race,zraw in zips:
+                  d=Path(t)/str(rid);cipher=d/'cipher';cipher.mkdir(parents=True)
+                  with zipfile.ZipFile(io.BytesIO(zraw)) as z:
+                      fs=[i for i in z.infolist() if not i.is_dir()]
+                      assert len(fs)==2 and {Path(i.filename).name for i in fs}=={'manifest.json','originals.tar.gz.aesgcm'}
+                      for i in fs:
+                          assert '..' not in Path(i.filename).parts and 0<i.file_size<30000000
+                          (cipher/Path(i.filename).name).write_bytes(z.read(i))
+                  root=d/'raw';decrypt_evidence(cipher,root,key_hex=os.environ['ARCHIVE_KEY'],repo=repo,run_id=str(rid))
+                  assert race in verify_partial(root,expected_day=day)['verified_race_numbers']
+                  g=json.loads((root/'g03_receipt.json').read_text())['races'][str(race)]
+                  raw=(root/f'g03_official_racecard_{race:02d}.html').read_bytes()
+                  assert sha(raw)==g['original_sha256']
+                  numbers=[h['number'] for h in g['runners']]
+                  cancelled=[h['number'] for h in g['runners'] if h.get('cancelled') is True]
+                  numeric=_body_weights(raw,numbers,expected_cancelled=cancelled)
+                  soup=BeautifulSoup(raw.decode('cp932',errors='strict'),'html.parser')
+                  ts=[x for x in soup.select('table') if all(x.select_one('th.'+k) for k in ('horse','num','waku'))]
+                  assert len(ts)==1
+                  cells=[]
+                  for tr in ts[0].select('tr'):
+                      n=tr.select_one('td.num');h=tr.select_one('td.horse')
+                      if n is None or h is None:continue
+                      label=n.get_text(' ',strip=True)
+                      if not label.isascii() or not label.isdigit():continue
+                      horse=int(label)
+                      if (race,horse) not in missing:continue
+                      candidates=tr.select('td.bodyweight,td.body-weight,td.batai,td.horse-weight')+h.select(':scope > div.result_line > div.cell.weight')
+                      text=candidates[0].get_text(' ',strip=True) if len(candidates)==1 else ''
+                      m=re.fullmatch(r'([3-6][0-9]{2})\s*(?:kg)?\s*[（(]\s*初出走\s*[）)]',text)
+                      state='UNRESOLVED'
+                      if m and numeric[horse]==(int(m.group(1)),None) and horse not in cancelled:
+                          state='NOT_APPLICABLE_FIRST_START';proved.add((race,horse))
+                      elif numeric[horse][1] is not None:state='NUMERIC_CHANGE_PRESENT_BUT_NOT_COUNTED'
+                      cells.append({'horse':horse,'observed_weight_text':text,'state':state})
+                  rows.append({'race':race,'source_run_id':rid,'artifact_id':aid,'archive_sha256':digest,'source_sha256':sha(raw),'captured_at_utc':g['captured_at_utc'],'missing_horses':sum(r==race for r,h in missing),'cells':cells})
+          out={'day':day,'scope':'AUTHENTICATED_ARCHIVED_SOURCE_ONLY','day_review_sha256':sha(dayzip),'original_numeric_count':123,'original_denominator':150,'unresolved_cells':sorted(missing-proved),'first_start_exemptions':len(proved),'all_missing_cells':sorted(missing),'rows':rows,'new_source_http_requests':0,'main_modified':False}
+          Path('weight-change-applicability-proof.json').write_text(json.dumps(out,ensure_ascii=False,sort_keys=True))
+          print('WEIGHT_APPLICABILITY_PROOF',json.dumps(out,ensure_ascii=True,sort_keys=True))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: weight-change-applicability-proof
+          path: weight-change-applicability-proof.json
+          if-no-files-found: error
+          retention-days: 90
