@@ -3,7 +3,7 @@
 The existing day union is the sole source of data credit. No new source HTTP,
 no raw source values, no fabricated horse counts, no inferred root causes.
 """
-import hashlib,json
+import hashlib,json,copy
 if __package__:
     from .kyoto_semantic_data import RULES, nonapplicable, sha as is_sha
 else:
@@ -63,11 +63,25 @@ def build(report):
         raise ValueError("day_review_identity")
     coverage=report.get("coverage",{})
     rows=coverage.get("races",[])
-    if not isinstance(rows,list) or sorted(r.get("race") for r in rows)!=list(range(1,13)):
-        raise ValueError("day_review_race_inventory")
+    if not isinstance(rows,list):raise ValueError("day_review_race_inventory")
+    # Race inventory errors are isolated; no untrusted duplicate row grants credit.
+    grouped={n:[] for n in range(1,13)}
+    invalid_rows=[]
+    for row in rows:
+        if not isinstance(row,dict) or type(row.get("race")) is not int or row["race"] not in grouped:
+            invalid_rows.append({"state":"INVALID_RACE_ROW","digest":sha(row)});continue
+        grouped[row["race"]].append(row)
+    rows=[]
+    for n,group in grouped.items():
+        unique={sha(row):row for row in group}
+        if len(unique)==1:rows.append(next(iter(unique.values())))
+        else:
+            invalid_rows.append({"race":n,"state":"MISSING_OR_CONFLICTING_RACE_ROW","digests":sorted(unique)})
+            rows.append({"race":n,"state":"NOT_EVALUATED"})
     workflows=report["workflows"]
     route_refs={f:[source_refs(workflows,r) for r in routes] for f,routes in ROUTES.items()}
     repair=[];verified=[];unknown=[];pending=[];not_applicable=[];semantic_not_applicable=[];weight_not_applicable=[];applicability=[];rejected_applicability=[];seen=set()
+    cell_conflicts=[];invalid_cells=[]
     def add(race,f,horse,state):
         key=cell_key(race,f,horse)
         if key in seen:raise ValueError("duplicate_repair_cell")
@@ -106,11 +120,50 @@ def build(report):
         state=nonapplicable(f,reason,proof)
         if h is not None:state["horse"]=str(h)
         seen.add(key);target.append({"race":race,**a});applicability.append({"race":race,**state})
-    for r in sorted(rows,key=lambda x:x["race"]):
+    def normalize_row(r):
+        """Isolate ambiguous claims by canonical cell, not by race or report.
+
+        Preserve conflicting evidence in the ledger; never choose a side or
+        increase legacy numeric coverage. The upstream domain validators remain
+        authoritative for a unique, non-conflicting proof.
+        """
+        row=copy.deepcopy(r);race=row["race"]
+        kinds=("unknown_horse_families","market_not_applicable","weight_not_applicable","semantic_not_applicable","missing","bound_evidence")
+        claims={};blocked=set()
+        for kind in kinds:
+            seq=row.get(kind,[]);row[kind]=[]
+            if not isinstance(seq,list):
+                invalid_cells.append({"race":race,"section":kind,"state":"INVALID_CELL_LIST","digest":sha(seq)});continue
+            for value in seq:
+                try:
+                    if kind=="unknown_horse_families":
+                        if value not in HORSE:raise ValueError("unknown_horse_family")
+                        f=value;h=None
+                    else:
+                        f=value["family"];h=value.get("horse")
+                        if f not in ROUTES or f=="cushion":raise ValueError("invalid_family")
+                        if f in HORSE:
+                            if not str(h).isdigit() or not 1<=int(h)<=18:raise ValueError("invalid_horse_identity")
+                            h=str(int(h));value={**value,"horse":h}
+                        elif h is not None:raise ValueError("unexpected_horse_identity")
+                    key=cell_key(race,f,h);claims.setdefault(key,[]).append((kind,value))
+                except (TypeError,KeyError,ValueError,AttributeError) as exc:
+                    invalid_cells.append({"race":race,"section":kind,"state":"INVALID_CELL_IDENTITY","digest":sha(value),"error":str(exc)[:100]})
+        for key,items in sorted(claims.items(),key=lambda x:(x[0][1],x[0][2] or "")):
+            unique={(kind,sha(v)):(kind,v) for kind,v in items}
+            if len(unique)==1:
+                kind,v=next(iter(unique.values()));row[kind].append(v);continue
+            _,f,h=key;blocked.add(key)
+            cell_conflicts.append({"race":race,"family":f,**({"horse":h} if h is not None else {}),"state":"CONFLICTING_CELL_CLAIMS","claims":[{"section":kind,"evidence":v} for (kind,_),(_,v) in sorted(unique.items())]})
+        return row,blocked
+    for original in sorted(rows,key=lambda x:x["race"]):
+        r,blocked=normalize_row(original)
         race=r["race"]
         if r.get("state")=="NOT_EVALUATED":
             add(race,"day_coverage_unavailable",None,"REPLAY_UNAVAILABLE")
             continue
+        for _,f,h in sorted(blocked,key=lambda x:(x[1],x[2] or "")):
+            add(race,f,h,"CONFLICTING_CELL_CLAIMS")
         for f in r.get("unknown_horse_families",[]):
             if f not in HORSE:raise ValueError("unknown_horse_family")
             add(race,f,None,"UNKNOWN_HORSE_DENOMINATOR")
@@ -158,7 +211,9 @@ def build(report):
             "coverage_sha256":sha(coverage),"coverage_counts":coverage.get("counts",{}),
             "route_evidence":route_refs,"repair_rows":repair,"unknown_denominator_rows":unknown,"not_due_rows":pending,
             "verified_bound_cells":verified,"market_not_applicable_rows":not_applicable,"semantic_not_applicable_rows":semantic_not_applicable,"weight_not_applicable_rows":weight_not_applicable,
-            "applicability_rows":applicability,"rejected_applicability_rows":rejected_applicability,"full_acquisition_certified":False,"automatic_code_promotion":False,"root_causes_closed":0}
+            "applicability_rows":applicability,"rejected_applicability_rows":rejected_applicability,
+            "cell_conflicts":cell_conflicts,"invalid_cell_claims":sorted(invalid_cells,key=sha),"invalid_race_rows":sorted(invalid_rows,key=sha),
+            "legacy_coverage_counts_are_not_recertified":True,"full_acquisition_certified":False,"automatic_code_promotion":False,"root_causes_closed":0}
 
 def compare_slot(worklist,slot_report):
     """Separate other-slot/lane compensation from still unestablished cells.
