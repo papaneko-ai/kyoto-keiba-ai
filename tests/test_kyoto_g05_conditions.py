@@ -180,6 +180,12 @@ class G05Tests(unittest.TestCase):
             ("未発表",(None,None)),("480kg (56kg)",(None,None)),("前走480kg (+4)",(None,None)),
             ("480kg (未発表) 499kg",(None,None)),("480kg (取消)",(None,None))):
             self.assertEqual(parse_current_weight(raw),expected,raw)
+    def test_first_start_explicit_and_not_inferred(self):
+        from diagnostics.kyoto_g05_conditions import first_start_weight
+        self.assertTrue(first_start_weight("480kg（初出走）"))
+        self.assertFalse(first_start_weight("480kg"))
+        self.assertFalse(first_start_weight("480kg (未発表)"))
+        self.assertFalse(first_start_weight("前走480kg (初出走)"))
     def test_current_race_caption_is_not_historical_table_content(self):
         from diagnostics.kyoto_g05_conditions import _race_fields
         def block(label,value,cls):

@@ -112,11 +112,17 @@ def parse_current_weight(text):
     text=unicodedata.normalize("NFKC",text).replace("−","-").strip()
     match=_MASS.fullmatch(text)
     if match:return int(match[1]),int(match[2]) if match[2] is not None else None
-    missing_delta=re.fullmatch(r"([3-6][0-9]{2})\s*(?:kg)?\s*\(\s*(?:未発表|不明|未計量)\s*\)",text)
+    missing_delta=re.fullmatch(r"([3-6][0-9]{2})\s*(?:kg)?\s*\(\s*(?:未発表|不明)\s*\)",text)
     if missing_delta:return int(missing_delta[1]),None
     return None,None
 
-def _body_weights(raw,expected_numbers,*,expected_cancelled=()):
+def first_start_weight(text):
+    """Only an explicit initial-start label is a non-applicable transition."""
+    if not isinstance(text,str):return False
+    text=unicodedata.normalize("NFKC",text).replace("−","-").strip()
+    return bool(_MASS.fullmatch(text) and re.search(r"\(\s*初出走\s*\)$",text))
+
+def _body_weights(raw,expected_numbers,*,expected_cancelled=(),first_starts=None):
     soup=BeautifulSoup(raw.decode("cp932",errors="replace"),"html.parser")
     tables=[t for t in soup.select("table") if
             all(t.select_one("th."+key) for key in ("horse","num","waku"))]
@@ -126,7 +132,7 @@ def _body_weights(raw,expected_numbers,*,expected_cancelled=()):
     indices=[i for i,value in enumerate(headings) if "馬体重" in value]
     horse_heading=table.select_one("th.horse")
     composite_weight=horse_heading is not None and "馬体重" in horse_heading.get_text(" ",strip=True)
-    result={}
+    result={};markers={}
     cancelled=set(expected_cancelled)
     expected=list(expected_numbers)
     if not cancelled.issubset(expected):raise G05Rejected("cancelled_weight_identity_mismatch")
@@ -167,10 +173,12 @@ def _body_weights(raw,expected_numbers,*,expected_cancelled=()):
         if candidate is not None:
             text=candidate.get_text(" ",strip=True)
             value,change=parse_current_weight(text)
+            if value is not None and first_start_weight(text):markers[num]=value
         if num in result:raise G05Rejected("duplicate_weight_row")
         result[num]=(value,change)
     if set(result)!=set(expected) or (cancelled and (ordinal!=len(expected) or numeric<2)):
         raise G05Rejected("body_weight_roster_mismatch")
+    if first_starts is not None:first_starts.update(markers)
     return result
 
 def compile_saved(root,*,day,expected_cutoff_utc=None,allow_partial=False):

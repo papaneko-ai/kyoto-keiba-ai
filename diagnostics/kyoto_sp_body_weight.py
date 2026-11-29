@@ -6,7 +6,7 @@ binds the observed official source card, UTC, and exact named roster.
 import re
 import unicodedata
 from bs4 import BeautifulSoup
-from diagnostics.kyoto_g05_conditions import parse_current_weight
+from diagnostics.kyoto_g05_conditions import parse_current_weight,first_start_weight
 
 def norm(text):
     return unicodedata.normalize("NFKC",text).replace("−","-").strip()
@@ -21,19 +21,21 @@ def parse_value(text):
     text=re.sub(r"^馬体重\s*[:：]?\s*","",text)
     return parse_current_weight(text)
 
-def current_composite(text):
-    """The official mobile horse cell may combine sex/age, coat and mass."""
+def current_composite_text(text):
+    """Return the semantically scoped current weight portion only."""
     text=norm(text)
-    direct=parse_value(text)
-    if direct!=(None,None):return direct
+    if parse_value(text)!=(None,None):return text
     # Only the declared sex/age and coat roles may precede a mass. Never
     # search for an arbitrary kg token in a composite horse cell.
     parts=[x.strip() for x in text.split("/")]
     if len(parts)==3 and re.fullmatch(r"(?:牡|牝|せん|セン|騸|セ)\s*[0-9]{1,2}",parts[0]) and re.fullmatch(r"(?:鹿毛|黒鹿毛|青鹿毛|栗毛|栃栗毛|青毛|芦毛|白毛|鹿|黒鹿|青鹿|栗|栃栗|青|芦|白)",parts[1]):
-        return parse_value(parts[2])
-    return None,None
+        return parts[2]
+    return ""
 
-def extract(raw,named):
+def current_composite(text):
+    return parse_value(current_composite_text(text))
+
+def extract(raw,named,*,first_starts=None):
     soup=BeautifulSoup(decode(raw),"html.parser")
     table=soup.find("table")
     if table is None:return {}
@@ -54,7 +56,7 @@ def extract(raw,named):
     composite=any(any("馬名" in h and "性齢" in h and "毛色" in h and "馬体重" in h
                   and not any(x in h for x in ("前走","過去","前々走")) for h in headings)
                   for headings in header)
-    result={};seen=set()
+    result={};seen=set();markers={}
     for tr in table.find_all("tr"):
         if tr.find_parent("table") is not table:continue
         cells=tr.find_all("td",recursive=False)
@@ -65,11 +67,11 @@ def extract(raw,named):
         n=int(label)
         links=[a for a in tr.select('a[href*="/JRADB/accessU.html"]') if a.find_parent("table") is table]
         if n in seen:
-            result.pop(n,None);continue
+            result.pop(n,None);markers.pop(n,None);continue
         seen.add(n)
         if n not in expected or len(links)!=1 or links[0].get_text(" ",strip=True)!=expected[n]:continue
         if "keshi" in nums[0].get("class",[]):continue
-        candidates=[];composite_values=[]
+        candidates=[];composite_values=[];composite_labels=[]
         if composite:
             horse_cells=[c for c in cells if "uma" in c.get("class",[]) and c in links[0].parents]
             if len(horse_cells)==1:
@@ -89,7 +91,10 @@ def extract(raw,named):
                     weights.append(node)
                 # Multiple current nodes are ambiguous, not permission to
                 # select an arbitrary bodyweight.
-                if len(weights)==1:composite_values.append(current_composite(weights[0].get_text(" ",strip=True)))
+                if len(weights)==1:
+                    label=current_composite_text(weights[0].get_text(" ",strip=True))
+                    composite_labels.append(label)
+                    composite_values.append(parse_value(label))
                 elif weights:composite_values.append((None,None))
         for headings,index in layouts:
             shift=len(headings)-len(cells)
@@ -113,5 +118,9 @@ def extract(raw,named):
         values={parse_value(x) for x in candidates}|set(composite_values)
         if len(values)==1:
             val=next(iter(values))
-            if val!=(None,None):result[n]=val
+            if val!=(None,None):
+                result[n]=val
+                labels=candidates+composite_labels
+                if labels and all(first_start_weight(re.sub(r"^馬体重\s*[:：]?\s*","",norm(x))) for x in labels):markers[n]=val[0]
+    if first_starts is not None:first_starts.update(markers)
     return result

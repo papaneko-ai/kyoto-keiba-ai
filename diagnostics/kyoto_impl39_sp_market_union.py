@@ -90,10 +90,14 @@ def card_weights(raw,named,sha,stamp):
     from diagnostics.kyoto_sp_body_weight import extract
     result={}
     try:
-        for n,(mass,delta) in extract(raw,named).items():
+        markers={}
+        for n,(mass,delta) in extract(raw,named,first_starts=markers).items():
             fields={}
             for field,value in (("body_weight_kg",mass),("body_weight_change_kg",delta)):
                 if value is not None:fields[field]={**proof(sha,stamp.isoformat(),value),"channel":"SP","source_kind":"INDEPENDENT_SP_PRESTART_WEIGHT"}
+            if n in markers and markers[n]==mass and delta is None:
+                fields["weight_change_first_start"]={**proof(sha,stamp.isoformat(),mass),"channel":"SP",
+                    "source_kind":"INDEPENDENT_SP_PRESTART_WEIGHT","reason":"OFFICIAL_FIRST_START"}
             if fields:result[str(n)]=fields
     except (ValueError,TypeError,KeyError,OSError,AttributeError,IndexError):pass
     return result

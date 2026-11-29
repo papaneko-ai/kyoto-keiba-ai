@@ -113,9 +113,13 @@ def extract_slot(root,day,run_id,*,market_planning_only=False,planning_checkpoin
         except (ValueError,TypeError,KeyError):pass
         try:
             cancelled={h["number"] for h in roster if h.get("cancelled") is True}
-            for n,(mass,delta) in _body_weights(raw,[h["number"] for h in roster],expected_cancelled=cancelled).items():
+            markers={}
+            for n,(mass,delta) in _body_weights(raw,[h["number"] for h in roster],expected_cancelled=cancelled,first_starts=markers).items():
                 for field,value in (("body_weight_kg",mass),("body_weight_change_kg",delta)):
                     if value is not None:row["horses"][str(n)][field]=proof(src["sha256"],stamp,value)
+                if n in markers and markers[n]==mass and delta is None:
+                    row["horses"][str(n)]["weight_change_first_start"]={**proof(src["sha256"],stamp,mass),
+                        "source_kind":"INDEPENDENT_PC_PRESTART_WEIGHT_FIRST_START","reason":"OFFICIAL_FIRST_START"}
         except (ValueError,TypeError,KeyError):pass
         for h in roster:
             n=h["number"];item=profiles.get((race,n))
@@ -253,7 +257,7 @@ def same_slot_market_pairs(rows,day,cutoff):
 
 def sp_weight_proof(row,horse,field,day,cutoff,named):
     """An unrelated SP field or different source card cannot fill a horse cell."""
-    if field not in ("body_weight_kg","body_weight_change_kg"):return None
+    if field not in ("body_weight_kg","body_weight_change_kg","weight_change_first_start"):return None
     try:
         card=row["sp_weight_card"];p=row["horse_weights"][horse][field]
         if (row["named_roster_digest"]!=named or _utc(row["start_utc"])!=cutoff
@@ -266,6 +270,35 @@ def sp_weight_proof(row,horse,field,day,cutoff,named):
             card["sha256"]!=row["racecard"]["sha256"] or _utc(card["utc"])!=_utc(row["racecard"]["utc"])):return None
         return p
     except (ValueError,TypeError,KeyError,AttributeError):return None
+
+def selected_first_start(rows,mobile,horse,selected,day,cutoff,named,standalone):
+    """Bind the explicit applicability proof to the selected current mass.
+    A numeric delta or a conflict is handled by the caller; absence is not proof."""
+    if selected.get("state")!="SOURCE_VERIFIED":return None
+    candidates=[]
+    for rid,x in rows:
+        if standalone:continue
+        try:
+            marker=x["horses"][horse]["weight_change_first_start"];mass=x["horses"][horse]["body_weight_kg"];card=x["racecard"]
+            if (marker.get("source_kind")=="INDEPENDENT_PC_PRESTART_WEIGHT_FIRST_START"
+                and _valid_source_proof(marker,day,cutoff) and marker["sha256"]==card["sha256"]==mass["sha256"]
+                and _utc(marker["utc"])==_utc(card["utc"])==_utc(mass["utc"]) and marker["value_digest"]==mass["value_digest"]):
+                candidates.append((rid,marker))
+        except (KeyError,TypeError,ValueError,AttributeError):continue
+    for rid,x in (rows if standalone else mobile):
+        p=sp_weight_proof(x,horse,"weight_change_first_start",day,cutoff,named)
+        if p is not None:candidates.append((rid,p))
+    matches=[]
+    for rid,p in candidates:
+        try:
+            if (p.get("reason")=="OFFICIAL_FIRST_START" and str(rid)==str(selected["run_id"])
+                and p["sha256"]==selected["sha256"] and _utc(p["utc"])==_utc(selected["utc"])
+                and p["value_digest"]==selected["value_digest"]):matches.append(p)
+        except (KeyError,ValueError,TypeError,AttributeError):continue
+    if matches:
+        return {"state":"VERIFIED_NOT_APPLICABLE","reason":"OFFICIAL_FIRST_START","value":None,
+                "numeric_credit":False,"evidence":{**max(matches,key=digest),"run_id":str(selected["run_id"])}}
+    return None
 
 def combine(day,slots,*,sp_slots=()):
     """Union by exact roster, never sum slot totals; latest bound observations."""
@@ -417,6 +450,12 @@ def combine(day,slots,*,sp_slots=()):
                 row["horses"][h][f]=result
                 totals[f]+=int(result["state"]=="SOURCE_VERIFIED")
                 if result["state"]!="SOURCE_VERIFIED":row["missing"].append(f"horse_{h}:{f}:{result['state']}")
+            horse=row["horses"][h]
+            if horse["body_weight_change_kg"]["state"]=="MISSING":
+                exemption=selected_first_start(rows,mobile,h,horse["body_weight_kg"],day,cutoff,named,standalone)
+                if exemption is not None:
+                    horse["body_weight_change_kg"]=exemption
+                    row["missing"].remove(f"horse_{h}:body_weight_change_kg:MISSING")
         for section,fields in (("track",TRACK),("markets",MARKETS)):
             for f in fields:
                 result=choose([(r,x[section].get(f)) for r,x in rows]+([(r,x["markets"].get(f)) for r,x in mobile] if section=="markets" else []),cutoff)

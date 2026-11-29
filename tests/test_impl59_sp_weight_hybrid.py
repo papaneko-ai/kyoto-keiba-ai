@@ -17,7 +17,9 @@ def pc():
         "racecard":proof("b"*64,STAMP),"horses":{str(n):{} for n,_,_ in NAMES},"track":{},"markets":{}}}}
 class WeightHybrid(unittest.TestCase):
     def test_only_semantically_current_weight_and_independent_delta(self):
-        self.assertEqual(extract(card(),NAMES),{1:(480,4),2:(446,None)})
+        markers={}
+        self.assertEqual(extract(card(),NAMES,first_starts=markers),{1:(480,4),2:(446,None)})
+        self.assertEqual(markers,{2:446})
         self.assertEqual(extract(card(header="前走馬体重"),NAMES),{})
         self.assertEqual(extract(card(weights=("馬体重:480kg (+4)","446kg (初出走)","未発表"),header="情報"),NAMES),{1:(480,4)})
         self.assertEqual(extract(card(weights=("480kg (-4)","446kg (0)","520kg (未発表)")),NAMES),{1:(480,-4),2:(446,0),3:(520,None)})
@@ -50,6 +52,18 @@ class WeightHybrid(unittest.TestCase):
             self.assertEqual(out["totals"]["body_weight_kg"],2);self.assertEqual(out["totals"]["body_weight_change_kg"],1)
             self.assertEqual(out["races"]["11"]["horses"]["1"]["body_weight_kg"]["channel"],"SP")
             self.assertEqual(out["totals"]["paired_same_slot_races"],0)
+            first=out["races"]["11"]["horses"]["2"]["body_weight_change_kg"]
+            self.assertEqual(first["state"],"VERIFIED_NOT_APPLICABLE")
+            self.assertFalse(first["numeric_credit"])
+            self.assertEqual(first["evidence"]["sha256"],sha256(raw).hexdigest())
+            self.assertNotIn("horse_2:body_weight_change_kg:MISSING",out["races"]["11"]["missing"])
+            self.assertEqual(out["races"]["11"]["horses"]["3"]["body_weight_change_kg"]["state"],"MISSING")
+            forged=copy.deepcopy(slot)
+            forged["races"]["11"]["horse_weights"]["2"]["weight_change_first_start"]["sha256"]="f"*64
+            self.assertEqual(combine(DAY,[p],sp_slots=[forged])["races"]["11"]["horses"]["2"]["body_weight_change_kg"]["state"],"MISSING")
+            numeric=copy.deepcopy(p)
+            numeric["races"]["11"]["horses"]["2"]["body_weight_change_kg"]=proof("c"*64,STAMP,3)
+            self.assertEqual(combine(DAY,[numeric],sp_slots=[slot])["races"]["11"]["horses"]["2"]["body_weight_change_kg"]["state"],"SOURCE_VERIFIED")
             independent=assess(root,DAY,2,post,rosters,{})
             self.assertEqual(combine(DAY,[],sp_slots=[independent])["totals"]["body_weight_kg"],2)
             bad=copy.deepcopy(slot);bad["races"]["11"]["horse_weights"]["1"]["body_weight_kg"]["sha256"]="f"*64
