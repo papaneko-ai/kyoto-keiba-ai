@@ -1107,3 +1107,5 @@
 - 候補は別branch fix/impl45-semantic-data-foundation、exact HEAD9c5b77c30bb0fcf98d92b5526db0920d2c78edd2/tree dc34f202845dc8c46b85ad5e5020818b2af31888、PR #212/base c3e282c13629676769c02045b9279fc3a5055331。未反映の#211 exact0ac151792365fabeb0e8e4eb477b73bcb1833307を親に取り込み（元#211は変更なし）。#212承認は両変更の統合を含む。承認前mergeなし。既存の#211を先にmergeすると候補のbase照合が変わるため、重複統合しない。CI4/5成功（46236800294,46236800412,46236800317,46236800286）、reuse proofのPR本文3必須欄不足で46236800417失敗（コード変更不要）。PR本文を修正、edited run46236845010実行中。exact HEAD不変。
 - 実原本日次統合proof branch proof/impl45-semantic-day-replay-20261129、HEADed5231fe25d979be319b1f1ac2a80c3c30f8d328/run46236786923/job141264475110、独立原本検証開始。旧日次数値123/150、総登録151・数値123・非適用28（初出走27＋既存取消1）・未解決0、修復台帳から増減未解決0を確認する検証。確認時未完、結果未認定。原本再取得・JRA HTTPなし。
 - 共通stateとfeature helperは実装したが、全データ種別のsource adapter・DBスキーマ・学習/予測入力・未知障害の自己修正への接続は未実装。意味認識処理の全アプリ完成を宣言しない。固定25閉鎖0/25、最終オッズ全R、本番・次開催自動取得、全種別動的主系選択を継続。
+
+- §187追記：PR本文の既存証跡・変更種別・未検証境界3欄修正後、reuse CI46236845010/job141264652797 SUCCESS。候補コードHEAD9c5b77c30bb0fcf98d92b5526db0920d2c78edd2不変、現行5種CI合格。実原本日次統合proof46236786923/job141264475110は確認時in_progress/未確定。main未反映、実原本proof合格後exact承認。新規JRA通信0。旧#211未変更。
