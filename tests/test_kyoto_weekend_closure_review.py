@@ -673,3 +673,26 @@ class MeetingTrackUnionTests(unittest.TestCase):
   self.assertTrue(all(x["proof"]["source_scope"]==SCOPE and x["proof"]["race_time_value_verified"] is False for x in rows))
   row["racecard"].pop("source_kind")
   self.assertEqual(apply(DAY,checked,d,[],[sp],allowed=[1],allowed_sp=[2])[1]["added"],[])
+
+ def test_pc_matched_mobile_card_is_independent_of_redundant_roster_weight_market(self):
+  from diagnostics.kyoto_meeting_track_union import apply
+  d,checked,slots=self.fixture()
+  pc=copy.deepcopy(slots[1]);sp=copy.deepcopy(pc)
+  mobile=sp["races"]["6"];mobile.pop("racecard")
+  mobile["track"]["dirt_going"].update(channel="SP",source_kind="INDEPENDENT_SP_PRESTART_CARD")
+  # No weight observations, market observations, or standalone SP card.
+  pc["races"]["6"]["track"]={}
+  got,ledger=apply(DAY,checked,d,[pc],[sp],allowed=[2],allowed_sp=[2])
+  self.assertEqual(ledger["added_by_field"]["dirt_going"],2)
+  self.assertTrue(all(x["source_binding"]=="INDEPENDENT_SP_CARD_MATCHED_PC_CONTEXT" for x in ledger["added"]))
+  for k in ("roster_digest","named_roster_digest","start_utc"):
+   bad=copy.deepcopy(sp)
+   bad["races"]["6"][k]="2026-11-29T04:30:00+00:00" if k=="start_utc" else "f"*64
+   self.assertEqual(apply(DAY,checked,d,[pc],[bad],allowed=[2],allowed_sp=[2])[1]["added"],[],k)
+  for k,value in (("source_kind","UNVERIFIED"),("sha256","invalid"),("utc","2026-11-29T05:00:00+00:00")):
+   bad=copy.deepcopy(sp)
+   bad["races"]["6"]["track"]["dirt_going"][k]=value
+   self.assertEqual(apply(DAY,checked,d,[pc],[bad],allowed=[2],allowed_sp=[2])[1]["added"],[],k)
+  other=copy.deepcopy(pc);other["run_id"]="3";other["races"]["6"]["named_roster_digest"]="c"*64
+  self.assertEqual(apply(DAY,checked,d,[pc,other],[sp],allowed=[2,3],allowed_sp=[2])[1]["added"],[])
+  self.assertEqual(apply(DAY,checked,d,[],[sp],allowed=[],allowed_sp=[2])[1]["added"],[])
