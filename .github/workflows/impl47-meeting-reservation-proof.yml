@@ -7,6 +7,7 @@ on:
       - 'tests/test_kyoto_meeting_reservation.py'
       - '.github/workflows/kyoto-meeting-reservation.yml'
       - '.github/workflows/impl47-meeting-reservation-proof.yml'
+      - '.github/workflows/kyoto-meeting-condition-source.yml'
       - '.github/workflows/kyoto-meeting-source.yml'
       - '.github/workflows/kyoto-meeting-handoff.yml'
 permissions:
@@ -38,12 +39,18 @@ jobs:
           assert set(router['on']['workflow_dispatch']['inputs'])=={'race_day','phase','slot_id'}
           assert router['jobs']['route']['permissions']=={'contents':'read','actions':'write'}
           assert router['concurrency']['cancel-in-progress']=='false'
-          for f in (r.SOURCE,r.HANDOFF):
+          assert set(router['on']['workflow_dispatch']['inputs']['phase']['options'])==r.PHASES
+          for f in (r.SOURCE,r.HANDOFF,r.CONDITION):
               target=load(f)
               assert 'slot_id' in target['on']['workflow_dispatch']['inputs']
               assert target['on']['workflow_dispatch']['inputs']['race_day']['type']=='string'
               assert 'inputs.slot_id' in target['run-name']
               assert target['permissions']=={'contents':'read','actions':'read'}
+          condition=load(r.CONDITION)
+          assert set(condition['jobs'])=={'cushion','moisture'}
+          assert condition['jobs']['moisture']['needs']=='cushion' and 'always()' in condition['jobs']['moisture']['if']
+          assert condition['concurrency']['group']==load(r.SOURCE)['concurrency']['group']
+          assert all(j['env']['KYOTO_TARGET_DAY']=='${{ inputs.race_day }}' for j in condition['jobs'].values())
           assert 'Kyoto generic meeting source acquisition' in router['on']['workflow_run']['workflows']
           print('ACTUAL_WORKFLOW_ROUTING_CONTRACT_OK; no JRA HTTP or production dispatch')
           PY

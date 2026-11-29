@@ -21,7 +21,7 @@ on:
       phase:
         type: choice
         required: true
-        options: [daytime, PC, SP, auxiliary, postrace, handoff]
+        options: [daytime, PC, SP, auxiliary, postrace, handoff, condition]
       slot_id:
         type: string
         required: true

@@ -22,7 +22,8 @@ from zoneinfo import ZoneInfo
 JST = ZoneInfo("Asia/Tokyo")
 SOURCE = "kyoto-meeting-source.yml"
 HANDOFF = "kyoto-meeting-handoff.yml"
-PHASES = {"daytime", "PC", "SP", "auxiliary", "postrace", "handoff"}
+CONDITION = "kyoto-meeting-condition-source.yml"
+PHASES = {"daytime", "PC", "SP", "auxiliary", "postrace", "handoff", "condition"}
 # These are acquisition opportunities inherited from the Nov29 operating
 # schedule, not a date allowlist or a cutoff for any source/research command.
 SLOTS = {
@@ -147,6 +148,8 @@ def request_target(request):
     reservation(day,phase,slot)
     if phase=="handoff":
         return HANDOFF,{"race_day":day,"slot_id":slot},f"kyoto-handoff:{day}:{slot}"
+    if phase=="condition":
+        return CONDITION,{"race_day":day,"slot_id":slot},f"kyoto-condition:{day}:{slot}"
     return SOURCE,{"race_day":day,"phase":phase,"slot_id":slot},f"kyoto-meeting:{day}:{phase}:{slot}"
 
 def active_match(rows,title,repo,workflow):
@@ -189,6 +192,24 @@ def route(request, *, repo, calendar, list_runs, dispatch, from_source_completio
         receipt.update(state="DISPATCH_FAILED",error_class=type(exc).__name__)
     return receipt
 
+def route_opportunities(request, *, repo, calendar, list_runs, dispatch, from_source_completion=False):
+    # The eight existing daytime/auxiliary opportunities also make the two
+    # course-level source families available. No previous run or primary
+    # dispatch failure vetoes the condition dispatch, or vice versa.
+    observed={}
+    def once(day):
+        if day not in observed:
+            try:observed[day]=calendar(day)
+            except Exception as exc:observed[day]={"state":"UNKNOWN_CALENDAR_ERROR","error_class":type(exc).__name__}
+        return observed[day]
+    def one(req):
+        return route(req,repo=repo,calendar=once,list_runs=list_runs,dispatch=dispatch,
+                     from_source_completion=from_source_completion)
+    receipts=[one(request)]
+    if request["phase"] in ("daytime","auxiliary") and not from_source_completion:
+        receipts.append(one(reservation(request["race_day"],"condition",request["slot_id"])))
+    return receipts
+
 def gh_api(path, *, payload=None):
     args=["gh","api",path]
     if payload is not None:args.extend(["--method","POST","--input","-"])
@@ -211,16 +232,19 @@ def main():
     if request is None:
         receipt={"state":"NO_POSTRACE_HANDOFF_EVENT","acquisition_proved":False,"dispatch_attempted":False}
     else:
-        receipt=route(request,repo=repo,calendar=observe_calendar,
+        receipts=route_opportunities(request,repo=repo,calendar=observe_calendar,
             list_runs=lambda f:gh_api(f"repos/{repo}/actions/workflows/{f}/runs?branch=main&per_page=100")["workflow_runs"],
             dispatch=lambda f,i:gh_api(f"repos/{repo}/actions/workflows/{f}/dispatches",payload={"ref":"main","inputs":i}),
             from_source_completion=event_name=="workflow_run")
+        receipt=receipts[0]
+        receipt["independent_opportunities"]=receipts[1:]
     receipt["router_run_id"]=os.environ.get("GITHUB_RUN_ID")
     receipt["router_event"]=event_name
     (out/"receipt.json").write_text(json.dumps(receipt,ensure_ascii=False,sort_keys=True,indent=2)+"\n",encoding="utf8")
     print(json.dumps(receipt,ensure_ascii=False,sort_keys=True))
     # A failed dispatch or unresolved calendar has a retained failure receipt,
     # not an acquisition success. Independent later/manual lanes are unaffected.
-    return 1 if receipt["state"] in ("DISPATCH_FAILED","CALENDAR_UNRESOLVED") else 0
+    states=[receipt["state"],*(x["state"] for x in receipt.get("independent_opportunities",[]))]
+    return 1 if any(x in ("DISPATCH_FAILED","CALENDAR_UNRESOLVED") for x in states) else 0
 
 if __name__=="__main__":sys.exit(main())
