@@ -14,9 +14,9 @@ class SourceFirstCoverageTests(unittest.TestCase):
     def test_twenty_reachable_modules_seventy_six_functions_not_declared_complete(self):
         r=inspect(ROOT,self.doc)
         self.assertEqual(r["critical_modules"],29)
-        self.assertEqual(r["top_level_functions_discovered"],103)
+        self.assertEqual(r["top_level_functions_discovered"],104)
         self.assertEqual(r["top_level_functions_unregistered"],0)
-        self.assertEqual(r["top_level_functions_not_yet_independently_reviewed"],99)
+        self.assertEqual(r["top_level_functions_not_yet_independently_reviewed"],100)
         self.assertGreater(r["class_methods_discovered_but_not_yet_independently_reviewed"],0)
         self.assertEqual(r["additional_predictable_failure_families"],25)
         self.assertGreater(r["high_severity_unresolved"],0)
@@ -35,11 +35,11 @@ class SourceFirstCoverageTests(unittest.TestCase):
             len(seen-seed))
         self.assertGreater(result["additional_reachable_modules_not_yet_reviewed"],0)
         self.assertEqual(set(result["additional_reachable_module_paths"]),seen-seed)
-        self.assertEqual(result["top_level_functions_not_yet_independently_reviewed"],99)
+        self.assertEqual(result["top_level_functions_not_yet_independently_reviewed"],100)
         self.assertIs(result["completeness_demonstrated"],False)
 
     def assert_current_or_reopened(self,source,prior):
-        for key in ("impl37_emergency_source_reopen","impl37_public_form_reopen","impl37_cancelled_number_reopen","impl37_adaptive_repair_reopen","impl37_both_days_aux_reopen","impl37_archive_salvage_reopen","impl37_g05_cancellation_isolation_reopen","impl37_track_canonical_source_reopen","impl37_cross_day_canonical_reopen","impl38_g05_current_layout_reopen","impl38_g05_freshness_reopen","impl38_g05_measurement_binding_reopen","impl39_market_recovery_host_reopen","impl39_independent_sp_market_origin_reopen","impl39_aux_sp_transport_reopen","impl39_saved_sp_origin_reopen","impl43_race_scoped_odds_reopen","impl43_debut_weight_reopen","impl43_sp_split_identity_reopen","impl43_odds_phase_reopen","impl43_positive_status_reopen","impl43_no_cascade_reopen"):
+        for key in ("impl37_emergency_source_reopen","impl37_public_form_reopen","impl37_cancelled_number_reopen","impl37_adaptive_repair_reopen","impl37_both_days_aux_reopen","impl37_archive_salvage_reopen","impl37_g05_cancellation_isolation_reopen","impl37_track_canonical_source_reopen","impl37_cross_day_canonical_reopen","impl38_g05_current_layout_reopen","impl38_g05_freshness_reopen","impl38_g05_measurement_binding_reopen","impl39_market_recovery_host_reopen","impl39_independent_sp_market_origin_reopen","impl39_aux_sp_transport_reopen","impl39_saved_sp_origin_reopen","impl43_race_scoped_odds_reopen","impl43_debut_weight_reopen","impl43_sp_split_identity_reopen","impl43_odds_phase_reopen","impl43_positive_status_reopen","impl43_no_cascade_reopen","impl43_market_failure_isolation_reopen"):
             rows=[r for r in self.doc[key]["sources"] if r["source"]==source]
             self.assertLessEqual(len(rows),1)
             if rows:
@@ -103,7 +103,7 @@ class SourceFirstCoverageTests(unittest.TestCase):
                 else:
                     self.assert_current_or_reopened(record["source"],record["new_blob"])
             rows=[x for x in self.doc["surfaces"] if x["source"]==record["source"]]
-            self.assertEqual({x["function"] for x in rows},set(record["reopened_functions"]))
+            self.assertEqual({x["function"] for x in rows},set(record["reopened_functions"]) | {f for z in self.doc["impl43_market_failure_isolation_reopen"]["sources"] if z["source"]==record["source"] for f in z["added_functions"]})
             self.assertTrue(all(x["review_status"]=="UNREVIEWED_INDEPENDENT_FMEA" for x in rows))
         self.assertTrue(all(x["remediated"] is False and x["test_proven"] is False for x in self.doc["risks"]))
 
@@ -163,8 +163,10 @@ class SourceFirstCoverageTests(unittest.TestCase):
         self.assertEqual(later["old_blob"],successor["new_blob"])
         successor=next(r for r in self.doc["impl43_positive_status_reopen"]["sources"] if r["source"]==row["source"])
         self.assertEqual(successor["old_blob"],later["new_blob"])
-        self.assertEqual(successor["new_blob"],self.doc["source_git_blob_sha1"][row["source"]])
-        self.assertEqual(successor["new_blob"],subprocess.check_output(["git","hash-object",row["source"]],cwd=ROOT,text=True).strip())
+        final=next(z for z in self.doc["impl43_market_failure_isolation_reopen"]["sources"] if z["source"]==row["source"])
+        self.assertEqual(final["old_blob"],successor["new_blob"])
+        self.assertEqual(final["new_blob"],self.doc["source_git_blob_sha1"][row["source"]])
+        self.assertEqual(self.doc["source_git_blob_sha1"][row["source"]],subprocess.check_output(["git","hash-object",row["source"]],cwd=ROOT,text=True).strip())
         self.assertEqual(len(self.doc["risks"]),25)
         self.assertTrue(all(not r["remediated"] and not r["test_proven"] for r in self.doc["risks"]))
 
@@ -187,8 +189,10 @@ class SourceFirstCoverageTests(unittest.TestCase):
             self.assertEqual(later["old_blob"],row["new_blob"])
             successor=next(r for r in self.doc["impl43_positive_status_reopen"]["sources"] if r["source"]==source)
             self.assertEqual(successor["old_blob"],later["new_blob"])
-            self.assertEqual(successor["new_blob"],self.doc["source_git_blob_sha1"][source])
-            self.assertEqual(successor["new_blob"],subprocess.check_output(["git","hash-object",source],cwd=ROOT,text=True).strip())
+            latest=[z for z in self.doc["impl43_market_failure_isolation_reopen"]["sources"] if z["source"]==source]
+            if latest:self.assertEqual(latest[0]["old_blob"],successor["new_blob"])
+            self.assertEqual(latest[0]["new_blob"] if latest else successor["new_blob"],self.doc["source_git_blob_sha1"][source])
+            self.assertEqual(self.doc["source_git_blob_sha1"][source],subprocess.check_output(["git","hash-object",source],cwd=ROOT,text=True).strip())
         self.assertEqual(len(self.doc["risks"]),25)
         self.assertTrue(all(not r["remediated"] and not r["test_proven"] for r in self.doc["risks"]))
 

@@ -829,6 +829,14 @@
       "review_required": true,
       "source_sha_status": "BIND_TO_CI_CHECKOUT",
       "review_status": "UNREVIEWED_INDEPENDENT_FMEA"
+    },
+    {
+      "source": "diagnostics/jra_one_shot_market_capture.py",
+      "function": "isolated_market_failure",
+      "phase": "transitively_imported_support",
+      "review_required": true,
+      "review_status": "UNREVIEWED_INDEPENDENT_FMEA",
+      "source_sha_status": "FROZEN_GIT_BLOB"
     }
   ],
   "risks": [
@@ -1216,8 +1224,8 @@
     "live_data_authoritative": false,
     "claims_of_no_foreseeable_bugs_prohibited": true,
     "source_observation_may_proceed_only_if_release_policy_allows": true,
-    "top_level_functions_total": 103,
-    "top_level_functions_currently_unreviewed": 99,
+    "top_level_functions_total": 104,
+    "top_level_functions_currently_unreviewed": 100,
     "transitive_local_modules_total": 20
   },
   "notes": "Reverse FMEA explicitly finds risk modes not enumerated by the original 30 cases. Counting passing tests is not an independent proof of completeness.",
@@ -1237,7 +1245,7 @@
     "diagnostics/jra_odds_source_archive.py": "892c0a7d72890167444c13381f24db26370f3494",
     "diagnostics/jra_official_link_repair.py": "b6f451910e0052047bd884dacd99c01df800e715",
     "diagnostics/jra_official_market_navigation.py": "6695312d0de3afa1f539bf0f03c0302e76fd40a2",
-    "diagnostics/jra_one_shot_market_capture.py": "4738dfb64d6430e997d8f4e552d39169d7d99b93",
+    "diagnostics/jra_one_shot_market_capture.py": "03b3d19ebe78ce83c74b6f509391d39851b96512",
     "diagnostics/jra_pc_sp_benchmark.py": "68b93993c7c67b231153a4a6052d36a9ef3763eb",
     "diagnostics/jra_source_router.py": "d7eae104adecd60374ac0b6cc9ee622f9e47df95",
     "diagnostics/kyoto_p1_nov14_official_one_shot_nav.py": "0aa2e6e53cb78f317d77c001ce55e101f45b8c50",
@@ -2139,5 +2147,46 @@
       "diagnostics/kyoto_g06_all12_capture.py"
     ],
     "reason": "Isolate rejected discovery pages, optional planning, invalid slot identities and stale gap-plan proof; no risk closed"
+  },
+  "impl43_market_failure_isolation_reopen": {
+    "prior_ledger_blob": "0fdd97adb86e2bd7d5fce68170b638be76b78947",
+    "sources": [
+      {
+        "source": "diagnostics/jra_one_shot_market_capture.py",
+        "old_blob": "4738dfb64d6430e997d8f4e552d39169d7d99b93",
+        "new_blob": "03b3d19ebe78ce83c74b6f509391d39851b96512",
+        "added_functions": [
+          "isolated_market_failure"
+        ],
+        "reopened_functions": [
+          "verified_roster_from_snapshot",
+          "verify_live_racecard_roster",
+          "exact_odds_action",
+          "observed_next_market_action",
+          "http_fetch",
+          "prepare_empty_original_directory",
+          "persist_original_once",
+          "persist_receipt_once",
+          "capture",
+          "capture_hybrid",
+          "isolated_market_failure"
+        ],
+        "review_status": "UNREVIEWED_INDEPENDENT_FMEA",
+        "closed_risks": 0
+      }
+    ],
+    "additional_changed_sources": [
+      {
+        "source": "diagnostics/kyoto_g06_all12_capture.py",
+        "new_blob": "909dd04dc6c67e5685c6680fcdb7366bf45ad08f",
+        "review_status": "UNREVIEWED_INDEPENDENT_FMEA"
+      },
+      {
+        "source": "diagnostics/kyoto_market_recovery_source_order.py",
+        "new_blob": "fbe50835bd2601851ce2e34d89b2d11492305a2b",
+        "review_status": "UNREVIEWED_INDEPENDENT_FMEA"
+      }
+    ],
+    "reason": "Isolate local market transport failures; preserve global refusal/cutoff boundaries; use observed alternate link only, independently check missing market. No risk closure or new actual acquisition credit."
   }
 }
