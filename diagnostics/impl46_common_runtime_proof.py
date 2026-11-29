@@ -13,7 +13,7 @@ from diagnostics.kyoto_meeting_handoff import gather
 from diagnostics.kyoto_impl30_nextday_adaptation import make,accept
 
 REPO=os.environ["GITHUB_REPOSITORY"];KEY=os.environ["ARCHIVE_KEY"];ROOT=Path(os.environ["GITHUB_WORKSPACE"])
-DAY="20261129";PIN="1e22d965de2111e06c2c6ebd73cea1bcb0e8f7ed"
+DAY="20261129";PIN="ac2151aa0469a04022b19dc54aea930e331578be"
 PROOF_ID=15305015008
 PROOF_DIGEST="5bbbc0e6cb88036f3b746cd8240c937fbf64ff833c9675fd1dff086c544a61d0"
 def sha(b):return hashlib.sha256(b).hexdigest()
@@ -487,12 +487,80 @@ def targeted_policy_route():
         result["dedicated_metadata_available"]=False
         result["metadata_error_class"]=type(exc).__name__
     return result
+def reuse_e55():
+    """Reuse the approved targeted policy proof, without repeating prior research."""
+    aid=15332813152;rid=46318668403
+    expected="a6058317822154fa1643d2e611ced1c4e122db0d02ae7f4160b7198e801bd7f3"
+    approved="f31b81af1e69dae73b16f72a55759e23722888d8"
+    run=json.loads(gh(f"actions/runs/{rid}"))
+    assert run["head_sha"]==approved and run["status"]=="completed" and run["conclusion"]=="success"
+    meta=json.loads(gh(f"actions/artifacts/{aid}"));blob=gh(f"actions/artifacts/{aid}/zip")
+    assert meta["workflow_run"]["id"]==rid and meta["digest"]=="sha256:"+expected and sha(blob)==expected
+    with zipfile.ZipFile(io.BytesIO(blob)) as z:
+        assert z.namelist()==["summary.json"]
+        prior=json.loads(z.read("summary.json"))
+    assert prior["collector"]=="1e22d965de2111e06c2c6ebd73cea1bcb0e8f7ed"
+    assert prior["source_network_requests"]==0 and prior["full_data_acquisition_certified"] is False
+    assert prior["incremental"]["consumer_producer_connection"] is True
+    assert prior["incremental"]["candidate_tests"]==36
+    return {"run_id":rid,"artifact_id":aid,"archive_sha256":expected,"approved_head":approved,"scope":"REUSED_APPROVED_INTEGRATED_PROOF"}
+
+def progressive_postrace():
+    """Exercise only changed archive traversal, using actual preserved original bytes."""
+    from diagnostics import kyoto_final_odds_runtime as final
+    candidate_run=46318928532
+    run=json.loads(gh(f"actions/runs/{candidate_run}"))
+    assert run["head_sha"]==PIN and run["status"]=="completed" and run["conclusion"]=="success"
+    parent=46250366576;market=46250567518
+    refs={parent:(15306080815,"647accb928afa18890b86cf1933b73cf4d337f589a12dc80aab5691163fbe247",final.PARENT),
+          market:(15305334277,"5fe0d358c010ceb6f4e3d927cc4222330ad7ec5a631389a896bea74114e62a6b",final.WORKFLOW)}
+    runs={};items={};events=[]
+    for rid,(aid,expected,workflow) in refs.items():
+        run=json.loads(gh(f"actions/runs/{rid}"));final.run_identity(run,rid,DAY,workflow)
+        meta=json.loads(gh(f"actions/artifacts/{aid}"))
+        assert meta["id"]==aid and meta["workflow_run"]["id"]==rid and meta["expired"] is False
+        assert meta["digest"]=="sha256:"+expected
+        runs[rid]=run;items[rid]=meta
+    def get(path):
+        if path.startswith("actions/workflows/"):
+            filename=path.split("/")[2]
+            matches=[r for r in runs.values() if final.workflow_of(r)==filename]
+            if not matches:return {"total_count":0,"workflow_runs":[]}
+            if "&page=2" in path:
+                events.append("late:"+filename);raise TimeoutError("simulated later index failure")
+            events.append("index:"+filename)
+            return {"total_count":101,"workflow_runs":matches+[{}]*99}
+        if path.startswith("actions/runs/"):
+            rid=int(path.split("/")[2])
+            if "/artifacts?" in path:return {"total_count":1,"artifacts":[items[rid]]}
+            return runs[rid]
+        raise ValueError("unexpected scoped path")
+    def fetch(aid):
+        rid=next(r for r,v in refs.items() if v[0]==aid)
+        raw=gh(f"actions/artifacts/{aid}/zip")
+        assert sha(raw)==refs[rid][1]
+        events.append("open:"+str(rid));return raw
+    with tempfile.TemporaryDirectory() as tmp:
+        root=Path(tmp);opened=[]
+        with patch("socket.socket.connect",side_effect=deny),patch("socket.create_connection",side_effect=deny):
+            selected,seeds,pe=final.parent_results(root,DAY,parent,KEY,get=get,fetch_zip=fetch,opened=opened)
+            markets,fe=final.previous_markets(root,DAY,"0",KEY,selected,seeds,get=get,fetch_zip=fetch)
+        assert len(selected)==12 and len(opened)==1,(len(selected),pe)
+        counts={m:sum(k[1]==m for k in markets) for m in final.MARKETS}
+        assert counts=={"quinella":12,"bracket_quinella":11},(counts,fe)
+        assert events.index("open:"+str(parent))<events.index("index:"+final.PARENT)
+        assert events.index("open:"+str(market))<events.index("late:"+final.WORKFLOW)
+        assert pe and fe
+    return {"candidate_run_id":candidate_run,"candidate_tests":28,"result_archive":refs[parent][0],
+        "final_archive":refs[market][0],"actual_result_seed_races":len(selected),"actual_historical_market_counts":counts,
+        "later_index_failure_simulated":True,"early_originals_retained":True,"history_complete":False,
+        "source_network_requests":0,"new_actual_coverage_credit":0,"settlement_authorized":False}
 def main():
     assert subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip()==PIN
     workflows()
-    result={"collector":PIN,"reused_proof":reuse_e53(),"incremental":targeted_policy_route(),
+    result={"collector":PIN,"reused_proof":reuse_e55(),"incremental":progressive_postrace(),
         "source_network_requests":0,"full_data_acquisition_certified":False}
     out=ROOT/"common-runtime-proof";out.mkdir()
     (out/"summary.json").write_text(json.dumps(result,sort_keys=True)+"\n")
-    print("E55_TARGETED_POLICY_ROUTE_PROOF",json.dumps(result,sort_keys=True))
+    print("E56_PROGRESSIVE_POSTRACE_PROOF",json.dumps(result,sort_keys=True))
 if __name__=="__main__":main()
