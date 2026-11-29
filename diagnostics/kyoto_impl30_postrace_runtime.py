@@ -10,7 +10,8 @@ from urllib.parse import urlsplit,parse_qs,urlencode
 from urllib.request import Request,build_opener,HTTPCookieProcessor
 from urllib.error import HTTPError
 from http.cookiejar import CookieJar
-from diagnostics.kyoto_impl25_c12_all_runs_handoff import _gh,_download,WEEKENDS,_date,run_name_matches
+from diagnostics.kyoto_impl25_c12_all_runs_handoff import _gh,_download,_date
+from diagnostics.kyoto_meeting_source_index import source_runs,legacy_observer,legacy_auxiliary
 from diagnostics.kyoto_nov15_encrypted_evidence import decrypt_evidence,encrypt_evidence
 from diagnostics.kyoto_g03_independent_partial import verify_partial
 from diagnostics.kyoto_impl30_postrace_day import collect_day,observed_actions,MENU
@@ -48,12 +49,11 @@ def result_roster_sources(root,day):
 def auxiliary_inputs(day,repo,key,*,api=None,download=None,monotonic=time.monotonic):
     """Re-use independently authenticated afternoon cards, without source HTTP.
 
-    Only verified PRESTART G03 originals from the exact same-day auxiliary
-    workflow can provide missing roster/start or observed menu seed. Preserve
+    Verified PRESTART G03 originals from historical or generic auxiliary
+    runs bound to the requested meeting can provide roster/start or menu seed. Preserve
     the existing evening transport and its 16-request limit. A single bounded
     auxiliary lookup cannot consume the evening capture window.
     """
-    from diagnostics.kyoto_impl30_auxiliary_refresh import WORKFLOW,NAME
     end=monotonic()+90
     def remaining(cap):
         left=end-monotonic()
@@ -69,15 +69,7 @@ def auxiliary_inputs(day,repo,key,*,api=None,download=None,monotonic=time.monoto
                 stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=True,timeout=remaining(20))
     rows=[];errors=[];seed=None;seed_origin=None;conflicts=set();found={}
     try:
-        index=api(f'repos/{repo}/actions/workflows/{WORKFLOW}/runs?created={_date(day)}&per_page=100')
-        runs=index['workflow_runs']
-        if not isinstance(runs,list) or index['total_count']!=len(runs) or len(runs)>100 or len({r['id'] for r in runs})!=len(runs):raise ValueError('auxiliary_run_index_incomplete')
-        for run in sorted(runs,key=lambda r:r['id'],reverse=True):
-            rid=run['id']
-            if (type(rid) is not int or rid<=0 or not run_name_matches(run,NAME,WORKFLOW,day) or run.get('created_at','')[:10]!=_date(day)
-                or run.get('head_branch')!='main' or run.get('head_repository',{}).get('full_name')!=repo
-                or run.get('path','').split('@',1)[0]!='.github/workflows/'+WORKFLOW
-                or run.get('status')!='completed' or run.get('event') not in ('schedule','workflow_dispatch')):continue
+        for rid in source_runs(day,repo,api,"auxiliary",errors,legacy=legacy_auxiliary(day)):
             try:
                 remaining(90)
                 arts=api(f'repos/{repo}/actions/runs/{rid}/artifacts?per_page=100')
@@ -104,25 +96,9 @@ def auxiliary_inputs(day,repo,key,*,api=None,download=None,monotonic=time.monoto
     return found,seed,{'examined_runs':rows,'conflicting_races':sorted(conflicts),'errors':errors,'deadline_exhausted':monotonic()>=end,'seed_origin':seed_origin}
 def recover_inputs(day,repo,key,*,include_coverage=False,allow_missing_seed=False,return_coverage_slots=False):
     if not valid_meeting_day(day) or not re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+',repo):raise ValueError('bad_day_or_repository')
-    historical_workflow=WEEKENDS.get(day)
     roster={r:None for r in range(1,13)};starts={};seed=None;seed_origin=None;sources={};rejected=[];conflicts=set()
-    try:
-        if historical_workflow is None:
-            # No archived legacy workflow mapping does not cancel acquisition.
-            # Use the independently observed public navigation route below.
-            raise LookupError('no_legacy_observer_index')
-        workflow,file,_=historical_workflow
-        index=_gh(f'repos/{repo}/actions/workflows/{file}/runs?created={_date(day)}&per_page=100')
-        runs=index['workflow_runs']
-        if index['total_count']!=len(runs) or len(runs)>100 or len({r['id'] for r in runs})!=len(runs):raise ValueError('run_listing_incomplete')
-        if any(not run_name_matches(r,workflow,file,day) or r['created_at'][:10]!=_date(day) for r in runs):raise ValueError('wrong_run_identity')
-    except Exception as exc:
-        runs=[];rejected.append({'source_lane':'PC','error_class':type(exc).__name__})
     coverage_slots=[];coverage_errors=[]
-    for run in sorted(runs,key=lambda r:r['id'],reverse=True):
-        rid=run['id']
-        if not run_name_matches(run,workflow,file,day) or run['created_at'][:10]!=_date(day):raise ValueError('wrong_run_identity')
-        if run['status']!='completed' or run['event'] not in ('schedule','workflow_dispatch'):continue
+    for rid in source_runs(day,repo,_gh,"pc",rejected,legacy=legacy_observer(day)):
         try:
             arts=_gh(f'repos/{repo}/actions/runs/{rid}/artifacts?per_page=100')
             if arts['total_count']!=len(arts['artifacts']):raise ValueError('artifact_listing_incomplete')

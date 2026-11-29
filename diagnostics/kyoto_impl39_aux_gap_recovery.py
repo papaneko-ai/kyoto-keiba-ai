@@ -93,8 +93,8 @@ def market_primary_plan(records,current,roster,prior,day,clock):
     return out
 
 def load_prior(day,repo,key,run_id,*,monotonic=time.monotonic):
-    from diagnostics.kyoto_impl25_c12_all_runs_handoff import WEEKENDS,_date,run_name_matches
-    from diagnostics.kyoto_impl30_auxiliary_refresh import WORKFLOW,NAME
+    from diagnostics.kyoto_meeting_source_index import source_run_batches,legacy_observer,legacy_auxiliary
+    from itertools import chain
     result=empty_prior()
     if not valid_meeting_day(day) or repo!=REPO or not str(run_id).isdigit():
         raise ValueError("aux_recovery_identity")
@@ -105,28 +105,12 @@ def load_prior(day,repo,key,run_id,*,monotonic=time.monotonic):
         return min(left,cap)
     def api(path):
         return json.loads(subprocess.check_output(["gh","api",path],text=True,stderr=subprocess.DEVNULL,timeout=timeout(8)))
-    observed=[]
-    sources=[(NAME,WORKFLOW,"auxiliary")]
-    entry=WEEKENDS.get(day)
-    if entry is not None:sources.insert(0,(entry[0],entry[1],"pc"))
-    else:result["errors"].append({"lane":"prior","error_class":"HISTORICAL_WORKFLOW_NOT_INDEXED"})
-    for name,wf,lane in sources:
-        try:
-            index=api(f"repos/{repo}/actions/workflows/{wf}/runs?created={_date(day)}&per_page=100")
-            rows=index["workflow_runs"]
-            if index["total_count"]!=len(rows) or len(rows)>100 or len({r["id"] for r in rows})!=len(rows):raise ValueError("incomplete_prior_index")
-            for r in rows:
-                if (type(r.get("id")) is int and r["id"]>0 and str(r["id"])!=str(run_id)
-                    and r.get("head_repository",{}).get("full_name")==repo and r.get("head_branch")=="main"
-                    and r.get("path","").split("@",1)[0]==".github/workflows/"+wf
-                    and run_name_matches(r,name,wf,day) and r.get("created_at","")[:10]==_date(day)
-                    and r.get("status")=="completed" and r.get("event") in ("schedule","workflow_dispatch")):
-                    observed.append((r["id"],lane))
-                    if lane=="pc":observed.append((r["id"],"sp"))
-        except Exception as exc:result["errors"].append({"lane":lane,"error_class":type(exc).__name__})
     conflicts=set()
-    # Interleave authenticated lanes rather than starving SP behind all PC.
-    for rid,lane in prior_archive_order(observed):
+    # Process each returned page before fetching the next. An incomplete history
+    # or one failing workflow does not discard independently usable archives.
+    batches=source_run_batches(day,repo,api,("pc","sp","auxiliary"),result["errors"],
+        legacy=legacy_observer(day,strict=True)+legacy_auxiliary(day),exclude_run_id=run_id)
+    for rid,lane in chain.from_iterable(prior_archive_order(batch) for batch in batches):
         if monotonic()>=end:break
         try:
             arts=api(f"repos/{repo}/actions/runs/{rid}/artifacts?per_page=100")

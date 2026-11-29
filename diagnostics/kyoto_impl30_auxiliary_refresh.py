@@ -23,7 +23,8 @@ from diagnostics.kyoto_g03_to_g06_input_adapter import records_from_g03
 from diagnostics.kyoto_g05_conditions import compile_saved
 from diagnostics.kyoto_g05_official_track import capture_kyoto_track,KYOTO_TRACK_PAGE
 from diagnostics.kyoto_nov15_encrypted_evidence import encrypt_evidence,decrypt_evidence
-from diagnostics.kyoto_impl25_c12_all_runs_handoff import WEEKENDS,_date,_gh,_download,run_name_matches
+from diagnostics.kyoto_impl25_c12_all_runs_handoff import _gh,_download
+from diagnostics.kyoto_meeting_source_index import source_runs,legacy_observer,legacy_auxiliary
 from diagnostics.kyoto_g04_all_horse_profiles import _utc
 
 DAYS=("20261128","20261129")
@@ -31,9 +32,6 @@ WORKFLOW="kyoto-20261128-29-auxiliary-refresh.yml"
 NAME="Kyoto Nov28-29 afternoon auxiliary refresh"
 
 def prior_starts(day,repo,key):
-    entry=WEEKENDS.get(day)
-    if entry is None:return {}
-    workflow,file,_=entry
     found={};conflicts=set()
     deadline=time.monotonic()+45
     def remaining(cap):
@@ -43,13 +41,8 @@ def prior_starts(day,repo,key):
     def api(endpoint):
         return json.loads(subprocess.check_output(["gh","api",endpoint],text=True,stderr=subprocess.DEVNULL,timeout=remaining(8)))
     try:
-        index=api(f"repos/{repo}/actions/workflows/{file}/runs?created={_date(day)}&per_page=100")
-        runs=index["workflow_runs"]
-        if index["total_count"]!=len(runs) or len(runs)>100:return {}
-        for run in sorted(runs,key=lambda x:x["id"],reverse=True):
+        for rid in source_runs(day,repo,api,"pc",[],legacy=legacy_observer(day)):
             if time.monotonic()>=deadline:break
-            if not run_name_matches(run,workflow,file,day) or run["created_at"][:10]!=_date(day) or run["status"]!="completed" or run["event"] not in ("schedule","workflow_dispatch"):continue
-            rid=run["id"]
             try:
                 with tempfile.TemporaryDirectory(prefix="kyoto_aux_prior_") as tmp:
                     base=Path(tmp);cipher=base/"cipher";cipher.mkdir();raw=base/"raw"
@@ -241,15 +234,7 @@ def saved_slots(day,repo,key):
     from diagnostics.kyoto_impl30_day_coverage import extract_slot
     slots=[];errors=[]
     try:
-        index=_gh(f"repos/{repo}/actions/workflows/{WORKFLOW}/runs?created={_date(day)}&per_page=100")
-        runs=index["workflow_runs"]
-        if index["total_count"]!=len(runs) or len(runs)>100:raise ValueError("auxiliary_run_index_incomplete")
-        seen=set()
-        for run in sorted(runs,key=lambda r:r["id"]):
-            rid=run["id"]
-            if rid in seen:raise ValueError("duplicate_auxiliary_run")
-            seen.add(rid)
-            if not run_name_matches(run,NAME,WORKFLOW,day) or run["created_at"][:10]!=_date(day) or run["status"]!="completed" or run["event"] not in ("schedule","workflow_dispatch"):continue
+        for rid in source_runs(day,repo,_gh,"auxiliary",errors,legacy=legacy_auxiliary(day)):
             try:
                 with tempfile.TemporaryDirectory(prefix="kyoto_aux_read_") as d:
                     base=Path(d);cipher=base/"cipher";cipher.mkdir();raw=base/"raw"

@@ -11,7 +11,8 @@ from diagnostics.kyoto_g03_independent_partial import verify_partial
 from diagnostics.jra_pending_profile_plan import trusted_url
 from diagnostics.kyoto_g04_all_horse_profiles import _utc,MAX_PROFILE,MAX_HORSES
 from diagnostics.kyoto_nov15_encrypted_evidence import decrypt_evidence
-from diagnostics.kyoto_impl25_c12_all_runs_handoff import WEEKENDS,_date,run_name_matches
+from diagnostics.kyoto_meeting_source_index import source_runs,source_run_batches,legacy_observer
+from diagnostics.kyoto_acquisition_context import valid_meeting_day
 
 def candidates(root,day,run_id,*,include_partial=False):
     """Return authenticated original candidates, optionally including parse failures.
@@ -60,9 +61,8 @@ def candidates(root,day,run_id,*,include_partial=False):
 
 def recover(day,repo,key,run_id,*,deadline,monotonic=time.monotonic):
     """Spend at most the remaining bounded resume window on GitHub, not JRA."""
-    if day not in ("20261128","20261129") or not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+",repo) or not str(run_id).isdigit():
+    if not valid_meeting_day(day) or not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+",repo) or not str(run_id).isdigit():
         raise ValueError("resume_identity")
-    workflow,file,_=WEEKENDS[day]
     def timeout(cap):
         remaining=deadline-monotonic()
         if remaining<=0:raise TimeoutError("resume_budget_exhausted")
@@ -71,15 +71,8 @@ def recover(day,repo,key,run_id,*,deadline,monotonic=time.monotonic):
         return json.loads(subprocess.check_output(["gh","api",path],stderr=subprocess.DEVNULL,text=True,timeout=timeout(8)))
     found={};errors=[]
     try:
-        index=api(f"repos/{repo}/actions/workflows/{file}/runs?created={_date(day)}&per_page=100")
-        runs=index["workflow_runs"]
-        if index["total_count"]!=len(runs) or len(runs)>100 or len({r["id"] for r in runs})!=len(runs):
-            raise ValueError("resume_run_index_incomplete")
-        for run in sorted(runs,key=lambda r:r["id"],reverse=True):
-            rid=run["id"]
+        for rid in source_runs(day,repo,api,"pc",errors,legacy=legacy_observer(day),exclude_run_id=run_id):
             if monotonic()>=deadline:break
-            if not run_name_matches(run,workflow,file,day) or run["created_at"][:10]!=_date(day):raise ValueError("resume_wrong_workflow")
-            if str(rid)==str(run_id) or run["status"]!="completed" or run["event"] not in ("schedule","workflow_dispatch"):continue
             try:
                 listing=api(f"repos/{repo}/actions/runs/{rid}/artifacts?per_page=100")
                 arts=listing["artifacts"]
