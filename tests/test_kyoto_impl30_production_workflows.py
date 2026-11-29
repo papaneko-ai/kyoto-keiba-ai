@@ -79,19 +79,20 @@ class ProductionWorkflowContract(unittest.TestCase):
             with self.subTest(workflow=name):
                 original=subprocess.check_output(["git","show",base+":.github/workflows/"+name],cwd=ROOT.parents[1],text=True)
                 self.assertEqual(original.count("retention-days: 30"),count)
-                from diagnostics.kyoto_impl30_collector_selection import DEPLOYED_RECEIPT,IMPL39_DEPLOYED_RECEIPT,IMPL43_ODDS_DEPLOYED_RECEIPT,IMPL43_G05_DEPLOYED_RECEIPT,IMPL43_PHASE_DEPLOYED_RECEIPT
+                from diagnostics.kyoto_impl30_collector_selection import DEPLOYED_RECEIPT,IMPL39_DEPLOYED_RECEIPT,IMPL43_ODDS_DEPLOYED_RECEIPT,IMPL43_G05_DEPLOYED_RECEIPT,IMPL43_PHASE_DEPLOYED_RECEIPT,IMPL43_POSITIVE_DEPLOYED_RECEIPT
                 prior=IMPL39_DEPLOYED_RECEIPT["override"]
                 candidate=DEPLOYED_RECEIPT["override"]
                 self.assertEqual(IMPL43_ODDS_DEPLOYED_RECEIPT["parent_override"],prior)
                 self.assertEqual(IMPL43_G05_DEPLOYED_RECEIPT["parent_override"],IMPL43_ODDS_DEPLOYED_RECEIPT["override"])
                 self.assertEqual(IMPL43_PHASE_DEPLOYED_RECEIPT["parent_override"],IMPL43_G05_DEPLOYED_RECEIPT["override"])
-                self.assertEqual(DEPLOYED_RECEIPT["parent_override"],IMPL43_PHASE_DEPLOYED_RECEIPT["override"])
+                self.assertEqual(IMPL43_POSITIVE_DEPLOYED_RECEIPT["parent_override"],IMPL43_PHASE_DEPLOYED_RECEIPT["override"])
+                self.assertEqual(DEPLOYED_RECEIPT["parent_override"],IMPL43_POSITIVE_DEPLOYED_RECEIPT["override"])
                 self.assertEqual(original.count(prior),1)
                 expected=original.replace("retention-days: 30","retention-days: 90").replace(prior,candidate)
                 if name==OBS:
                     historic="# Preflight run 46102047091; the independent PC and SP lanes share this selected SHA."
                     self.assertEqual(expected.count(historic),1)
-                    expected=expected.replace(historic,"# Preflight run 46215897620 and actual original replay 46215972379; PC and SP share this selected SHA.")
+                    expected=expected.replace(historic,"# Preflight run 46218212393; prior actual original replay 46215972379 reused; PC and SP share this selected SHA.")
                 self.assertEqual((ROOT/name).read_text(),expected)
         for lane in ("pc-originals-independent","sp-originals-independent"):
             steps=self.jobs[lane]["steps"]
