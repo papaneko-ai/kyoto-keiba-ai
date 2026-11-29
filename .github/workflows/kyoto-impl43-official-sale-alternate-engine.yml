@@ -1,0 +1,85 @@
+name: Impl43 alternate PDF engine on saved exact original
+on:
+  push:
+    branches: ['proof/impl43-official-sale-alternate-engine']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ARCHIVE_KEY: ${{ secrets.KYOTO_JRA_ARCHIVE_AES256_HEX }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11.18'
+      - run: python -m pip install --no-deps beautifulsoup4==4.15.0 soupsieve==4.1.3 typing-extensions==4.16.0 cryptography==46.0.7 cffi==2.1.1 pycparser==3.12
+      - name: Install pinned independent native PDF reader
+        run: python -m pip install --no-deps pymupdf==1.26.5
+      - name: Reuse exact encrypted original from previous run
+        run: |
+          python - <<'PY'
+          import os,io,json,zipfile,subprocess,hashlib
+          from pathlib import Path
+          from unittest.mock import patch
+          from diagnostics.kyoto_official_market_sale_report import reopen,parse_pdf,sha,canon,pdf_xml,panels
+          repo='papaneko-ai/kyoto-keiba-ai';aid=15295506032;rid=46224511214;day='20260104'
+          expected='sha256:f04c38d4df45cefd1f864ef42bd4a15bc49315545c51157edbbfe90e8293ec39'
+          m=json.loads(subprocess.check_output(['gh','api',f'repos/{repo}/actions/artifacts/{aid}'],timeout=20))
+          assert m['id']==aid and m['workflow_run']['id']==rid and m['expired'] is False and m['digest']==expected
+          raw=subprocess.check_output(['gh','api',f'repos/{repo}/actions/artifacts/{aid}/zip'],timeout=25)
+          assert len(raw)==m['size_in_bytes'] and 'sha256:'+hashlib.sha256(raw).hexdigest()==expected
+          with zipfile.ZipFile(io.BytesIO(raw)) as z:
+              files=[i for i in z.infolist() if not i.is_dir()]
+              assert len(files)==2 and {Path(i.filename).name for i in files}=={'manifest.json','originals.aesgcm'}
+              dest=Path('sealed-sample');dest.mkdir()
+              for i in files:
+                  assert 0<i.file_size<25000000
+                  (dest/Path(i.filename).name).write_bytes(z.read(i))
+          originals,meta=reopen('sealed-sample',os.environ['ARCHIVE_KEY'],rid,day)
+          assert meta['state']=='HISTORICAL_LAYOUT_PROOF_ONLY'
+          def denied(*a,**kw):raise AssertionError('source_network_forbidden')
+          with patch('socket.socket.connect',side_effect=denied),patch('socket.create_connection',side_effect=denied):
+              import pymupdf as fitz
+              from xml.etree import ElementTree as ET
+              from diagnostics.kyoto_official_market_sale_report import parse_xml,xml_safe
+              pdf=originals['report.pdf']
+              def alternate_xml():
+                  root=ET.Element('doc')
+                  with fitz.open(stream=pdf,filetype='pdf') as d:
+                      assert 1<=len(d)<=30 and not d.needs_pass
+                      for p in d:
+                          page=ET.SubElement(root,'page',width=str(p.rect.width),height=str(p.rect.height))
+                          for x0,y0,x1,y1,word,*_ in p.get_text('words',sort=False):
+                              if not word:continue
+                              el=ET.SubElement(page,'word',xMin=str(x0),yMin=str(y0),xMax=str(x1),yMax=str(y1));el.text=word
+                  return xml_safe(ET.tostring(root,encoding='utf-8'))
+              xml=alternate_xml()
+              result=parse_xml(xml,day,1,1)
+              assert result==parse_xml(alternate_xml(),day,1,1)
+              for page,side,rows in panels(xml):
+                  if page not in (1,3):continue
+                  selected=[x for x in rows if any(k in x['text'] for k in ('競走','売得金','払戻金','給付金','枠連','発売なし'))]
+                  print('ALT_PANEL',page,side,json.dumps(selected[:10],ensure_ascii=True))
+              print('ALT_ENGINE',fitz.VersionBind,'identified',result['identified_races'])
+          summary={'sample_only':True,'source_run_id':rid,'source_artifact_id':aid,'source_artifact_digest':expected,'day':day,'sha256':sha(pdf),'bytes':len(pdf),'source_http_attempts':0,**result,'denominator_changed':False,'prestart_odds_credit':False}
+          Path('sample-proof.json').write_bytes(canon(summary)+b'\n')
+          print('E43_ALTERNATE_PDF_LAYOUT_REPLAY',json.dumps(summary,sort_keys=True))
+          assert result['races']['6']['state']=='NOT_OFFERED_EXPLICIT_BOTH_SECTIONS'
+          assert result['races']['5']['state']=='OFFERED_POSITIVE_TURNOVER'
+          assert result['races']['7']['state']=='OFFERED_POSITIVE_TURNOVER'
+          assert len(result['identified_races'])==12
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: official-alternate-layout-replay
+          path: sample-proof.json
+          if-no-files-found: warn
+          retention-days: 90
