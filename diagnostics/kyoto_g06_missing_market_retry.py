@@ -61,7 +61,9 @@ def recover_one(*, root,channel,market,race_spec,active_runners,
     if receipt.get("state") in ("REJECT_FINAL_ODDS","OFFICIAL_NOT_PUBLISHED",
                                 "CUTOFF_PASSED_NO_HTTP","WAIT_FOR_OFFICIAL_SALES"):
         raise SourceChainError("unsafe_market_phase")
-    steps={x["step"]:x for x in receipt["request_receipts"]}
+    from diagnostics.kyoto_g06_item_level_recovery import index_request_steps
+    steps,conflicts,invalid=index_request_steps(receipt)
+    if market in conflicts:raise SourceChainError("conflicting_market_original_retained")
     if "racecard" not in steps or "odds_menu" not in steps:
         raise SourceChainError("official_navigation_chain_missing")
     if market in steps:
