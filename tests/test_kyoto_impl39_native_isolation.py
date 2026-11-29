@@ -3,7 +3,7 @@ import copy, subprocess, unittest
 from datetime import datetime,timedelta,timezone
 from pathlib import Path
 import yaml
-from diagnostics.kyoto_impl30_collector_selection import DEPLOYED_RECEIPT,POSTRACE_RECEIPT,POSTRACE_RUNTIME_RECEIPT,POSTRACE_REFUND_RECEIPT,POSTRACE_SP_INPUT_RECEIPT,POSTRACE_INDEPENDENT_READER_RECEIPT
+from diagnostics.kyoto_impl30_collector_selection import DEPLOYED_RECEIPT,POSTRACE_RECEIPT,POSTRACE_RUNTIME_RECEIPT,POSTRACE_REFUND_RECEIPT,POSTRACE_SP_INPUT_RECEIPT,POSTRACE_INDEPENDENT_READER_RECEIPT,AUXILIARY_MARKET_BUDGET_RECEIPT
 POSTRACE_PIN=POSTRACE_REFUND_RECEIPT['source']
 POSTRACE_PRODUCER_PIN=POSTRACE_SP_INPUT_RECEIPT['source']
 WORKOUT_PIN="0b66d5941b191af84a3d2f6d3682e00d21b525ad"
@@ -71,10 +71,16 @@ class Isolation(unittest.TestCase):
                     expected["jobs"]["select-collector"]["env"]["SUNDAY_OVERRIDE_SHA"]=SUNDAY_PIN
                 elif n=="auxiliary-refresh":
                     j=expected["jobs"]["afternoon-auxiliary-source"]
-                    j["steps"][0]["with"]["ref"]=DAY_REF
+                    rec=AUXILIARY_MARKET_BUDGET_RECEIPT
+                    self.assertEqual(rec["parent_source"],SUNDAY_PIN)
+                    self.assertEqual(rec["day"],"20261129")
+                    self.assertEqual(rec["preflight_run"],46223805727)
+                    self.assertNotEqual(rec["source"],SUNDAY_PIN)
+                    aux_ref=DAY_REF.replace(SUNDAY_PIN,rec["source"])
+                    j["steps"][0]["with"]["ref"]=aux_ref
                     for s in j["steps"]:
                         if 'test "$(git rev-parse HEAD)"' in s.get("run",""):
-                            s["run"]=s["run"].replace('test "$(git rev-parse HEAD)" = '+repr(SATURDAY_READER),'test "$(git rev-parse HEAD)" = "'+DAY_REF+'"')
+                            s["run"]=s["run"].replace('test "$(git rev-parse HEAD)" = '+repr(SATURDAY_READER),'test "$(git rev-parse HEAD)" = "'+aux_ref+'"')
                 elif n=="result-handoff":
                     expected["jobs"]["authenticated-handoff"]["steps"][0]["with"]["ref"]=DAY_REF
                 elif n=="workout-source":
