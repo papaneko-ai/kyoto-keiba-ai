@@ -31,29 +31,78 @@ def _ev(value,reason,sha,captured,filename,*,published=None):
             "official_publication_at_utc":published,
             "publication_time_independently_verified":published is not None}
 
+_CONDITION_LABELS={"天候":"weather","芝":"turf_going","芝馬場":"turf_going","芝コース":"turf_going",
+                   "ダート":"dirt_going","ダ":"dirt_going","ダート馬場":"dirt_going","ダートコース":"dirt_going"}
+_CONDITION_VALUES={"weather":{"晴","曇","雨","小雨","雪","小雪"},
+                   "turf_going":{"良","稍重","重","不良"},
+                   "dirt_going":{"良","稍重","重","不良"}}
+
 def _race_fields(raw):
-    soup=BeautifulSoup(raw.decode("cp932",errors="replace"),"html.parser")
-    # Only dedicated condition blocks count, never prior-performance text.
+    """Read current labeled condition cells, not historical race text.
+
+    PC uses a list of independent caption/value nodes inside the current
+    condition block. SP/older markup can express the same fields in a
+    dedicated text block. Multiple conflicting or malformed claims for one
+    field do not prevent valid evidence for any other field.
+    The caller independently verifies race identity and capture time.
+    """
+    extracted={f:None for f in _CONDITION_VALUES}
+    for encoding in ("utf-8-sig","cp932"):
+        try:decoded=raw.decode(encoding,errors="strict");break
+        except UnicodeError:continue
+    else:return extracted
+    soup=BeautifulSoup(decoded,"html.parser")
+    def current(node):
+        # Scope by semantic role, not the mere presence of a table.
+        # The authenticated PC race header is a direct table caption;
+        # horse/previous-race rows are not current conditions.
+        ancestry=[node,*node.parents]
+        for p in ancestry:
+            if getattr(p,"name",None) in ("td","th","tr","tbody","thead","tfoot","script","style"):return False
+            classes=set(p.get("class",[]))
+            if classes&{"record_unit","past","past_race","past-performance"}:return False
+        tables=[p for p in ancestry if getattr(p,"name",None)=="table"]
+        if not tables:return True
+        if len(tables)!=1:return False
+        captions=[p for p in ancestry if getattr(p,"name",None)=="caption"]
+        if len(captions)!=1 or captions[0].parent is not tables[0]:return False
+        return any("race_header" in p.get("class",[]) for p in ancestry[:ancestry.index(captions[0])])
+    structured={f:set() for f in extracted}
+    bad=set();handled=set()
+    # The observed official DOM: current condition block, list item, caption
+    # and value siblings. Resolve by the caption, not CSS spelling, colon,
+    # order, or presence of another field.
+    for block in soup.select(".cell.baba, .track-condition, .race-condition, #baba, #raceCondition, #raceTitle .kyosoJoken"):
+        if not current(block):continue
+        for item in block.select("li"):
+            if not current(item):continue
+            caps=item.select("span.cap");vals=item.select("span.txt")
+            labels=[_CONDITION_LABELS.get(re.sub(r"[\s:：]+","",c.get_text(" ",strip=True))) for c in caps]
+            fields={f for f in labels if f is not None}
+            if not fields:continue
+            handled.update(fields)
+            if len(caps)!=1 or len(fields)!=1 or len(vals)!=1 or caps[0].parent is not vals[0].parent:
+                bad.update(fields);continue
+            f=next(iter(fields));v=vals[0].get_text(" ",strip=True)
+            if v in _CONDITION_VALUES[f]:structured[f].add(v)
+            else:bad.add(f)
+    # Backward-compatible current text sources, excluding the structured
+    # blocks (which have already been interpreted independently).
     sections=soup.select(".weather, .tenkou, .track-condition, .baba, .race-condition, #weather, #baba, #raceCondition, #raceTitle .kyosoJoken")
-    # The actual record_unit contains historical conditions, not current going.
-    strings=[x.get_text(" ",strip=True) for x in sections
-             if x.get_text(" ",strip=True) and x.find_parent("table") is None
-             and not any("record_unit" in p.get("class",[]) for p in [x,*x.parents]
-                         if getattr(p,"name",None))
-             and x.select_one(".record_unit, table") is None]
-    extracted={}
-    for key,pattern in (("weather",_WX),("ground",_GOING)):
-        matches=[]
-        for chunk in strings:
-            matches+=list(pattern.finditer(chunk))
-        if key=="weather":
-            values={m.group(1) for m in matches}
-            extracted[key]=next(iter(values)) if len(values)==1 else None
-        else:
-            for surface in ("turf_going","dirt_going"):
-                matches2={m.group(2) for m in matches
-                    if (m.group(1)=="芝")== (surface=="turf_going")}
-                extracted[surface]=next(iter(matches2)) if len(matches2)==1 else None
+    strings=[x.get_text(" ",strip=True) for x in sections if current(x)
+             and x.get_text(" ",strip=True) and x.select_one(".record_unit, table") is None
+             and not x.select_one("span.cap, span.txt")
+             and not any(p.select_one("span.cap, span.txt") is not None for p in x.parents
+                         if getattr(p,"name",None) and p.name not in ("html","body","[document]")
+                         and set(p.get("class",[]))&{"baba","track-condition","race-condition"})]
+    text_values={"weather":set(),"turf_going":set(),"dirt_going":set()}
+    for chunk in strings:
+        text_values["weather"].update(m.group(1) for m in _WX.finditer(chunk))
+        for m in _GOING.finditer(chunk):text_values["turf_going" if m.group(1)=="芝" else "dirt_going"].add(m.group(2))
+    for f in extracted:
+        values=structured[f]|text_values[f]
+        if f not in bad and len(values)==1 and (f not in handled or structured[f]):
+            extracted[f]=next(iter(values))
     return extracted
 
 def _body_weights(raw,expected_numbers,*,expected_cancelled=()):
