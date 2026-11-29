@@ -11,6 +11,7 @@ jobs:
     timeout-minutes: 5
     env:
       GH_TOKEN: ${{ github.token }}
+      KYOTO_TARGET_DAY: '20261129'
       ARCHIVE_KEY: ${{ secrets.KYOTO_JRA_ARCHIVE_AES256_HEX }}
     steps:
       - uses: actions/checkout@v4
