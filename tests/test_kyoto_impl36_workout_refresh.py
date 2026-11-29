@@ -26,9 +26,9 @@ class Refresh(unittest.TestCase):
     def test_attempted_no_duplicate(self):
         r,f,s=self.run_case([item(b'old')],[2],{(11,U)})
         f.assert_not_called();self.assertFalse(r[2])
-    def test_poststart_no_http(self):
+    def test_poststart_original_preserved_without_prestart_credit(self):
         r,f,s=self.run_case([item(b'old')],[2],set(),clock=lambda:datetime(2026,11,28,4,tzinfo=timezone.utc))
-        f.assert_not_called();self.assertFalse(r[2])
+        f.assert_called_once_with(U);s.assert_called_once()
     def test_failure_retains_old(self):
         items=[item(b'old')];attempt=set();r,f,s=self.run_case(items,[1,2],attempt,fail=True)
         f.assert_called_once();s.assert_not_called();self.assertEqual(len(items),1);self.assertTrue(r[1]);self.assertFalse(r[2]);self.assertIn((11,U),attempt)

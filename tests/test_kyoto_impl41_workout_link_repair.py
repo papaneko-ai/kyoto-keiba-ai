@@ -30,16 +30,16 @@ class ObservedLinkRepair(unittest.TestCase):
             items,_,errors=collect_primary(DAY,[],{},fetch,CLOCK,prior_indexes=[{"raw":index,"run_id":55,"stamp":STAMP}],on_repair=proof.append)
         self.assertEqual(calls,[PRIMARY_INDEX,URL]);self.assertEqual(len(items),1);self.assertFalse(errors)
         self.assertEqual(proof[0]["prior_run_id"],55);self.assertEqual(proof[0]["basis"],"AUTHENTICATED_SAVED_INDEX_DUAL_PARSER")
-    def test_no_override_no_poststart_and_reject_bad_sources(self):
+    def test_no_override_and_reject_bad_sources(self):
         with patch("diagnostics.kyoto_impl33_workout_runtime.now",CLOCK):
             old=source_record(sample(),STAMP,URL,"PRIMARY",9)
-        cases=[([old],[],{9:URL},{}),([old],[],{},{9:{"start":STAMP}}),([{**old,"race":8}],[],{},{}),([], [{"raw":b'<base href="https://other.example/"><a href="/race/20261128-kyoto-09/">x</a>',"stamp":STAMP,"run_id":55}],{},{}),([], [{"raw":b'<a href="/race/20261128-kyoto-09/" href="/race/20261128-kyoto-08/">x</a>',"stamp":STAMP,"run_id":55}],{},{})]
+        cases=[([old],[],{9:URL},{}),([{**old,"race":8}],[],{},{}),([], [{"raw":b'<base href="https://other.example/"><a href="/race/20261128-kyoto-09/">x</a>',"stamp":STAMP,"run_id":55}],{},{}),([], [{"raw":b'<a href="/race/20261128-kyoto-09/" href="/race/20261128-kyoto-08/">x</a>',"stamp":STAMP,"run_id":55}],{},{})]
         for items,idx,current,rosters in cases:self.assertEqual(repair_primary_links(DAY,items,idx,current,rosters,CLOCK()),{})
-    def test_checkpoint_failure_prevents_repair_fetch(self):
+    def test_checkpoint_failure_does_not_prevent_independent_source_capture(self):
         with patch("diagnostics.kyoto_impl33_workout_runtime.now",CLOCK):
             old=source_record(sample(),STAMP,URL,"PRIMARY",9)
             calls=[]
             def fetch(url):calls.append(url);return b'<html></html>'
             def bad(p):raise OSError()
             _,_,errors=collect_primary(DAY,[old],{},fetch,CLOCK,on_repair=bad)
-        self.assertEqual(calls,[PRIMARY_INDEX]);self.assertIn("LINK_REPAIR_CHECKPOINT:OSError",errors)
+        self.assertEqual(calls,[PRIMARY_INDEX,URL]);self.assertIn("LINK_REPAIR_CHECKPOINT:OSError",errors)

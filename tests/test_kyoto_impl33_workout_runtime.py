@@ -55,8 +55,8 @@ class Runtime(unittest.TestCase):
             (raw/'receipt.json').write_text(json.dumps({'day':DAY,'schema':'kyoto_impl30_auxiliary_refresh.v1'}))
             with patch.object(crypto,'DAY',DAY):encrypt_evidence(raw,cipher,key_hex=key.hex(),repo=REPO,run_id='201')
             def api(endpoint):
-                self.assertIn('created=2026-11-28',endpoint)
-                rows=[{'id':201,'status':'completed','head_branch':'main','head_repository':{'full_name':REPO},'path':'.github/workflows/'+AUXILIARY,'event':'workflow_dispatch','created_at':'2026-11-28T03:30:00Z'}] if AUXILIARY in endpoint else []
+                if 'kyoto-meeting-source.yml' not in endpoint:self.assertIn('created=2026-11-28',endpoint)
+                rows=[{'id':201,'name':'Kyoto Nov28-29 afternoon auxiliary refresh','status':'completed','head_branch':'main','head_repository':{'full_name':REPO},'path':'.github/workflows/'+AUXILIARY,'event':'workflow_dispatch','created_at':'2026-11-28T03:30:00Z'}] if AUXILIARY in endpoint else []
                 return {'total_count':len(rows),'workflow_runs':rows}
             def download(rid,name,dest):
                 self.assertEqual((rid,name),(201,'kyoto-auxiliary-201-20261128'))
@@ -73,7 +73,7 @@ class Runtime(unittest.TestCase):
         pc={'roster':{1:'A'},'start':'2026-11-28T01:00:00Z'};bad={'roster':{1:'B'},'start':pc['start']}
         r={'day':DAY,'schema':'kyoto_impl30_auxiliary_refresh.v1'}
         def dec(src,dst,**kw):dst.mkdir();(dst/'receipt.json').write_text(json.dumps(r))
-        with patch('diagnostics.kyoto_impl33_workout_runtime.eligible_runs',side_effect=[[{'id':101},{'id':102}],[{'id':201}]]),patch('diagnostics.kyoto_impl33_workout_runtime.decrypt_evidence',side_effect=dec),patch('diagnostics.kyoto_impl33_workout_runtime.official',side_effect=[{1:pc,2:pc},{2:bad},{1:bad,2:bad,3:pc}]):
+        with patch('diagnostics.kyoto_impl33_workout_runtime.eligible_runs',side_effect=[[{'id':101},{'id':102}],[{'id':201}],[]]),patch('diagnostics.kyoto_impl33_workout_runtime.decrypt_evidence',side_effect=dec),patch('diagnostics.kyoto_impl33_workout_runtime.official',side_effect=[{1:pc,2:pc},{2:bad},{1:bad,2:bad,3:pc}]):
             found,conflicts,issues=gather_official(DAY,b'a'*32,b,aux_budget_factory=lambda:b)
             self.assertEqual(found[1],pc);self.assertNotIn(2,found);self.assertEqual(conflicts,[2]);self.assertEqual(found[3]['source_lane'],'auxiliary')
     def test_complete_pc_skips_auxiliary(self):
@@ -83,7 +83,20 @@ class Runtime(unittest.TestCase):
             self.assertEqual(len(found),12);factory.assert_not_called()
     def test_previous_workout_index_includes_pre_day(self):
         b=Mock();b.api.return_value={'total_count':0,'workflow_runs':[]};eligible_runs(b,DAY,WORKFLOW)
-        self.assertIn('created=2026-11-27..2026-11-28',b.api.call_args.args[0])
+        self.assertTrue(any('created=2026-11-27..2026-11-28' in c.args[0] for c in b.api.call_args_list))
+        self.assertTrue(any('kyoto-meeting-workout.yml' in c.args[0] for c in b.api.call_args_list))
+    def test_future_meeting_late_original_retained_without_prediction_credit(self):
+        day="20270104";url="https://white-green.jp/race/20270104-kyoto-09/"
+        late=datetime(2027,1,5,1,tzinfo=timezone.utc)
+        roster={9:{"roster":{2:"A",5:"B"},"start":"2027-01-04T04:00:00Z"}}
+        calls=[]
+        def get(u):
+            calls.append(u)
+            if u==PRIMARY_INDEX:return b'<a href="/race/20270104-kyoto-09/">Kyoto 9R</a>'
+            return sample().decode().replace("2026年11月28日","2027年1月4日").replace("11/24","1/2").encode()
+        items,_,errors=collect_primary(day,[],roster,get,lambda:late)
+        self.assertEqual(calls,[PRIMARY_INDEX,url]);self.assertEqual(len(items),1);self.assertFalse(errors)
+        v,_,_=combine_primary(day,9,items,roster[9]);self.assertEqual(sum(map(len,v.values())),0)
     def test_index_checkpoint_precedes_discovery_no_extra_http(self):
         from diagnostics.kyoto_impl33_workout_runtime import append_primary_index,record_primary_discovery
         raw=b'<a href="/race/20261128-kyoto-09/">Kyoto 9R</a>'

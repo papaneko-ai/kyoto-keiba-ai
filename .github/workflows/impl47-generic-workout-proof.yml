@@ -1,0 +1,27 @@
+name: E47 generic workout history and raw acquisition
+on:
+  push:
+    branches: ['candidate/impl47-generic-workout']
+permissions:
+  contents: read
+jobs:
+  workout-proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    env:
+      KYOTO_TARGET_DAY: '20261129'
+      KYOTO_WEEKEND_HTTP_APPROVED: 'NO'
+      KYOTO_AUX_HTTP_APPROVED: 'NO'
+      KYOTO_POSTRACE_HTTP_APPROVED: 'NO'
+      KYOTO_FINAL_ODDS_HTTP_APPROVED: 'NO'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11.18'
+      - run: python -m pip install --no-deps beautifulsoup4==4.15.0 soupsieve==4.1.3 typing-extensions==4.16.0 cryptography==46.0.7 cffi==2.1.1 pycparser==3.12
+      - name: Verify prior parsers and changed meeting/source independence
+        run: PYTHONPATH=.:tests python -m unittest -v tests.test_kyoto_impl33_workout_generic tests.test_kyoto_impl33_workout_runtime tests.test_kyoto_impl41_workout_link_repair tests.test_kyoto_impl36_workout_refresh
