@@ -489,3 +489,51 @@ class SPNamedBridgeTests(unittest.TestCase):
   self.assertEqual(len(calls),1)
 
 if __name__=="__main__":unittest.main()
+
+
+class DayItemRepairTests(unittest.TestCase):
+ def report(self,coverage):
+  return {"schema":"kyoto_weekend_closure_review.v1","day":DAY,"observed_utc":"2026-11-29T03:40:00+00:00",
+          "coverage":coverage,"workflows":{"two-source-production-observer.yml":{"index_complete":True,"runs":[{"id":1,"head_sha":"e"*40,"status":"completed","artifacts":{"pc":{"state":"PRESENT","ids":[9]},"sp":{"state":"PRESENT","ids":[10]}}}]},
+               "postrace-evidence.yml":{"index_complete":True,"runs":[],"native_slots":[{"state":"NOT_DUE"}],"external_dispatch_slots":[{"state":"NOT_DUE"}]}}}
+ def test_missing_market_not_other_market_and_exact_source_routes(self):
+  from diagnostics.kyoto_day_item_repair_worklist import build,compare_slot
+  d=data();d["races"]["1"]["markets"].pop("bracket_quinella")
+  result=build(self.report(assess(DAY,d,[1])))
+  rows=result["repair_rows"]
+  self.assertTrue(any(r["race"]==1 and r["family"]=="bracket_quinella" for r in rows))
+  self.assertFalse(any(r["race"]==1 and r["family"]=="quinella" for r in rows))
+  self.assertEqual(result["route_evidence"]["bracket_quinella"][0]["runs"][0]["artifact_ids"],[9])
+  self.assertEqual(result["route_evidence"]["bracket_quinella"][1]["runs"][0]["artifact_ids"],[10])
+  self.assertEqual(result,build(self.report(assess(DAY,d,[1]))))
+  slot={"day":DAY,"schema":"kyoto_incident_item_replay.v1","run_id":7,"cells":[{"race":1,"family":f,"state":"NOT_INDEPENDENTLY_ESTABLISHED_IN_THIS_ARCHIVE"} for f in MARKETS]}
+  comparison=compare_slot(result,slot)
+  self.assertEqual(comparison["compensated"],1)
+  self.assertEqual(comparison["remaining"],1)
+  self.assertFalse(comparison["full_acquisition_certified"])
+ def test_unknown_denominator_and_not_due_postrace_not_failure(self):
+  from diagnostics.kyoto_day_item_repair_worklist import build
+  d=data();d["races"]["1"]={"state":"ROSTER_OR_START_UNPROVED"}
+  d["postrace_history_index_complete"]=False
+  result=build(self.report(assess(DAY,d,[1])))
+  self.assertEqual(len([r for r in result["unknown_denominator_rows"] if r["race"]==1]),len(HORSE))
+  self.assertFalse(any(r["race"]==1 and r["family"] in HORSE for r in result["repair_rows"]))
+  self.assertEqual(len(result["not_due_rows"]),24)
+  self.assertFalse(any(r["family"] in ("official_result","official_payout") for r in result["repair_rows"]))
+  self.assertFalse(result["full_acquisition_certified"])
+ def test_missing_cushion_not_certified_and_replay_unavailable(self):
+  from diagnostics.kyoto_day_item_repair_worklist import build
+  r=self.report(assess(DAY,data(),[1]))
+  r["independent_cushion_day_replay"]={"schema":"kyoto_impl36_cushion_day.v1","day":DAY,"full_data_acquisition_certified":False,
+   "races":{str(n):{"state":"SOURCE_VERIFIED_PRESTART","run_id":"8"} if n==1 else {"state":"NO_PRESTART_ORIGINAL"} for n in range(1,13)}}
+  result=build(r)
+  self.assertEqual(len([x for x in result["repair_rows"] if x["family"]=="cushion"]),11)
+  self.assertTrue(any(x["race"]==1 and x["family"]=="cushion" for x in result["verified_bound_cells"]))
+  r.pop("independent_cushion_day_replay")
+  result=build(r)
+  self.assertEqual(len([x for x in result["repair_rows"] if x["family"]=="cushion" and x["state"]=="REPLAY_UNAVAILABLE"]),12)
+ def test_missing_and_verified_overlap_rejected(self):
+  from diagnostics.kyoto_day_item_repair_worklist import build
+  r=self.report(assess(DAY,data(),[1]))
+  r["coverage"]["races"][0]["missing"].append({"family":"racecard"})
+  with self.assertRaises(ValueError):build(r)
