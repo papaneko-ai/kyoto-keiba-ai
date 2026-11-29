@@ -71,5 +71,9 @@ class Tests(unittest.TestCase):
   for market,raw,count in [('quinella',html('馬連オッズ',q),10),('bracket_quinella',html('枠連オッズ',B.replace('1 2.0','1 ---')),5)]:
    result,active=parse_current_market(raw,market,RUNNERS,**kw)
    self.assertEqual(result['cancelled_horses'],[2]);self.assertEqual(result['pair_count'],count);self.assertEqual(len(active),5)
+   future=mobile.replace('2026年11月29日'.encode('cp932'),'2027年1月5日'.encode('cp932'))
+   newer={**kw,'racecard':future,'day':'20270105','racecard_utc':'2027-01-05T00:00:00Z','market_utc':'2027-01-05T00:01:00Z','start_utc':'2027-01-05T06:45:00Z'}
+   result2,active2=parse_current_market(raw,market,RUNNERS,**newer)
+   self.assertEqual(result2['cancelled_horses'],[2]);self.assertEqual(active2,active)
    for broken in (mobile.replace(b'uban keshi',b'uban'),mobile.replace(b'>3</td>',b'>4</td>',1)):
     with self.assertRaises(OddsMatrixError):parse_current_market(raw,market,RUNNERS,**{**kw,'racecard':broken})

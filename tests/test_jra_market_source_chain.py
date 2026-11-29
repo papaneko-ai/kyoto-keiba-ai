@@ -57,10 +57,11 @@ class Chain(unittest.TestCase):
  def test_both_weekend_days_canonical_market_navigation(self):
   from unittest.mock import patch
   from diagnostics.jra_official_market_navigation import find_market_links
-  for day in ("20261128","20261129"):
+  for day in ("20261128","20261129","20270104","20270105"):
    iso=f"{day[:4]}-{day[4:6]}-{day[6:]}"
    def current(raw):
-    return raw.replace("11月7日".encode("cp932"),f"11月{int(day[-2:])}日".encode("cp932")).replace(b"20261107",day.encode())
+    heading=f"{int(day[:4])}年{int(day[4:6])}月{int(day[-2:])}日"
+    return raw.replace("2026年11月7日".encode("cp932"),heading.encode("cp932")).replace(b"20261107",day.encode())
    with patch("diagnostics.jra_market_source_chain.find_market_links",wraps=find_market_links) as nav:
     output=audit_source_originals(current(html("単勝・複勝オッズ",MENU)),{"quinella":current(html("馬連オッズ",Q)),"bracket_quinella":current(html("枠連オッズ",B))},{"quinella":"https://www.jra.go.jp/JRADB/accessO.html","bracket_quinella":"https://www.jra.go.jp/JRADB/accessO.html"},
        race_key=iso+"_KYOTO_11R",race_day=day,venue="京都",race_number=11,channel="PC",
@@ -73,6 +74,9 @@ class Chain(unittest.TestCase):
   raw=('<html><h1>出馬表</h1><h2 class="subTitle">2026年11月29日 京都</h2><div id="raceTitle"><h3 class="titleBox">12R</h3></div><table>'+
       ''.join('<tr><td class="wban">'+str((n+1)//2)+'</td><td class="uban'+(' keshi' if n==2 else '')+'">'+('取消' if n==2 else str(n))+'</td><td><a href="/JRADB/accessU.html">馬'+str(n)+'</a></td></tr>' for n in range(1,7))+'</table></html>').encode('cp932')
   self.assertTrue(_html_race_identity(raw,"20261129","京都",12))
+  future=raw.replace("2026年11月29日".encode("cp932"),"2027年1月5日".encode("cp932"))
+  self.assertTrue(_html_race_identity(future,"20270105","京都",12))
+  self.assertFalse(_html_race_identity(future,"20270104","京都",12))
   self.assertFalse(_html_race_identity(raw,"20261129","京都",2))
   self.assertFalse(_html_race_identity(raw,"20261129","阪神",12))
   for wrong in (raw.replace("11月29日".encode("cp932"),"11月28日".encode("cp932")),raw.replace(b'>12R<',b'>11R<'),raw.replace(b'>3</td>',b'>4</td>',1),raw.replace("京都".encode("cp932"),"東京".encode("cp932"))):

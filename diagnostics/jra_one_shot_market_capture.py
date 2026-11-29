@@ -70,7 +70,7 @@ class ObservedRaceSpec:
     venue: str
     pc_racecard_url: str
     sp_racecard_url: str
-    normal_sales_open_utc: str
+    normal_sales_open_utc: str | None
 
     def validate(self,*,require_channels=("PC","SP")):
         if (not isinstance(require_channels,(tuple,list))
@@ -90,7 +90,13 @@ class ObservedRaceSpec:
                 raise ValueError("race_key_not_bound")
             from diagnostics.jra_market_integrity_gate import normal_sales_open
             opening=normal_sales_open(d)
-            if opening is None or aware_utc(self.normal_sales_open_utc)!=opening:
+            # A weekday rule is only an ordinary sales estimate. If it is
+            # unavailable, keep the unknown value explicit and inspect the
+            # actual official publication, never fabricate a sales clock.
+            if opening is None:
+                if self.normal_sales_open_utc is not None:
+                    raise ValueError("sales_time_not_independently_validated")
+            elif self.normal_sales_open_utc is None or aware_utc(self.normal_sales_open_utc)!=opening:
                 raise ValueError("sales_time_not_independently_validated")
             for channel,url in (("PC",self.pc_racecard_url),("SP",self.sp_racecard_url)):
                 # A single verified PC link can be used for PC-only work;
@@ -429,7 +435,10 @@ def capture(out,*,channel,verified_start_utc,active_runners,now_utc=None,opener=
         "request_receipts":[],"pre_race_prices_accepted":False,
         "prediction_ready":False,"training_ready":False}
     if channel not in ("PC","SP"):raise SourceChainError("invalid_channel")
-    if now<aware_utc(spec.normal_sales_open_utc):
+    result["ordinary_sales_open_utc"]=spec.normal_sales_open_utc
+    result["ordinary_sales_clock_known"]=spec.normal_sales_open_utc is not None
+    result["publication_requires_original_validation"]=True
+    if spec.normal_sales_open_utc is not None and now<aware_utc(spec.normal_sales_open_utc):
         result["state"]="WAIT_FOR_OFFICIAL_SALES"
         persist_receipt_once(folder,"receipt.json",result)
         return result

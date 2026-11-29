@@ -31,7 +31,7 @@ def _html_race_identity(raw,day,venue,race):
     # race number into h2.subTitle and h3.titleBox. Reuse the independently
     # proved structural parser only for this observed racecard layout.
     # A failed split-header proof must never fall through to footer text.
-    if (day=="20261129" and soup.select_one("h2.subTitle") is not None
+    if (soup.select_one("h2.subTitle") is not None
             and soup.select_one("h3.titleBox") is not None
             and any("出馬表" in h.get_text(" ",strip=True) for h in soup.select("h1"))):
         if venue!="京都":return False
@@ -54,16 +54,13 @@ def audit_source_originals(menu_raw,market_raw,market_urls,*,race_key,
     if not _html_race_identity(menu_raw,race_day,venue,race_number):
         raise SourceChainError("menu_race_identity_not_proven")
     official_host="sp.jra.jp" if channel=="SP" else "jra.jp"
-    if race_day in ("20261128","20261129"):
-        # ObservedRaceSpec and transport already allow both canonical hosts
-        # per channel. Select the host of the two immutable response URLs,
-        # not a hard-coded different mobile host.
-        approved=("jra.jp","www.jra.go.jp") if channel=="PC" else ("sp.jra.jp","app.jra.jp")
-        if all(isinstance(market_urls.get(m),str) for m in ("quinella","bracket_quinella")):
-            hosts={urlsplit(market_urls[m]).hostname for m in ("quinella","bracket_quinella")}
-            if len(hosts)!=1 or not hosts.issubset(approved):
-                raise SourceChainError("market_response_channel_host_conflict")
-            official_host=next(iter(hosts))
+    # The observed channel/origin contract is invariant across meeting days.
+    approved=("jra.jp","www.jra.go.jp") if channel=="PC" else ("sp.jra.jp","app.jra.jp")
+    if all(isinstance(market_urls.get(m),str) for m in ("quinella","bracket_quinella")):
+        hosts={urlsplit(market_urls[m]).hostname for m in ("quinella","bracket_quinella")}
+        if len(hosts)!=1 or not hosts.issubset(approved):
+            raise SourceChainError("market_response_channel_host_conflict")
+        official_host=next(iter(hosts))
     links=find_market_links(menu_raw,expected_race_day=race_day,
                             expected_race_number=race_number,expected_host=official_host)
     if len(active_runners)<2 or len({n for n,f in active_runners})!=len(active_runners):
@@ -88,7 +85,7 @@ def audit_source_originals(menu_raw,market_raw,market_urls,*,race_key,
         raw=market_raw.get(market);url=market_urls.get(market)
         if not isinstance(raw,bytes) or not isinstance(url,str):
             raise SourceChainError("both_market_originals_required")
-        if race_day in ("20261128","20261129") and url!=links["markets"][market]["official_post_url"]:
+        if url!=links["markets"][market]["official_post_url"]:
             raise SourceChainError("market_response_link_origin_conflict")
         if not _html_race_identity(raw,race_day,venue,race_number):
             raise SourceChainError("market_race_identity_not_proven")

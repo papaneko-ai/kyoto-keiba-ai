@@ -40,6 +40,19 @@ class Tests(unittest.TestCase):
             root=Path(tmp)/"source";build(root,missing=True)
             out=records_from_g03(root,day=DAY)
             self.assertTrue(all(x is None for x in out.values()))
+    def test_tuesday_meeting_keeps_source_navigation_when_ordinary_sales_unknown(self):
+        day="20270105"
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)/"source";build(root)
+            file=root/"g03_receipt.json";doc=json.loads(file.read_text())
+            doc["day"]=day
+            row=doc["races"]["11"]
+            row["source_url"]=f"https://www.jra.go.jp/JRADB/accessD.html?CNAME=pw01dde01082027010111{day}/AA"
+            row["captured_at_utc"]="2027-01-05T00:10:00Z"
+            file.write_text(json.dumps(doc))
+            records=records_from_g03(root,day=day)
+            self.assertIsNone(records[11]["race_spec"].normal_sales_open_utc)
+            self.assertEqual(records[11]["verified_start_utc"],"2027-01-05T06:45:00+00:00")
     def test_wrong_day_refused(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)/"source";build(root)

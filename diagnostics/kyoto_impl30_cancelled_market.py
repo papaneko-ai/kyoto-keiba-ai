@@ -41,7 +41,7 @@ def parse_current_market(raw,market,registered,*,racecard=None,racecard_utc=None
                     elif n.isascii() and n.isdigit():
                         cancelled.add(int(n))
                     else: raise OddsMatrixError('cancelled_row_number_invalid')
-        elif day=="20261129":
+        elif isinstance(day,str) and len(day)==8 and day.isascii() and day.isdigit():
             # Actual mobile cancellation cell is td.uban.keshi with a status
             # instead of the horse number. Require the independent registered
             # roster and strict row count/position, not an assumed missing pair.

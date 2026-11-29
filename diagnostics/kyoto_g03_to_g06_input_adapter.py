@@ -38,8 +38,8 @@ def records_from_g03(original_root,*,day,skip_invalid_races=False,rejections=Non
     if not isinstance(sources,dict):
         raise SourceChainError("g03_races_missing")
     opened=normal_sales_open(date.fromisoformat(day[:4]+"-"+day[4:6]+"-"+day[6:]))
-    if opened is None:
-        raise SourceChainError("g03_sales_open_not_verified")
+    # Unknown ordinary sale time is not a racecard/market navigation veto.
+    # The capturer checks the observed official publication and each original.
     output={}
     for race in range(1,13):
         item=sources.get(str(race))
@@ -78,7 +78,7 @@ def records_from_g03(original_root,*,day,skip_invalid_races=False,rejections=Non
             if any(type(f) is not int or not 1<=f<=8 for _,f in active) or any(not isinstance(n,str) or not n for _,_,n in named):
                 raise SourceChainError("g03_roster_not_named")
             spec=ObservedRaceSpec(day,race,f"{day[:4]}-{day[4:6]}-{day[6:]}_KYOTO_{race}R",
-                "京都",item["source_url"],"",opened.isoformat())
+                "京都",item["source_url"],"",opened.isoformat() if opened is not None else None)
             spec.validate(require_channels=("PC",))
             output[race]={"race_spec":spec,"verified_start_utc":start.isoformat(),
                 "active_runners":active,"expected_named_runners":named,

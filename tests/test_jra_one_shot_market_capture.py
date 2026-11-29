@@ -161,6 +161,29 @@ class FutureRaceCaptureTests(unittest.TestCase):
   with self.assertRaises(SourceChainError):
    self.spec(race_day="20261114",race_id="2026-11-14_KYOTO_11R").validate()
 
+ def test_exceptional_tuesday_sale_clock_unknown_is_not_capture_veto(self):
+  day="20270105";url="https://jra.jp/JRADB/accessD.html?CNAME=pw01dde01082027010111"+day+"%2F13"
+  obj=self.spec(race_day=day,race_id="2027-01-05_KYOTO_11R",normal_sales_open_utc=None,pc_racecard_url=url,sp_racecard_url="")
+  self.assertIs(obj.validate(require_channels=("PC",)),obj)
+  from dataclasses import replace
+  with self.assertRaises(SourceChainError):replace(obj,normal_sales_open_utc="2027-01-04T10:00:00Z").validate(require_channels=("PC",))
+  # Unknown ordinary clock does not permit unapproved HTTP.
+  with tempfile.TemporaryDirectory() as d:
+   r=capture(d,channel="PC",verified_start_utc="2027-01-05T06:45:00Z",active_runners=((1,1),(2,2)),
+             now_utc="2027-01-05T00:00:00Z",race_spec=obj)
+   self.assertEqual(r["state"],"LIVE_HTTP_NOT_AUTHORIZED")
+   self.assertFalse(r["ordinary_sales_clock_known"])
+  # An observed official card and an explicitly unpublished menu can be
+  # preserved without asserting any prestart odds.
+  raw=html(LINK).replace(b"20261107",day.encode()).replace(b"20261114",day.encode())
+  stub=StubOpener([(raw,url),(html("今週のオッズは未発表です"),"https://jra.jp/JRADB/accessO.html")])
+  with tempfile.TemporaryDirectory() as d:
+   r=capture(d,channel="PC",verified_start_utc="2027-01-05T06:45:00Z",active_runners=((1,1),(2,2)),
+             now_utc="2027-01-05T00:00:00Z",race_spec=obj,opener=stub)
+   self.assertEqual(r["state"],"OFFICIAL_NOT_PUBLISHED")
+   self.assertEqual(len(stub.requests),2)
+   self.assertFalse(r["pre_race_prices_accepted"])
+   self.assertFalse(r["prediction_ready"])
  def test_valid_future_day_blocks_http_without_authorization(self):
   with tempfile.TemporaryDirectory() as d:
    r=capture(d,channel="PC",verified_start_utc="2026-11-14T06:45:00Z",
