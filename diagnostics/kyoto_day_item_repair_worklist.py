@@ -195,13 +195,16 @@ def build(report):
             if key in seen:raise ValueError("missing_and_verified_overlap")
             seen.add(key)
             verified.append({"race":race,"family":f,**({"horse":str(h)} if h is not None else {}),
-                             "proof":{k:b[k] for k in ("run_id","sha256","utc","value_digest","source_proofs","record_count","source_race","source_channel","source_card_sha256","source_start_utc","source_binding","source_scope","venue","day","target_start_utc","observation_age_seconds","publication_time_independently_verified","race_time_value_verified","observation_scope","acquisition","applicability","interpretation") if k in b}})
+                             "proof":{k:b[k] for k in ("run_id","sha256","utc","value_digest","source_proofs","record_count","source_race","source_channel","source_card_sha256","source_start_utc","source_binding","source_scope","venue","day","target_start_utc","measurement_utc","artifact_id","archive_sha256","source_kind","observation_age_seconds","publication_time_independently_verified","race_time_value_verified","observation_scope","acquisition","applicability","interpretation") if k in b}})
     cushion=report.get("independent_cushion_day_replay",{})
+    cushion=cushion if isinstance(cushion,dict) else {}
     cr=cushion.get("races",{})
     if (cushion.get("day")==day and cushion.get("schema")=="kyoto_impl36_cushion_day.v1" and
-        set(cr)=={str(n) for n in range(1,13)} and cushion.get("full_data_acquisition_certified") is False):
+        isinstance(cr,dict) and cushion.get("full_data_acquisition_certified") is False):
         for n in range(1,13):
-            v=cr[str(n)]
+            v=cr.get(str(n))
+            if not isinstance(v,dict):
+                add(n,"cushion",None,"REPLAY_UNAVAILABLE");continue
             if v.get("state")=="SOURCE_VERIFIED_PRESTART":
                 verified.append({"race":n,"family":"cushion","proof":{k:v[k] for k in ("run_id","sha256","utc","start_utc") if k in v}})
             else:add(n,"cushion",None,"DAY_UNION_CELL_UNESTABLISHED")
