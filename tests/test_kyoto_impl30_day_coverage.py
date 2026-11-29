@@ -132,6 +132,35 @@ class ActualOriginalTests(unittest.TestCase):
         self.assertEqual(result["totals"]["bracket_quinella"],0)
         self.assertTrue(all(not e["pair_certified"] for e in evidence))
 
+    def test_same_run_partial_pc_sp_union_and_preserve_older_complete_pair(self):
+        slot=extract_slot(self.root,DAY,101)
+        row=slot["races"]["1"]
+        q={**proof("a"*64,STAMP,"Q"),"cancelled_horses":[],"channel":"PC"}
+        b={**proof("b"*64,LATER,"B"),"cancelled_horses":[],"channel":"SP"}
+        row["markets"]={"quinella":q};row["paired_same_slot"]=False
+        mobile={"day":DAY,"run_id":"101","races":{"1":{**{k:row[k] for k in ("roster_digest","named_roster_digest","start_utc")},"markets":{"bracket_quinella":b},"paired_same_slot":False}}}
+        result=combine(DAY,[slot],sp_slots=[mobile])
+        r=result["races"]["1"]
+        self.assertTrue(r["paired_same_slot"])
+        self.assertEqual(result["totals"]["paired_same_slot_races"],1)
+        pair=r["same_slot_market_pairs"][0]
+        self.assertTrue(pair["mixed_channel"]);self.assertEqual(pair["capture_span_seconds"],240)
+        self.assertFalse(pair["simultaneous_snapshot_asserted"]);self.assertFalse(pair["prediction_ready"])
+        newer=copy.deepcopy(slot);newer["run_id"]="102"
+        newer["races"]["1"]["markets"]={"quinella":{**proof("c"*64,LATER,"new"),"channel":"PC","cancelled_horses":[]}}
+        r=combine(DAY,[slot,newer],sp_slots=[mobile])["races"]["1"]
+        self.assertFalse(r["paired_same_slot"])
+        self.assertEqual(r["markets"]["quinella"]["run_id"],"102")
+        self.assertEqual(r["same_slot_market_pairs"],[pair])
+        wrong=copy.deepcopy(mobile);wrong["races"]["1"]["markets"]["bracket_quinella"]["cancelled_horses"]=[2]
+        r=combine(DAY,[slot],sp_slots=[wrong])["races"]["1"]
+        self.assertFalse(r["paired_same_slot"]);self.assertNotIn("same_slot_market_pairs",r)
+        other=copy.deepcopy(mobile);other["run_id"]="102"
+        self.assertFalse(combine(DAY,[slot],sp_slots=[other])["races"]["1"]["paired_same_slot"])
+        other=copy.deepcopy(mobile);other["races"]["1"]["markets"]["bracket_quinella"]["value_digest"]="f"*64
+        r=combine(DAY,[slot],sp_slots=[mobile,other])["races"]["1"]
+        self.assertFalse(r["paired_same_slot"]);self.assertNotIn("same_slot_market_pairs",r)
+
     def test_roster_conflict_retains_race_bound_track_without_merging_horses(self):
         a=extract_slot(self.root,DAY,101)
         b=copy.deepcopy(a);b["run_id"]="102"

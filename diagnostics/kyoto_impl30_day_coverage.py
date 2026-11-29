@@ -216,6 +216,41 @@ def _retain_conflict_source(rid,x,day,origin):
 def _roster_signature(x):
     return (x["roster_digest"],x["named_roster_digest"],_utc(x["start_utc"]),tuple(sorted(x["horses"])))
 
+def same_slot_market_pairs(rows,day,cutoff):
+    """Both independently verified markets in one acquisition run, not one instant.
+    Retain earlier complete observations even when later independent quotes arrive.
+    Only exact-roster rows from the caller's accepted PC and SP union enter here.
+    """
+    by_run={}
+    for rid,row in rows:
+        for market in MARKETS:
+            p=row.get("markets",{}).get(market)
+            if not _valid_source_proof(p,day,cutoff):continue
+            cancelled=p.get("cancelled_horses")
+            if (not isinstance(cancelled,list) or any(type(n) is not int or not 1<=n<=18 for n in cancelled)
+                or len(set(cancelled))!=len(cancelled)):continue
+            by_run.setdefault(str(rid),{}).setdefault(market,[]).append(p)
+    result=[]
+    for rid,markets in sorted(by_run.items()):
+        selected={}
+        for market in MARKETS:
+            candidates=markets.get(market,[])
+            if not candidates:continue
+            stamp=max(_utc(p["utc"]) for p in candidates)
+            current=[p for p in candidates if _utc(p["utc"])==stamp]
+            if len({(p["value_digest"],tuple(sorted(p["cancelled_horses"]))) for p in current})!=1:continue
+            selected[market]=max(current,key=lambda p:(p["sha256"],str(p.get("channel","")),digest(p)))
+        if set(selected)!=set(MARKETS):continue
+        a,b=(selected[m] for m in MARKETS)
+        if sorted(a["cancelled_horses"])!=sorted(b["cancelled_horses"]):continue
+        channels={p.get("channel") for p in selected.values()}
+        result.append({"run_id":rid,"markets":selected,
+            "capture_times_utc":{m:_utc(p["utc"]).isoformat() for m,p in selected.items()},
+            "capture_span_seconds":abs((_utc(a["utc"])-_utc(b["utc"])).total_seconds()),
+            "mixed_channel":channels=={"PC","SP"},"simultaneous_snapshot_asserted":False,
+            "prediction_ready":False})
+    return result
+
 def combine(day,slots,*,sp_slots=()):
     """Union by exact roster, never sum slot totals; latest bound observations."""
     if not valid_meeting_day(day):raise ValueError("day_identity")
@@ -374,9 +409,19 @@ def combine(day,slots,*,sp_slots=()):
                 row[section][f]=result
                 totals[f]+=int(result["state"]=="SOURCE_VERIFIED")
                 if result["state"]!="SOURCE_VERIFIED":row["missing"].append(f"{f}:{result['state']}")
-        # Individual market coverage does not imply a coherent pair snapshot.
+        # Preserve same-run PC/SP complementary markets as their own evidence.
+        # Latest per-family observations remain independently selected. A later
+        # partial run cannot delete an earlier complete pair or turn it into a
+        # simultaneous snapshot.
+        pairs=same_slot_market_pairs(rows+mobile,day,cutoff)
+        if pairs:row["same_slot_market_pairs"]=pairs
         a,b=(row["markets"][m] for m in MARKETS)
-        row["paired_same_slot"]=a["state"]==b["state"]=="SOURCE_VERIFIED" and a["run_id"]==b["run_id"] and a["cancelled_horses"]==b["cancelled_horses"] and any(str(r)==a["run_id"] and x.get("paired_same_slot") is True for r,x in rows+mobile)
+        row["paired_same_slot"]=(a["state"]==b["state"]=="SOURCE_VERIFIED" and a["run_id"]==b["run_id"]
+            and any(pair["run_id"]==a["run_id"] and all(
+                pair["markets"][m]["sha256"]==row["markets"][m]["sha256"]
+                and _utc(pair["markets"][m]["utc"])==_utc(row["markets"][m]["utc"])
+                and pair["markets"][m]["value_digest"]==row["markets"][m]["value_digest"]
+                for m in MARKETS) for pair in pairs))
         totals["paired_same_slot_races"]+=int(row["paired_same_slot"])
         if not row["paired_same_slot"]:row["missing"].append("paired_market_same_slot")
         row["missing"]+=["official_result","official_payout"]

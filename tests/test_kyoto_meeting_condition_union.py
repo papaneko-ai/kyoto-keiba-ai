@@ -27,6 +27,14 @@ class Conditions(unittest.TestCase):
         bad=source(1,"cushion");bad["observation"]["source_sha256"]="invalid"
         out=combine(DAY,COV,[bad,source(2,"moisture")])
         self.assertEqual(len(out["errors"]),1);self.assertEqual(out["prestart_counts"]["turf_moisture_finish_pct"],2)
+    def test_condition_recovery_is_independent_of_roster_conflict(self):
+        c={"day":DAY,"races":{"1":{"state":"ROSTER_OR_START_CONFLICT","independent_track_cutoff_utc":"2027-01-04T01:00:00Z"},"2":{"state":"UNKNOWN"}}}
+        out=combine(DAY,c,[source(1,"moisture"),source(2,"cushion",when="2027-01-04T02:00:00Z")])
+        self.assertEqual(out["prestart_counts"]["turf_moisture_finish_pct"],1)
+        self.assertEqual(out["prestart_counts"]["cushion_value"],0)
+        self.assertEqual(out["races"]["1"]["unresolved_fields"]["cushion_value"],"NO_AUTHENTICATED_PRESTART_CAPTURE")
+        self.assertEqual(out["races"]["1"]["unresolved_fields"]["dirt_moisture_finish_pct"],"NO_OBSERVATION")
+        self.assertEqual(out["races"]["2"]["unresolved_fields"]["cushion_value"],"START_TIME_UNVERIFIED")
     def test_historical_only_stays_research(self):
         old=source(1,"moisture");old["source_kind"]="HISTORICAL_RESEARCH"
         out=combine(DAY,COV,[old])

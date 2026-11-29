@@ -65,17 +65,30 @@ def combine(day,coverage,sources):
     for n,r in coverage.get("races",{}).items():
         out={};per_race[str(n)]={"fields":out}
         try:
-            if coverage.get("day")!=day or r.get("state")!="ROSTER_VERIFIED":raise ValueError("start_not_verified")
-            cutoff=utc(r["start_utc"])
+            if coverage.get("day")!=day:raise ValueError("wrong_meeting")
+            if r.get("state")=="ROSTER_VERIFIED":cutoff=utc(r["start_utc"])
+            elif r.get("state")=="ROSTER_OR_START_CONFLICT" and r.get("independent_track_cutoff_utc"):
+                # Course-level observations do not depend on horse identity.
+                # Use only the earlier of all independently observed starts.
+                cutoff=utc(r["independent_track_cutoff_utc"])
+            else:raise ValueError("start_not_verified")
             if cutoff.astimezone(JST).strftime("%Y%m%d")!=day:raise ValueError("wrong_race_day")
-        except (ValueError,KeyError,TypeError,AttributeError):continue
+        except (ValueError,KeyError,TypeError,AttributeError):
+            per_race[str(n)]["unresolved_fields"]={f:"START_TIME_UNVERIFIED" for f in FAMILIES}
+            continue
+        unresolved={};per_race[str(n)]["unresolved_fields"]=unresolved
         for family in FAMILIES:
-            valid=[x for x in observations if x["family"]==family and x["source_kind"]=="AUTHENTICATED_CAPTURE" and utc(x["captured_at_utc"])<cutoff]
-            if not valid:continue
+            matching=[x for x in observations if x["family"]==family]
+            valid=[x for x in matching if x["source_kind"]=="AUTHENTICATED_CAPTURE" and utc(x["captured_at_utc"])<cutoff]
+            if not valid:
+                unresolved[family]=("NO_OBSERVATION" if not matching else
+                    "ONLY_HISTORICAL_RESEARCH" if not any(x["source_kind"]=="AUTHENTICATED_CAPTURE" for x in matching)
+                    else "NO_AUTHENTICATED_PRESTART_CAPTURE")
+                continue
             latest=max(x["measurement_utc"] for x in valid)
             candidates=[x for x in valid if x["measurement_utc"]==latest]
             if len({x["value"] for x in candidates})!=1:
-                out[family]={"state":"CONFLICT","proofs":candidates};continue
+                out[family]={"state":"CONFLICT","proofs":candidates};unresolved[family]="CONFLICTING_OBSERVATIONS";continue
             chosen=max(candidates,key=lambda x:(x["captured_at_utc"],int(x["run_id"]),x["source_sha256"]))
             out[family]={"state":"SOURCE_VERIFIED_PRESTART","proof":chosen}
             counts[family]+=1
