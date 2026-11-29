@@ -19,6 +19,7 @@ KINDS={"two-source-production-observer.yml":("pc","sp"),
        "workout-source.yml":("workout",),"cushion-source.yml":("cushion",)}
 READER_SHA="c289c5ec4e6ad322a7e08acf173da3352ed23dba"
 CUSHION_SHA="47cd7f9e881aa989b9f932373cfaf5278dea223a"
+ITEM_READER_SHA="40b2b89db9cb86b2ca940d45a4542ca6cc1eeeb5"
 SAFE_KEYS={"state","status","error","error_class","error_code","failure_class","failure_reason","reason","message",
            "sp_market_state","transport_stop_reason","racecard_error_class","track_error_class","http_status","observed_field_values",
            "results_meeting_state","payout_meeting_state","candidate_count","racecard_fetched",
@@ -104,6 +105,45 @@ def review_g05_originals(root,day,reader):
         return data
     except Exception:
         return {"replay_complete":False,"error_code":"G05_INDEPENDENT_REPLAY_UNAVAILABLE"}
+
+def review_item_originals(root,day,rid,reader):
+    # Separate reader: preserve the original decryption/G05/adaptive evidence
+    # path; failures in this new replay cannot invalidate authenticated originals.
+    try:
+        reader=Path(reader).resolve()
+        actual=subprocess.check_output(["git","rev-parse","HEAD"],cwd=reader,text=True,stderr=subprocess.DEVNULL,timeout=5).strip()
+        if actual!=ITEM_READER_SHA:raise ValueError("item_reader_revision_mismatch")
+        script=Path(__file__).with_name("kyoto_incident_item_replay.py").resolve()
+        env={"PATH":os.environ.get("PATH",""),"PYTHONPATH":str(reader),"PYTHONUTF8":"1","KYOTO_TARGET_DAY":day,
+             "KYOTO_WEEKEND_HTTP_APPROVED":"NO","KYOTO_POSTRACE_HTTP_APPROVED":"NO"}
+        raw=subprocess.check_output([sys.executable,str(script),str(Path(root).resolve()),day,str(rid)],cwd=reader,env=env,stderr=subprocess.DEVNULL,timeout=75)
+        if len(raw)>600000:raise ValueError("item_replay_output_too_large")
+        data=json.loads(raw)
+        if (data.get("schema")!="kyoto_incident_item_replay.v1" or data.get("day")!=day or data.get("run_id")!=rid or data.get("scope")!="ONE_AUTHENTICATED_PC_ARCHIVE_ONLY" or data.get("new_source_http_requests")!=0 or data.get("full_acquisition_certified") is not False or data.get("automatic_code_promotion") is not False):raise ValueError("item_replay_identity")
+        return {**data,"reader_sha":actual,"state":"INDEPENDENT_ITEM_REPLAY_COMPLETED"}
+    except Exception as exc:
+        return {"state":"INDEPENDENT_ITEM_REPLAY_UNAVAILABLE","reader_sha":ITEM_READER_SHA,"error_class":type(exc).__name__,"next_action":"REOPEN_EXACT_AUTHENTICATED_PC_ARCHIVE","full_acquisition_certified":False}
+
+def item_repair_worklist(report):
+    # Do not close legacy stage obligations on replay, or mistake one slot
+    # for the daily union. Link each unresolved cell to exact source evidence.
+    rows=[]
+    for lane,meta in sorted(report["lanes"].items()):
+        replay=meta.get("independent_item_replay")
+        if not replay:continue
+        origin={"run_id":report["source_run_id"],"source_head_sha":report["workflow_head_sha"],"lane":lane,"artifact_id":meta.get("artifact_id"),"day":meta.get("target_day"),"reader_sha":replay["reader_sha"]}
+        if replay.get("state")!="INDEPENDENT_ITEM_REPLAY_COMPLETED":
+            rows.append({**origin,"state":"REPLAY_UNAVAILABLE","next_action":"REOPEN_EXACT_AUTHENTICATED_PC_ARCHIVE","root_cause_proved":False})
+            continue
+        for c in replay["cells"]:
+            if c["state"]=="REPLAY_VERIFIED":continue
+            stage=c["stage"];action=REPAIR[stage]
+            identity={**origin,"race":c["race"],"family":c["family"],**({"horse":c["horse"]} if "horse" in c else {})}
+            rows.append({**identity,"item_id":"ITEM-"+digest(canonical(identity))[:24],"state":"SLOT_CELL_UNESTABLISHED_DAILY_UNION_REQUIRED","root_cause_proved":False,
+                         "diagnostic_action":action[0],"repair_direction":action[1],"required_regression":action[2],
+                         "next_action":"COMPARE_AUTHENTICATED_DAILY_UNION_THEN_REPLAY_MISSING_CELL",
+                         "closure_requires":["DAILY_UNION_GAP_CONFIRMED","EXACT_CAUSE_REPRODUCED","ISOLATED_FIX","NEGATIVE_CASE","DEPLOYMENT_CHECK","NEXT_ACTUAL_CAPTURE"]})
+    return rows
 
 def g05_gap_details(lane,receipt,review):
     targets=list(range(1,13)) if lane=="pc" else receipt.get("target_races")
@@ -598,7 +638,7 @@ def forensic_job_log(run_id,job_id,*,read_raw=None):
             if not 0<f.tell()<=LOG_LIMIT:raise ValueError("rendered_job_log_size")
             f.seek(0);return (f.read(LOG_LIMIT+1),"GH_RUN_VIEW_RENDERED")
 
-def diagnose_run(rid,reader,cushion_reader,postrace_reader=None,*,evidence_out=None):
+def diagnose_run(rid,reader,cushion_reader,postrace_reader=None,*,evidence_out=None,item_reader=None):
     run=gh(f"repos/{REPO}/actions/runs/{rid}")
     path,lanes,days=run_identity(run,rid)
     metadata={}
@@ -671,6 +711,8 @@ def diagnose_run(rid,reader,cushion_reader,postrace_reader=None,*,evidence_out=N
                     read_aes(cushion_reader if lane=="cushion" else reader,cipher,raw,day,rid,key)
                     field_review=review_g05_originals(raw,day,reader) if lane in ("pc","auxiliary") else None
                     meta.update(inspect_source(raw,day,lane,field_review=field_review))
+                    if lane=="pc" and day=="20261129" and item_reader is not None:
+                        meta["independent_item_replay"]=review_item_originals(raw,day,rid,item_reader)
                     if lane=="postrace" and postrace_reader is not None:
                         try:meta["postrace_navigation_replay"]=replay_postrace(raw,day,postrace_reader)
                         except Exception as exc:meta["postrace_navigation_replay_error"]=label(type(exc).__name__)
@@ -697,6 +739,7 @@ def diagnose_run(rid,reader,cushion_reader,postrace_reader=None,*,evidence_out=N
         result["lanes"][lane]=meta
     from diagnostics.kyoto_forensic_continuity import obligations
     result["open_repair_obligations"]=obligations(result)
+    result["item_repair_worklist"]=item_repair_worklist(result)
     return result
 def write_report(report,out):
     out=Path(out);out.mkdir(parents=True,exist_ok=True)
@@ -728,6 +771,9 @@ def write_report(report,out):
             lines.append(f"- 自動修復再検証: {r['stage']} / {r['state']} / 原本 {r.get('source_sha256','UNKNOWN')} / 規則 {r.get('rule_sha256','UNKNOWN')} / {r.get('error_code','')}")
         if "postrace_navigation_replay" in m:
             lines.append(f"- 夜間原本の自動修復候補: {len(m['postrace_navigation_replay'])} 件（実原本再解析・次回は新規ページで再照合、取得成功認定なし）")
+        if "independent_item_replay" in m:
+            q=m["independent_item_replay"]
+            lines.append(f"- PC項目別実原本再解析: {q['state']} / reader {q['reader_sha']} / counts {q.get('counts',{})} / 同一slotのみ、日次完全性・原因閉鎖は未認定")
         if m.get("postrace_navigation_replay_error"):
             lines.append("- 夜間原本の再解析失敗: "+m["postrace_navigation_replay_error"])
         if m.get("adaptive_repair_replay_error"):
@@ -747,6 +793,10 @@ def write_report(report,out):
         obligations=report["open_repair_obligations"]
         (out/"open_repair_obligations.json").write_bytes(canonical({"schema":"kyoto_open_repair_obligations.v1","source_run_id":rid,"rows":obligations})+b"\n")
         lines.append(f"- 未解決の修復項目: {len(obligations)} 件。原因未特定は保留・次回修復必須。詳細: open_repair_obligations.json")
+    if "item_repair_worklist" in report:
+        rows=report["item_repair_worklist"]
+        (out/"item_repair_worklist.json").write_bytes(canonical({"schema":"kyoto_incident_item_worklist.v1","source_run_id":rid,"rows":rows})+b"\n")
+        lines.append(f"- PC項目別補完候補: {len(rows)} 件（単一原本内の未立証、日次統合後に修復対象を絞る）。詳細: item_repair_worklist.json")
     if "metadata_recovery" in report:
         for field,row in report["metadata_recovery"].items():
             lines.append(f"- {field} メタデータ自動復旧: complete={row['complete']} / {row['attempts']}")
@@ -760,10 +810,10 @@ def write_report(report,out):
             lines.append(f"  - job {log['job_id']}: {log['state']} / {log.get('sha256','UNAVAILABLE')}")
     (out/"summary.md").write_text("\n".join(lines)+"\n",encoding="utf-8")
 def main():
-    p=argparse.ArgumentParser();p.add_argument("--run-id",type=int,required=True);p.add_argument("--reader",required=True);p.add_argument("--cushion-reader",required=True);p.add_argument("--postrace-reader");p.add_argument("--out",required=True);a=p.parse_args()
+    p=argparse.ArgumentParser();p.add_argument("--run-id",type=int,required=True);p.add_argument("--reader",required=True);p.add_argument("--cushion-reader",required=True);p.add_argument("--postrace-reader");p.add_argument("--item-reader");p.add_argument("--out",required=True);a=p.parse_args()
     if a.run_id<=0 or os.environ.get("GITHUB_REPOSITORY")!=REPO:raise ValueError("repository_or_run_invalid")
     out=Path(a.out);out.mkdir(parents=True,exist_ok=True)
-    try:write_report(diagnose_run(a.run_id,a.reader,a.cushion_reader,a.postrace_reader,evidence_out=out),out)
+    try:write_report(diagnose_run(a.run_id,a.reader,a.cushion_reader,a.postrace_reader,evidence_out=out,item_reader=a.item_reader),out)
     except Exception as exc:
         (out/"diagnosis_failure.json").write_bytes(canonical({"schema":"kyoto_diagnosis_failure.v1","source_run_id":a.run_id,"state":"DIAGNOSIS_INCOMPLETE_REPAIR_REQUIRED","error_class":type(exc).__name__,"next_action":"REOPEN_EXACT_SOURCE_RUN_AND_JOB_LOGS","root_cause_proved":False})+b"\n")
         raise SystemExit("DIAGNOSIS_INCOMPLETE:"+type(exc).__name__) from None

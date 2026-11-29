@@ -496,3 +496,52 @@ class IncidentMetadataRepairTests(unittest.TestCase):
    z.assert_called_once_with(123)
    self.assertEqual(r["run_log_zip_recovery"]["state"],"RUN_LOG_ZIP_RECOVERED_NOT_JOB_ATTRIBUTED")
    self.assertEqual(r["forensic_evidence"]["state"],"FORENSIC_CAPSULE_UNAVAILABLE")
+
+
+class ItemReplayTests(unittest.TestCase):
+ def slot(self):
+  def p(utc="2026-11-29T02:00:00+00:00"):
+   return {"sha256":"a"*64,"value_digest":"b"*64,"utc":utc}
+  return {"day":"20261129","run_id":"42","races":{"1":{"start_utc":"2026-11-29T03:00:00+00:00","racecard":p(),
+      "horses":{"1":{"profile":p()},"2":{"prior_form":p()}},
+      "markets":{"quinella":p(),"bracket_quinella":p("2026-11-29T03:01:00+00:00")},"paired_same_slot":True}}}
+ def test_independent_fields_no_cascade_and_no_stale_credit(self):
+  from diagnostics.kyoto_incident_item_replay import summarize_slot
+  result=summarize_slot(self.slot(),"20261129",42)
+  self.assertEqual(result["counts"]["racecard"]["verified"],1)
+  self.assertEqual(result["counts"]["profile"],{"verified":1,"known_expected":2,"unknown_denominator_races":11})
+  self.assertEqual(result["counts"]["prior_form"]["verified"],1)
+  self.assertEqual(result["counts"]["quinella"]["verified"],1)
+  self.assertEqual(result["counts"]["bracket_quinella"]["verified"],0)
+  self.assertEqual(result["paired_market_races"],[])
+  self.assertFalse(result["full_acquisition_certified"])
+  self.assertEqual(result,summarize_slot(self.slot(),"20261129",42))
+ def test_bad_roster_isolated_from_normal_race_and_unknown_denominator(self):
+  from diagnostics.kyoto_incident_item_replay import summarize_slot
+  slot=self.slot()
+  slot["races"]["2"]={**slot["races"]["1"],"horses":{"1":{}}}
+  r=summarize_slot(slot,"20261129",42)
+  self.assertEqual(r["counts"]["profile"]["verified"],1)
+  self.assertIn(2,r["unknown_roster_races"])
+  self.assertFalse(any(c["race"]==2 and "horse" in c for c in r["cells"]))
+  with self.assertRaises(ValueError):summarize_slot(slot,"20261129",43)
+ def test_worklist_is_source_bound_not_daily_failure(self):
+  from diagnostics.kyoto_incident_item_replay import summarize_slot
+  from diagnostics.kyoto_incident_recovery import item_repair_worklist,ITEM_READER_SHA
+  q={**summarize_slot(self.slot(),"20261129",42),"state":"INDEPENDENT_ITEM_REPLAY_COMPLETED","reader_sha":ITEM_READER_SHA}
+  report={"source_run_id":42,"workflow_head_sha":"c"*40,"lanes":{"pc":{"artifact_id":7,"target_day":"20261129","independent_item_replay":q}}}
+  rows=item_repair_worklist(report)
+  self.assertEqual(len(rows),len({r["item_id"] for r in rows}))
+  self.assertTrue(all(r["artifact_id"]==7 and r["run_id"]==42 and not r["root_cause_proved"] for r in rows))
+  self.assertTrue(all(r["state"]=="SLOT_CELL_UNESTABLISHED_DAILY_UNION_REQUIRED" for r in rows))
+  self.assertFalse(any(r["race"]==1 and r["family"]=="quinella" for r in rows))
+  self.assertTrue(any(r["race"]==1 and r["family"]=="bracket_quinella" for r in rows))
+  self.assertEqual(rows,item_repair_worklist(report))
+ def test_reader_mismatch_does_not_destroy_original_evidence(self):
+  from unittest.mock import patch
+  from diagnostics.kyoto_incident_recovery import review_item_originals
+  with patch("diagnostics.kyoto_incident_recovery.subprocess.check_output",return_value="c"*40) as call:
+   r=review_item_originals(".","20261129",42,".")
+  self.assertEqual(call.call_count,1)
+  self.assertEqual(r["state"],"INDEPENDENT_ITEM_REPLAY_UNAVAILABLE")
+  self.assertFalse(r["full_acquisition_certified"])
