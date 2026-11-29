@@ -1,4 +1,4 @@
-name: Impl43 1112 actual PC/SP odds phase label audit
+name: Impl43 1112 actual PC/SP odds phase repair proof
 on:
   push:
     branches: ['proof/impl43-1112-market-failure-20261129']
@@ -24,7 +24,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: 562c7b3bfc7ccba6fefb8c25f0821149b8314c6c
+          ref: 4393a29b40fc405645b60813ea310200208f9f93
           path: collector
           persist-credentials: false
       - uses: actions/setup-python@v5
@@ -48,6 +48,6 @@ jobs:
               read_aes('trusted-reader',cipher,root/'raw','20261129',rid,os.environ['ARCHIVE_KEY'])
               print('AUTHENTICATED',lane,rid,aid)
           PY
-      - name: Inspect exact stopped step and actual response structure
+      - name: Verify candidate against authenticated production menus
         working-directory: collector
         run: env -u ARCHIVE_KEY -u GH_TOKEN python ../diagnostics/impl43_1112_market_failure.py
