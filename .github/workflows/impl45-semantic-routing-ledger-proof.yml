@@ -1,0 +1,106 @@
+name: E45 verify unified repair routing against immutable actual-day ledger
+on:
+  push:
+    branches: ['proof/impl45-semantic-repair-routing-actual-ledger']
+    paths: ['.github/workflows/impl45-semantic-routing-ledger-proof.yml']
+permissions:
+  contents: read
+  actions: read
+  pull-requests: write
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    env:
+      GH_TOKEN: ${{ github.token }}
+      KYOTO_WEEKEND_HTTP_APPROVED: 'NO'
+      KYOTO_AUX_HTTP_APPROVED: 'NO'
+      KYOTO_POSTRACE_HTTP_APPROVED: 'NO'
+      KYOTO_CUSHION_HTTP_APPROVED: 'NO'
+      KYOTO_MOISTURE_HTTP_APPROVED: 'NO'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: '98f59d330a29d39369f322b052d6660e5e6d8eb0'
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11.18'
+      - name: Verify actual-day authenticated ledger and repaired routing
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '98f59d330a29d39369f322b052d6660e5e6d8eb0'
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15299924304" > source-metadata.json
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15299924304/zip" > source-ledger.zip
+          mkdir proof
+          python - <<'PY'
+          import copy,hashlib,json,zipfile
+          from pathlib import Path
+          from diagnostics.kyoto_day_item_repair_worklist import build,compare_slot
+          from diagnostics.kyoto_semantic_data import summarize
+          source=Path('source-ledger.zip').read_bytes()
+          metadata=json.loads(Path('source-metadata.json').read_text())
+          assert metadata['id']==15299924304 and metadata['workflow_run']['id']==46236786923
+          assert metadata['workflow_run']['head_sha']=='ed5231fe25d979be319b1f1ac2a80c3c30f8d328'
+          assert metadata['expired'] is False and metadata['size_in_bytes']==len(source)
+          assert metadata['digest']=='sha256:1fc682f13a72aa87c8a690d2feda80bd970b7c69050762d6d9dd3ca9b2baaed3'
+          assert hashlib.sha256(source).hexdigest()==metadata['digest'][7:]
+          with zipfile.ZipFile('source-ledger.zip') as z:
+              def read(name):
+                  matches=[n for n in z.namelist() if Path(n).name==name and not n.endswith('/')]
+                  assert len(matches)==1,(name,matches)
+                  return json.loads(z.read(matches[0]))
+              report=read('review.json')
+              before=read('day_item_repair_worklist.json')
+          assert report['day']=='20261129' and not report.get('coverage_replay_error')
+          assert report['coverage']['counts']['body_weight_change_kg']=={'expected':150,'verified':123,'unknown_denominator_races':0}
+          assert len(report['semantic_weight_replay']['first_start_rows'])==27
+          assert report['cancellation_review']['schema']=='kyoto_independent_cancellation_review.v1'
+          c=copy.deepcopy(report)
+          counts=copy.deepcopy(c['coverage']['counts'])
+          for row in c['coverage']['races']:
+              for item in row.get('weight_not_applicable',[]):
+                  # Reuse exact proof already authenticated in the source report;
+                  # same evidence binding as the new production coverage adapter.
+                  item['evidence']=copy.deepcopy(c['cancellation_review']['races'][str(row['race'])])
+          got=build(c)
+          assert got==build(c)
+          assert c['coverage']['counts']==counts==got['coverage_counts']
+          assert got['verified_bound_cells']==before['verified_bound_cells']
+          assert not got['rejected_applicability_rows'],got['rejected_applicability_rows']
+          assert len(got['semantic_not_applicable_rows'])==27
+          assert len(got['weight_not_applicable_rows'])==2
+          assert len({(x['race'],x['horse']) for x in got['weight_not_applicable_rows']})==1
+          assert all(x['numeric_credit'] is False and x['value'] is None for x in got['applicability_rows'])
+          assert all(not any(x['family']==f for x in got['repair_rows']) for f in ('body_weight_kg','body_weight_change_kg'))
+          assert all(any(x['lane']=='auxiliary' for x in got['route_evidence'][f]) for f in ('quinella','bracket_quinella','paired_market_same_slot'))
+          sem=summarize(c['coverage'])['families']['body_weight_change_kg']
+          assert sem=={'fixed_observed_inventory':151,'verified_value_count':123,'not_applicable_verified':28,'applicable_inventory':123,'resolved_count':151,'unresolved_known_inventory':0,'unknown_denominator_races':0},sem
+          cells=[{'race':x['race'],'family':x['family'],**({'horse':x['horse']} if 'horse' in x else {}),'state':'NOT_INDEPENDENTLY_ESTABLISHED_IN_THIS_ARCHIVE'} for x in got['applicability_rows']]
+          slot={'day':'20261129','schema':'kyoto_incident_item_replay.v1','run_id':46236786923,'cells':cells}
+          comparison=compare_slot(got,slot)
+          assert comparison['remaining']==0 and comparison['not_applicable']==len(cells)
+          bad=copy.deepcopy(c)
+          row=next(x for x in bad['coverage']['races'] if x.get('weight_not_applicable'))
+          row['weight_not_applicable'][0]['evidence']['sha256']='0'*64
+          failed=build(bad)
+          assert len(failed['rejected_applicability_rows'])==1
+          assert failed['verified_bound_cells']==got['verified_bound_cells']
+          assert compare_slot(failed,slot)['remaining']==1
+          summary={'candidate':'98f59d330a29d39369f322b052d6660e5e6d8eb0','source_artifact':15299924304,'source_sha256':metadata['digest'],'actual_day':'20261129','verified_weight_change':123,'first_start':27,'cancelled_runner':1,'resolved_applicability_cells':len(cells),'numeric_credit_added':0,'new_source_http_requests':0,'local_negative_test':True,'idempotent':True,'fixed_risks_closed':0,'scope':'authenticated prior actual-day ledger; no new original source acquisition'}
+          Path('proof/summary.json').write_text(json.dumps(summary,sort_keys=True)+'\n')
+          print('ROUTING_LEDGER_PROOF',json.dumps(summary,sort_keys=True))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: impl45-semantic-routing-ledger-proof
+          path: proof/
+          if-no-files-found: error
+          retention-days: 90
+      - name: Publish exact run reference on candidate PR
+        if: always()
+        env:
+          RESULT: ${{ job.status }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/issues/213/comments" -f body="E45 archived actual-day ledger routing verification (candidate 98f59d330a29d39369f322b052d6660e5e6d8eb0): $RESULT. Run: https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID . Source artifact 15299924304, no new JRA HTTP, no production write or automatic merge."
