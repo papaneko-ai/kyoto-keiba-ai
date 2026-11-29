@@ -198,7 +198,7 @@ class AuxGap(unittest.TestCase):
                 return {"verified_dual_market_races":0}
             with patch("diagnostics.kyoto_impl39_aux_gap_recovery.extract_slot",return_value={"races":{"1":{}}}),patch("diagnostics.kyoto_impl39_aux_gap_recovery.records_from_g03",return_value=records),patch("diagnostics.kyoto_impl39_aux_gap_recovery.missing_records",return_value=records),patch("diagnostics.kyoto_impl39_aux_gap_recovery.bind_observed_sp",return_value=records),patch("diagnostics.kyoto_impl39_aux_gap_recovery.plan_profile_reserve",return_value={}),patch("diagnostics.kyoto_impl39_aux_gap_recovery.market_primary_plan",return_value={}),patch("diagnostics.kyoto_g06_all12_capture.run_twelve",side_effect=capture),patch("diagnostics.kyoto_g06_nested_bundle.bundle_g06",side_effect=BundleError("fixture")),patch("diagnostics.kyoto_g04_all_horse_profiles.capture",return_value={"profile_verified_count":2,"profile_reused_count":1}) as profile:
                 got=repair(root,day="20261129",prior={"slots":[],"errors":[],"profiles":{}},transport=t,clock=lambda:STAMP)
-            self.assertTrue(got["profiles_attempted"]);profile.assert_called_once()
+            self.assertTrue(got["profiles_attempted"],got);profile.assert_called_once()
             self.assertEqual(got["profiles_verified"],2)
             self.assertEqual(got["market_bundle_error_class"],"BundleError")
             self.assertTrue((root/"g06_unsealed"/"raw_retained.html").exists())
