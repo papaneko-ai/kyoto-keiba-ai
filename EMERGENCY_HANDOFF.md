@@ -795,3 +795,9 @@
 - exact collector 180ab4242d14b36b16c15981e67c3eef3188f02f、tree b66db725a4f669712f828a2bd8147724732ff51c。preflight46218212393/job141206990804 SUCCESS、artifact15292837545 SHA256 b7568dca0762bb6788ab20a222163c3e6c49cee4bdfaf82663d794cbb5206c16。異常探索ページ隔離・任意SP計画失敗・独立正常slot保存・最新市場補完証拠の追加試験合格。全異常原本・通信拒否・真正性の反例も維持。既存実原本proof46215972379は不変の市場解析器の根拠として再利用、新4経路の実原本実証とは区別。
 - 本番配備PR #198 exact HEAD311e55ae0c2a79797508d2946a456631d9fa536e、tree86e928a498302f6ba86fc653343d8bb71edb7e21、base0f2f5d38ca020f7a2b7942abb2860515ce9f08a0。配備6ファイルのみ、3workflowの差分が日曜pinと注記だけであることを独立GET比較済み。CI実行中、ユーザーが明示的に本番反映指示済み。現時点main変更なし。
 - 次の残存コード確認: extract_slot()の馬プロフィール保存がparse_horse_historyの成功に従属、SP assess()のPCロスター競合時全R内SP再解析停止とSP単独track未解析、combine()のロスター競合時R内正常独立項目維持は未修正。11:57実取得run46218138450は旧#197 pinで開始済み、干渉なし。次回再開時に実原本結果、#198合格・mergeとmain独立照合を確認。全装置改修完了ではない。
+
+
+## 138. E43-NOCASCADE-04 PR #198 本番反映・独立照合完了（2026-11-29）
+- 配備PR #198 HEAD311e55ae0c2a79797508d2946a456631d9fa536e、CI6/6 SUCCESS：46218322358、46218322377、46218322374、46218322420、46218322346、46218322332。合格後、merge済みであることを独立GETで確認。main 7a880b385ffab8ac3437d41f02a43b1f5db9e381、tree86e928a498302f6ba86fc653343d8bb71edb7e21、候補tree完全一致、parents0f2f5d38ca020f7a2b7942abb2860515ce9f08a0/311e55ae0c2a79797508d2946a456631d9fa536e。
+- 新日曜collector180ab4242d14b36b16c15981e67c3eef3188f02f。observer・aux・handoff・selectorの実main pin照合、前mainとの6ファイル差分確認。3workflowの変更はexact pin＋注記のみ。固定予約・通信・Secrets/Turso参照・独立夜間readerを変更していない。Secrets/Turso実環境値の再取得はしていない。
+- 今回の成果は4経路の異常隔離・補完維持。実取得全件成功、全装置改革、25リスク解消認定ではない。次の残存: プロフィールと過去成績解析の分離、SP単独/PC競合時の保存と認定分離、ロスター矛盾時の独立項目維持、夜間reader整合、自己修正の実際の復旧ループ、11:57実原本結果。§135/H01〜H05/Q01〜Q06の優先順位不変。
