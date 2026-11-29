@@ -28,7 +28,7 @@ def choose(day,baseline,override,verified):
 # artifact 15259225874 is bound to the same immutable head. Only when this
 # reviewed configuration is deployed does the second evidence path apply.
 # Previous deployed evidence is preserved in PR #172 and issue #141.
-DEPLOYED_RECEIPT={
+IMPL39_DEPLOYED_RECEIPT={
     "repo":"papaneko-ai/kyoto-keiba-ai",
     "day":"20261129",
     "baseline":"3f4b3d77357745ead05a9f78db34eb6ac2d78637",
@@ -39,6 +39,25 @@ DEPLOYED_RECEIPT={
     "artifact_sha256":"335d93c3aacee3e164613515cdb58effa1fcf9edc3b5a9591a1b81e0c8564aa9",
     "validation_pr":172,
     "validation_scope":"Impl39 B01 saved SP origins and B02 independent source roster exact isolated preflight; validation_pr is prior approved baseline",
+}
+
+# Nov29 actual emergency G06 recovery: candidate preflight and authenticated
+# original replay passed before this exact production pin was proposed.
+# Historic reader/source receipts stay immutable.
+DEPLOYED_RECEIPT={
+    "repo":IMPL39_DEPLOYED_RECEIPT["repo"],
+    "day":IMPL39_DEPLOYED_RECEIPT["day"],
+    "baseline":IMPL39_DEPLOYED_RECEIPT["baseline"],
+    "override":"401efc06319228ff3e1964cc9d593b9ff4df506e",
+    "parent_override":IMPL39_DEPLOYED_RECEIPT["override"],
+    "preflight_run":46212279186,
+    "preflight_job":141188421765,
+    "artifact_id":15290072781,
+    "artifact_sha256":"9d97095ba64358926ea90b45771b3fab6ac52afaab6f1890c2096d0da4236ed5",
+    "prior_validation_pr":172,
+    "original_replay_run":46212119164,
+    "original_replay_job":141187933333,
+    "validation_scope":"840 offline tests and actual authenticated PC10/10 SP12/12 race-specific action selection; wrong-race rejection22/22; no live odds certification or formal risk closure",
 }
 
 # Independently verified evening source and exact original replay.
@@ -100,7 +119,7 @@ POSTRACE_SP_INPUT_RECEIPT={
     "source":"5820e864abf04f754c5d9046337b9f0aca9aa017",
     "parent_runtime_source":POSTRACE_REFUND_RECEIPT["source"],
     "independent_reader_source":POSTRACE_REFUND_RECEIPT["source"],
-    "validated_sp_parser_source":DEPLOYED_RECEIPT["override"],
+    "validated_sp_parser_source":IMPL39_DEPLOYED_RECEIPT["override"],
     "targeted_proof_run":46169636071,
     "targeted_proof_job":141054892305,
     "verification_scope":"Authenticated synthetic SP prereace card through new producer entry, invalid key and blocked conflict rejection; no actual Sunday original or live acquisition certification",
