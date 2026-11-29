@@ -5,6 +5,10 @@ Preserve both source observations and original PC evidence. No source HTTP.
 """
 import copy,re
 from datetime import datetime,timedelta
+if __package__:
+    from .kyoto_semantic_data import commit_verified_cell
+else:
+    from kyoto_semantic_data import commit_verified_cell
 FIELDS=("body_weight_kg","body_weight_change_kg")
 def sha(s):return isinstance(s,str) and re.fullmatch("[a-f0-9]{64}",s) is not None
 def stamp(v):
@@ -17,7 +21,7 @@ def valid(v,day,cutoff):
 def apply_sp_weights(checked,source,slots,allowed,day):
     out=copy.deepcopy(checked);allowed=set(map(str,allowed))
     ledger={"schema":"kyoto_sp_weight_union.v1","day":day,"added_by_field":{f:0 for f in FIELDS},
-        "observations":[],"conflicts":[],"source_http_requests":0,"full_acquisition_certified":False}
+        "observations":[],"conflicts":[],"cell_errors":[],"source_http_requests":0,"full_acquisition_certified":False}
     for row in out.get("races",[]):
         k=str(row["race"]);base=source.get("races",{}).get(k,{})
         if base.get("state")!="ROSTER_VERIFIED":continue
@@ -68,11 +72,11 @@ def apply_sp_weights(checked,source,slots,allowed,day):
                 continue
             if pc_bound:continue
             missing=[m for m in row.get("missing",[]) if m.get("family")==f and m.get("horse")==h]
-            if len(missing)!=1 or out["counts"][f]["verified"]>=out["counts"][f]["expected"]:continue
+            if not missing:continue
             selected=same[-1]
-            row["missing"].remove(missing[0])
-            row.setdefault("bound_evidence",[]).append({"family":f,"horse":h,**selected})
-            out["counts"][f]["verified"]+=1;ledger["added_by_field"][f]+=1
+            outcome=commit_verified_cell(out,row,f,{"family":f,"horse":h,**selected},horse=h)
+            if outcome=="ADDED":ledger["added_by_field"][f]+=1
+            elif outcome!="ALREADY_PRESENT":ledger["cell_errors"].append({"race":int(k),"horse":h,"family":f,"reason":outcome})
         if row.get("state")=="GAPS" and not row["missing"]:row["state"]="ALL_REVIEWED_CELLS_PRESENT"
     out["all_reviewed_cells_present"]=bool(out.get("counts")) and not ledger["conflicts"] and all(t["expected"]==t["verified"] and not t["unknown_denominator_races"] for t in out["counts"].values())
     return out,ledger
