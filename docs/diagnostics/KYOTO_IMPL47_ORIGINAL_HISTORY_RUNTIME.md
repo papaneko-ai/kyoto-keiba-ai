@@ -1,0 +1,7 @@
+# E47 original history recovery production connection
+
+Main base b721a639280b612533c61ef87902ffb167025bf3. Collector 4d53092efb78c59f7d10450611311a73e8515146, derived from #220 collector 75be17c2fb9c689be0e67de2db62e26219a6348c. Reuse prior 43 passing tests at exact collector HEAD (run 46267328864, job 141360128415). No wholesale merge of the divergent research branch. The changes activate the existing tested meeting identity and shared paginated run-index recovery across PC profile reuse, independent auxiliary PC/SP recovery, postrace roster recovery, and auxiliary originals. Historic reader paths and their fixed pins are retained.
+
+Source and handoff workflow pins and the affected actual-archive integration proof are updated together. The proof uses already authenticated November 29 sample ciphertext, real run metadata, and a deliberately scoped index; it exercises the changed recovery readers without another JRA request. It does not represent a complete artifact inventory, live acquisition or a new full-day certification. New workflows, protected Secrets/Turso references and all historical workflows are otherwise unchanged.
+
+The previous 75be17c2 generic handoff policy signer and all future collector pin transitions need compatible evidence validation; historical adaptation remains separate and fallback acquisition is not blocked. Remaining work: actual provider timer connection, workout, cushion, moisture, final markets, postrace/settlement full-day handoff, policy persistence and application, DB/model integration and fixed 25 risk closure.

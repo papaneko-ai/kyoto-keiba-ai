@@ -12,7 +12,7 @@ from diagnostics.kyoto_meeting_handoff import gather
 from diagnostics.kyoto_impl30_nextday_adaptation import make,accept
 
 REPO=os.environ["GITHUB_REPOSITORY"];KEY=os.environ["ARCHIVE_KEY"];ROOT=Path(os.environ["GITHUB_WORKSPACE"])
-DAY="20261129";PIN="75be17c2fb9c689be0e67de2db62e26219a6348c"
+DAY="20261129";PIN="4d53092efb78c59f7d10450611311a73e8515146"
 PROOF_ID=15305015008
 PROOF_DIGEST="5bbbc0e6cb88036f3b746cd8240c937fbf64ff833c9675fd1dff086c544a61d0"
 def sha(b):return hashlib.sha256(b).hexdigest()
@@ -92,9 +92,40 @@ def actual():
     doc=make(report,repo=REPO,run_id=os.environ["GITHUB_RUN_ID"],collector_sha=PIN,key=KEY)
     mode=accept(doc,report,repo=REPO,run_id=os.environ["GITHUB_RUN_ID"],collector_sha=PIN,key=KEY)
     assert mode==doc["body"]["decision"]["mode"]
+    # Exercise the changed discovery and result roster readers using the same
+    # authenticated existing originals. The index is explicitly scoped to
+    # these actual run records, not a claim of complete repository history.
+    from diagnostics.kyoto_meeting_source_index import source_runs,legacy_observer,legacy_auxiliary,GENERIC
+    from diagnostics import kyoto_impl30_postrace_runtime as post
+    from diagnostics import kyoto_impl30_auxiliary_refresh as aux
+    actual_runs={int(a["workflow_run"]["id"]):json.loads(gh(f"actions/runs/{a['workflow_run']['id']}")) for a in items}
+    def scoped(path):
+        if "/actions/workflows/" in path and "/runs?" in path:
+            filename=path.split("/actions/workflows/",1)[1].split("/runs?",1)[0]
+            rows=[r for r in actual_runs.values() if r.get("path","").split("@",1)[0]==".github/workflows/"+filename]
+            return {"total_count":len(rows),"workflow_runs":rows}
+        if "/actions/runs/" in path and "/artifacts?" in path:
+            rid=int(path.split("/actions/runs/",1)[1].split("/",1)[0])
+            rows=[a for a in items if int(a["workflow_run"]["id"])==rid]
+            return {"total_count":len(rows),"artifacts":rows}
+        raise ValueError("unexpected_scoped_metadata_endpoint")
+    def scoped_download(rid,name,folder,repo):
+        assert repo==REPO
+        download(rid,name,folder)
+    index_errors=[]
+    pc=list(source_runs(DAY,REPO,scoped,"pc",index_errors,legacy=legacy_observer(DAY)))
+    auxiliary=list(source_runs(DAY,REPO,scoped,"auxiliary",index_errors,legacy=legacy_auxiliary(DAY)))
+    assert int(known["pc"]["run_id"]) in pc and not index_errors
+    if "auxiliary" in known:assert int(known["auxiliary"]["run_id"]) in auxiliary
+    real_aux=post.auxiliary_inputs
+    with patch("socket.socket.connect",side_effect=deny),patch("socket.create_connection",side_effect=deny),patch.object(post,"_gh",scoped),patch.object(post,"_download",scoped_download),patch.object(aux,"_gh",scoped),patch.object(aux,"_download",scoped_download),patch.object(post,"auxiliary_inputs",side_effect=lambda d,r,k:real_aux(d,r,k,api=scoped,download=scoped_download)):
+        roster,starts,seed,proof=post.recover_inputs(DAY,REPO,KEY,include_coverage=True,allow_missing_seed=True)
+    assert starts and len(proof["sources"])==len(starts)
+    assert not proof.get("day_source_coverage_error")
+    assert all(x["run_id"] in actual_runs for x in proof["sources"].values())
     return {"collector":PIN,"source_archives":[{"run_id":r["run_id"],"lane":r["lane"],"artifact_id":r["artifact_id"]} for r in report["archive_receipts"]],
         "source_archive_count":len(items),"repository_artifact_inventory_available":True,"scope":"PRIOR_AUTHENTICATED_ACTUAL_ARCHIVE_SAMPLE",
-        "racecards":report["day_source_coverage"]["totals"]["racecards"],"signed_policy_mode":mode,"source_network_requests":0,"full_data_acquisition_certified":False}
+        "racecards":report["day_source_coverage"]["totals"]["racecards"],"history_reader_pc_runs":pc,"history_reader_auxiliary_runs":auxiliary,"history_reader_recovered_roster_races":len(starts),"history_reader_scope":"ACTUAL_HISTORICAL_ORIGINALS_SCOPED_INDEX","signed_policy_mode":mode,"source_network_requests":0,"full_data_acquisition_certified":False}
 def main():
     assert subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip()==PIN
     workflows();result=actual()
