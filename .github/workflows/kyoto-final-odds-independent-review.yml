@@ -1,0 +1,104 @@
+name: Kyoto independently replay historical final market evidence
+on:
+  workflow_run:
+    workflows: ['Kyoto Nov29 historical final market evidence']
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      final_run:
+        type: string
+        required: true
+        description: Completed Nov29 final odds run ID
+permissions:
+  contents: read
+  actions: read
+  issues: write
+jobs:
+  independent-replay:
+    if: ${{ github.repository == 'papaneko-ai/kyoto-keiba-ai' && github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'workflow_run' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.head_branch == 'main' && startsWith(github.event.workflow_run.created_at, '2026-11-29') && startsWith(github.event.workflow_run.path, '.github/workflows/kyoto-final-odds-evidence.yml'))) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ARCHIVE_KEY: ${{ secrets.KYOTO_JRA_ARCHIVE_AES256_HEX }}
+      KYOTO_TARGET_DAY: '20261129'
+      KYOTO_FINAL_RUN: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.id || inputs.final_run }}
+      KYOTO_FINAL_ODDS_HTTP_APPROVED: 'NO'
+      KYOTO_WEEKEND_HTTP_APPROVED: 'NO'
+      KYOTO_AUX_HTTP_APPROVED: 'NO'
+      KYOTO_POSTRACE_HTTP_APPROVED: 'NO'
+      KYOTO_CUSHION_HTTP_APPROVED: 'NO'
+      KYOTO_MOISTURE_HTTP_APPROVED: 'NO'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: '6fc3bc95f5f0708b77867f431a10a4e0e461c466'
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11.18'
+      - run: python -m pip install --no-deps beautifulsoup4==4.15.0 soupsieve==4.1.3 typing-extensions==4.16.0 cryptography==46.0.7 cffi==2.1.1 pycparser==3.12
+      - name: Reopen actual encrypted result and final-market original archives independently
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '6fc3bc95f5f0708b77867f431a10a4e0e461c466'
+          mkdir -p review
+          python - <<'PY'
+          import json,os,tempfile
+          from pathlib import Path
+          from diagnostics.kyoto_final_odds_runtime import api,run_identity,open_archive,exact_runs,parent_results,previous_markets,WORKFLOW,PARENT,MARKETS,canon,sha
+          day=os.environ['KYOTO_TARGET_DAY'];rid=int(os.environ['KYOTO_FINAL_RUN']);key=os.environ['ARCHIVE_KEY']
+          errors=[];trigger_proof=None;selected={};found={}
+          with tempfile.TemporaryDirectory() as d:
+              base=Path(d)
+              try:
+                  run_identity(api(f'actions/runs/{rid}'),rid,day,WORKFLOW)
+                  parent=None
+                  try:
+                      path,trigger_proof=open_archive(base/'trigger',day,rid,WORKFLOW,key)
+                      report=json.loads((path/'receipt.json').read_bytes())
+                      assert report['schema']=='kyoto_final_odds_day.v1' and report['day']==day
+                      parent=report['trigger_run_id']
+                  except Exception as exc:
+                      errors.append({'scope':'trigger_archive','error_class':type(exc).__name__})
+                  if parent is None:
+                      parents=exact_runs(day,PARENT)
+                      if parents:parent=parents[0]['id']
+                  if parent is not None:
+                      selected,seeds,extra=parent_results(base,day,parent,key);errors+=extra
+                      found,extra=previous_markets(base,day,'0',key,selected,seeds);errors+=extra
+              except Exception as exc:errors.append({'scope':'independent_replay','error_class':type(exc).__name__})
+          rows={str(n):{m:({'state':'FINAL_MARKET_ORIGINAL_INDEPENDENTLY_REPLAYED',**found[(n,m)]} if (n,m) in found else {'state':'UNRESOLVED_OR_NOT_APPLICABILITY_PROVEN'}) for m in MARKETS} for n in range(1,13)}
+          counts={m:sum((n,m) in found for n in range(1,13)) for m in MARKETS}
+          worklist=[{'race':n,'market':m,'next_action':'REOPEN_OTHER_AUTHENTICATED_FINAL_ORIGINAL_OR_PROVE_OFFICIAL_NONSALE','cause_closed':False} for n in range(1,13) for m in MARKETS if (n,m) not in found]
+          proof={'schema':'kyoto_final_odds_independent_review.v1','day':day,'trigger_run_id':rid,'source_pin':'6fc3bc95f5f0708b77867f431a10a4e0e461c466','trigger_archive':trigger_proof,'fixed_inventory_per_market':12,'verified_markets':counts,'races':rows,'repair_worklist':worklist,'errors':errors,'prestart_credit':0,'new_source_http_requests':0,'prediction_ready':False,'settlement_authorized':False,'full_acquisition_certified':False}
+          raw=canon(proof)
+          Path('review/review.json').write_bytes(raw+b'\n')
+          Path('review/review.sha256').write_text(sha(raw)+'\n')
+          print('FINAL_MARKET_INDEPENDENT_REVIEW',json.dumps({'counts':counts,'unresolved':len(worklist),'errors':len(errors),'source_http_requests':0,'prestart_credit':0},sort_keys=True))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: kyoto-final-odds-independent-review-${{ github.run_id }}
+          path: review/
+          if-no-files-found: error
+          retention-days: 90
+      - name: Publish independent evidence reference, never numeric credit from capture receipt
+        if: always()
+        env:
+          RESULT: ${{ job.status }}
+        run: |
+          python - <<'PY'
+          import json,os,subprocess
+          from pathlib import Path
+          link=f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{os.environ['GITHUB_RUN_ID']}"
+          p=Path('review/review.json')
+          if p.is_file():
+              d=json.loads(p.read_bytes())
+              body=f"Nov29 historical final market independent review: {d['verified_markets']} / fixed 12 races each; unresolved {len(d['repair_worklist'])}; prestart credit 0. Review digest {Path('review/review.sha256').read_text().strip()}. No new JRA HTTP. {link}"
+          else:
+              body=f"Nov29 historical final market independent review unavailable: {os.environ['RESULT']}. No success credit. {link}"
+          subprocess.run(['gh','api',f"repos/{os.environ['GITHUB_REPOSITORY']}/issues/141/comments",'-f','body='+body],check=True,timeout=30)
+          PY
