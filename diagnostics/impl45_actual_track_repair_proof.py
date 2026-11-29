@@ -73,6 +73,25 @@ def one(src):
                 if not old["card_present"]:continue
                 n=old["race"];data=(raw/f"g03_official_racecard_{n:02d}.html").read_bytes()
                 assert sha(data)==old["card_sha256"]
+                # Diagnose shared parser/oracle exclusions from full ancestry,
+                # never treating an arbitrary table ancestor as historical.
+                parsed=None
+                for enc in ("utf-8-sig","cp932"):
+                    try: parsed=BeautifulSoup(data.decode(enc),"html.parser");break
+                    except UnicodeError:continue
+                observed=[]
+                if parsed is not None:
+                    for item in parsed.select(".cell.baba > ul > li"):
+                        cap=item.select("span.cap");val=item.select("span.txt")
+                        if len(cap)!=1 or len(val)!=1:continue
+                        label=cap[0].get_text(strip=True);value=val[0].get_text(strip=True)
+                        if label not in ("天候","芝","ダート","ダ"):continue
+                        if value not in ("晴","曇","雨","小雨","雪","小雪","良","稍重","重","不良"):continue
+                        chain=[{"tag":p.name,"classes":list(p.get("class",[])),"id":p.get("id","")} for p in item.parents if p.name not in ("[document]","html","body")]
+                        observed.append({"label":label,"value":value,"ancestor_path":chain,
+                                         "any_table":item.find_parent("table") is not None,
+                                         "historical":any(set(p.get("class",[]))&{"record_unit","past","past_race","past-performance"} for p in item.parents)})
+                if observed:out.setdefault("condition_ancestry",[]).append({"race":n,"card_sha256":sha(data),"observed":observed})
                 before=old_fields(data);after=new._race_fields(data);expected=independent_labels(data)
                 assert sorted(f for f in F if before.get(f) is not None)==sorted(old.get("parsed_fields",[]))
                 matched=all(after.get(f)==v for f,v in expected.items())
@@ -130,6 +149,14 @@ def main():
     out=ROOT/"track-proof";out.mkdir()
     (out/"summary.json").write_bytes(canon(summary))
     (out/"details.json").write_bytes(canon({"summary":summary,"sources":sources,"odds_gaps":gaps}))
+    groups={}
+    for source in sources:
+        for row in source.get("condition_ancestry",[]):
+            for o in row["observed"]:
+                key=sha(canon({"label":o["label"],"ancestor_path":o["ancestor_path"],"any_table":o["any_table"],"historical":o["historical"]}))
+                entry=groups.setdefault(key,{"label":o["label"],"ancestor_path":o["ancestor_path"],"any_table":o["any_table"],"historical":o["historical"],"occurrences":0,"example":{"race":row["race"],"card_sha256":row["card_sha256"],"source":source["run_id"]}})
+                entry["occurrences"]+=1
+    print("CURRENT_CONDITION_FULL_ANCESTRY",json.dumps(list(groups.values()),ensure_ascii=False,sort_keys=True))
     print("TRACK_REPAIR_ACTUAL_ORIGINALS",json.dumps(summary,sort_keys=True))
     print("ODDS_GAP_DIAGNOSIS",json.dumps([{"race":g["race"],"family":g["family"],"original_present":g["saved_original_present"],"states":g["observed_states"]} for g in gaps],sort_keys=True))
     assert len(cards)==sum(sum(v.get("card_present") is True for v in s["cards"]) for s in targets)
