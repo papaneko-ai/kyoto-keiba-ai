@@ -63,6 +63,19 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual(y['races']['1']['bracket_quinella_payout']['state'],'UNESTABLISHED')
         self.assertFalse(y['settlement_authorized'])
         self.assertEqual(y,chains({1:[{'run_id':101,'items':x}]},DAY))
+    def test_damaged_payout_lane_preserves_result_observation_only(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)/'current';roster,starts,_=captured(root)
+            p=root/'payout_meeting.html';p.write_bytes(p.read_bytes()+b'x')
+            with self.assertRaises(ValueError):saved_observations(root,DAY,roster,starts)
+            with patch('diagnostics.kyoto_impl30_postrace_replay.prior_archives',return_value=iter([])):
+                result=replay_history(root,day=DAY,repo='papaneko-ai/kyoto-keiba-ai',key='a'*64,current_run='102',roster=roster,starts=starts)
+            self.assertFalse(result['prior_artifact_index_complete'])
+            self.assertEqual(result['races']['1']['state'],'NO_EXPLICIT_FINAL_OBSERVATION')
+            fields=result['item_chains']['races']['1']
+            self.assertEqual(fields['official_result']['state'],'VERIFIED_OBSERVATION_CHAIN')
+            self.assertEqual(fields['quinella_payout']['state'],'UNESTABLISHED')
+            self.assertEqual(fields['bracket_quinella_payout']['state'],'UNESTABLISHED')
     def test_missing_prior_index_is_not_certified_complete(self):
         with tempfile.TemporaryDirectory() as d:
             root=Path(d)/'current';roster,starts,_=captured(root)

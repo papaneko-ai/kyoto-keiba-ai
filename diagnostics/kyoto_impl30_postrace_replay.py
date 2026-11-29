@@ -14,7 +14,7 @@ from diagnostics.p6_virtual_settlement_fixture_lab import _utc
 WORKFLOW='kyoto-20261128-29-postrace-evidence.yml'
 NAME='Kyoto Nov28-29 postrace result and payout evidence'
 
-def reopen_navigation(root,day):
+def reopen_navigation(root,day,*,only_results=False):
     """Reconstruct exact saved navigation. Absence is distinct from tampering."""
     root=Path(root)
     def read(name):
@@ -30,6 +30,7 @@ def reopen_navigation(root,day):
     expected={'results_menu.html','results_meeting.html','payout_menu.html','payout_meeting.html'}|{f'r{n:02d}_result.html' for n in range(1,13)}
     if set(by)-expected:raise FinalEvidenceRejected('unexpected_navigation_receipt')
     for name in expected:
+        if only_results and name.startswith('payout_'):continue
         p=root/name
         if (p.exists() or p.is_symlink())!=(name in by):raise FinalEvidenceRejected('receipt_original_inventory_mismatch')
     def bound(name,action,parent_stamp=None):
@@ -42,6 +43,7 @@ def reopen_navigation(root,day):
         return raw,m
     pages={};proofs=[];missing=[];results_key=None
     for market,(path,label) in MENU.items():
+        if only_results and market=='payout':continue
         menu_name=market+'_menu.html';meeting_name=market+'_meeting.html'
         if menu_name not in by:
             if meeting_name in by:raise FinalEvidenceRejected('orphan_meeting')
@@ -86,8 +88,15 @@ def saved_navigation_recovery(root,day):
     _,proofs,missing=reopen_navigation(root,day)
     return {'schema':'kyoto_postrace_navigation_recovery.v1','day':day,'recovery_candidates':proofs,'missing_originals':missing,'new_source_http_requests':0,'automatic_code_promotion':False}
 
-def saved_observations(root,day,roster,starts,*,item_observations=None):
-    pages,_,missing=reopen_navigation(root,day)
+def saved_observations(root,day,roster,starts,*,item_observations=None,navigation_errors=None):
+    try:pages,_,missing=reopen_navigation(root,day)
+    except (ValueError,KeyError,TypeError,OSError) as exc:
+        if item_observations is None:raise
+        # Reopen the independent result lane only. Shared seed or result
+        # integrity failure still rejects it; never grant full payout credit.
+        pages,_,missing=reopen_navigation(root,day,only_results=True)
+        missing.append('payout_meeting.html')
+        if navigation_errors is not None:navigation_errors['full_navigation']=type(exc).__name__+':'+str(exc)[:100]
     outcomes={}
     for race in range(1,13):
         name=f'r{race:02d}_result.html'
@@ -181,13 +190,14 @@ def replay_history(current,*,day,repo,key,current_run,roster,starts,cached_prior
     def add(rid,raw):
         nonlocal complete
         try:
-            items={}
-            verified=saved_observations(raw,day,roster,starts,item_observations=items)
+            items={};navigation_errors={}
+            verified=saved_observations(raw,day,roster,starts,item_observations=items,navigation_errors=navigation_errors)
+            if navigation_errors:complete=False
             for race,v in items.items():item_rows[race].append({'run_id':rid,'items':v})
             for race,obs in verified.items():
                 if obs.get('state')=='DUAL_PAGE_EXPLICIT_FINAL':observations[race].append((rid,obs))
                 if obs.get('official_payout_publication_verified') is True:published[race].append({'run_id':rid,'observation':obs})
-            reports.append({'run_id':rid,'recomputed_races':len(verified),'explicit_final_matches':sum(o.get('state')=='DUAL_PAGE_EXPLICIT_FINAL' for o in verified.values()),'pending_races':{str(n):o.get('reason') for n,o in verified.items() if o.get('state')=='PENDING'}})
+            reports.append({'run_id':rid,'item_navigation_errors':navigation_errors,'recomputed_races':len(verified),'explicit_final_matches':sum(o.get('state')=='DUAL_PAGE_EXPLICIT_FINAL' for o in verified.values()),'pending_races':{str(n):o.get('reason') for n,o in verified.items() if o.get('state')=='PENDING'}})
         except Exception as exc:
             complete=False;reports.append({'run_id':rid,'error_class':type(exc).__name__})
     try:

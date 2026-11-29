@@ -116,7 +116,8 @@ def chains(entries,day):
                         conflicts.append(p);continue
                 body={"previous_sha256":head,"version":len(versions)+1,"proof":p}
                 head=digest(body);versions.append({**body,"sha256":head});last=p
-            out[str(n)][f]={"state":"CONFLICT" if conflicts else "VERIFIED_OBSERVATION_CHAIN" if versions else "UNESTABLISHED",
+            unresolved=bool(last and any(int(p["run_id"])>=int(last["run_id"]) and p["state"] in ("MISSING_OR_REJECTED","OBSERVED_NOT_EXPLICIT_FINAL") for p in records))
+            out[str(n)][f]={"state":"CONFLICT" if conflicts else "LATER_EVIDENCE_UNRESOLVED" if unresolved else "VERIFIED_OBSERVATION_CHAIN" if versions else "UNESTABLISHED",
                 "observations":records,"revisions":versions,"conflicts":conflicts,"latest":last,
                 "settlement_authorized":False}
     return {"schema":"kyoto_postrace_item_chains.v1","day":day,"races":out,"settlement_authorized":False,"source_http_requests":0}
