@@ -6,7 +6,7 @@ from hashlib import sha256
 from itertools import combinations
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
-from diagnostics.jra_odds_phase import source_final_odds_detected
+from diagnostics.jra_odds_phase import source_phase_blocks_live
 
 class OddsGateError(ValueError):
     pass
@@ -72,8 +72,7 @@ def check(e,*,race_start_utc,source_bytes=None):
     if source_bytes is None:return block("original_bytes_missing")
     if len(source_bytes)!=e.source_bytes or sha256(source_bytes).hexdigest()!=e.source_sha256:
         return block("original_hash_mismatch")
-    txt=source_bytes.decode("cp932",errors="replace")
-    if source_final_odds_detected(source_bytes) or "今週のオッズは未発表です" in txt:
+    if source_phase_blocks_live(source_bytes):
         return block("final_or_unpublished_original")
     runners=e.runners
     if not runners or len({x[0] for x in runners})!=len(runners):

@@ -19,7 +19,7 @@ from datetime import date
 from urllib.parse import parse_qs
 
 from diagnostics.jra_official_market_navigation import find_market_links,MarketNavigationError
-from diagnostics.jra_odds_phase import source_final_odds_detected
+from diagnostics.jra_odds_phase import source_final_odds_detected,source_not_published_detected
 from diagnostics.jra_market_source_chain import audit_source_originals,SourceChainError
 from diagnostics.jra_odds_source_archive import aware_utc
 
@@ -292,7 +292,7 @@ def observed_next_market_action(raw, channel, spec, *, step):
     calendar=(f"{d.year}年{d.month}月{d.day}日",f"{d.month}月{d.day}日")
     if not any(x in visible for x in calendar):
         raise SourceChainError("market_navigation_day_not_visible")
-    if source_final_odds_detected(raw) or "オッズは未発表" in visible:
+    if source_final_odds_detected(raw) or source_not_published_detected(raw):
         raise SourceChainError("market_navigation_not_live")
     candidates=set()
     for link in soup.select("a"):
@@ -506,8 +506,7 @@ def capture(out,*,channel,verified_start_utc,active_runners,now_utc=None,opener=
         menu=http_fetch(opener,channel,menu_url,cname=token,referer=source,pacer=pacer)
         persist_original_once(folder,"official_odds_menu.html",menu["raw"],menu)
         result["request_receipts"].append({"step":"odds_menu",**{k:v for k,v in menu.items() if k!="raw"}})
-        text=BeautifulSoup(menu["raw"].decode("cp932",errors="replace"),"html.parser").get_text(" ",strip=True)
-        if "今週のオッズは未発表です" in text or "オッズは未発表" in text:
+        if source_not_published_detected(menu["raw"]):
             result["state"]="OFFICIAL_NOT_PUBLISHED"
             return result
         if source_final_odds_detected(menu["raw"]):
@@ -544,12 +543,10 @@ def capture(out,*,channel,verified_start_utc,active_runners,now_utc=None,opener=
                 result["request_receipts"].append({
                     "step":f"odds_navigation_{navigation_step+1}",
                     **{k:v for k,v in menu.items() if k!="raw"}})
-                text=BeautifulSoup(menu["raw"].decode("cp932",errors="replace"),
-                                   "html.parser").get_text(" ",strip=True)
                 if source_final_odds_detected(menu["raw"]):
                     result["state"]="REJECT_FINAL_ODDS"
                     return result
-                if "オッズは未発表" in text:
+                if source_not_published_detected(menu["raw"]):
                     result["state"]="OFFICIAL_NOT_PUBLISHED"
                     return result
         market_originals={};urls={};times={}

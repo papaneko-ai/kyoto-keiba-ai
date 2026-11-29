@@ -20,10 +20,13 @@ def find_market_links(raw,*,expected_race_day,expected_race_number,expected_host
     soup=BeautifulSoup(raw.decode("cp932",errors="replace"),"html.parser")
     if not soup.title or "オッズ" not in soup.title.get_text():
         raise MarketNavigationError("not_official_odds_page")
-    result={}
+    result={};states={}
+    mobile=expected_host in ("sp.jra.jp","app.jra.jp")
+    formal=soup.select(".oddsSelectBtnArea" if mobile else "#contentsBody ul.nav.pills")
+    anchors=[a for node in formal for a in node.select("a")] if formal else soup.select("a")
     for label,market in MARKETS.items():
         tokens=set()
-        for a in soup.select("a"):
+        for a in anchors:
             if a.get_text(" ",strip=True)!=label:continue
             match=ACTION.search(a.get("onclick",""))
             if not match:continue
@@ -32,13 +35,18 @@ def find_market_links(raw,*,expected_race_day,expected_race_number,expected_host
                 or f"{expected_race_number:02d}{expected_race_day}" not in token
                 or not re.fullmatch(r"[A-Za-z0-9]+/[A-Za-z0-9]+",token)):continue
             tokens.add(token)
-        if allow_partial and not tokens and not any(a.get_text(" ",strip=True)==label for a in soup.select("a")):
+        if len(tokens)!=1:
+            if not allow_partial:raise MarketNavigationError(market+"_unique_link_missing")
+            disabled=mobile and any(n.get_text(" ",strip=True)==label for n in soup.select(".oddsSelectBtnArea li.oddsSelectBtnDisabled"))
+            states[market]="AMBIGUOUS_LINK" if tokens else "SOURCE_DISABLED" if disabled else "NO_VERIFIED_LINK"
             continue
-        if len(tokens)!=1:raise MarketNavigationError(market+"_unique_link_missing")
         token=next(iter(tokens))
         is_mobile=token.startswith("sw")
         if (expected_host in ("sp.jra.jp","app.jra.jp"))!=is_mobile:
-            raise MarketNavigationError("unexpected_channel_token")
+            if not allow_partial:raise MarketNavigationError("unexpected_channel_token")
+            states[market]="CHANNEL_MISMATCH"
+            continue
+        states[market]="OBSERVED"
         result[market]={"official_post_url":f"https://{expected_host}/JRADB/accessO.html",
             "form_parameter":"cname","cname":token,
             "cname_sha256":sha256(token.encode()).hexdigest()}
@@ -47,5 +55,6 @@ def find_market_links(raw,*,expected_race_day,expected_race_number,expected_host
         "source_sha256":sha256(raw).hexdigest(),
         "race_date":expected_race_day,"race_number":expected_race_number,
         "markets":result,
+        **({"market_link_states":states} if allow_partial else {}),
         "source_final_odds_detected":source_final_odds_detected(raw),
         "prices_verified":False,"prediction_ready":False,"training_ready":False}

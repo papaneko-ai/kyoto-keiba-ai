@@ -8,7 +8,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from urllib.parse import urlsplit
 import os,json
-from diagnostics.jra_odds_phase import source_final_odds_detected
+from diagnostics.jra_odds_phase import source_phase_blocks_live
 class SnapshotArchiveError(ValueError):pass
 HOSTS={"PC":{"jra.jp","www.jra.go.jp"},"SP":{"sp.jra.jp","app.jra.jp"}}
 MARKETS={"quinella","bracket_quinella"}
@@ -31,7 +31,7 @@ def validate_receipt(record,raw,*,race_start_utc):
     stamp=aware_utc(record.get("captured_at_utc"))
     if stamp>=start:raise SnapshotArchiveError("late_source")
     if record.get("usage")=="PAPER_TRADE" and stamp>=start-timedelta(minutes=10):raise SnapshotArchiveError("paper_trade_cutoff_passed")
-    if source_final_odds_detected(raw) or "今週のオッズは未発表です".encode("cp932") in raw:raise SnapshotArchiveError("nonlive_original")
+    if source_phase_blocks_live(raw):raise SnapshotArchiveError("nonlive_original")
     if record.get("market_integrity_state")!="VALIDATED_MARKET_SOURCE":raise SnapshotArchiveError("market_gate_missing")
     race=record.get("race_id")
     if not isinstance(race,str) or not race or not race.replace("-","").replace("_","").isalnum():raise SnapshotArchiveError("invalid_race_id")

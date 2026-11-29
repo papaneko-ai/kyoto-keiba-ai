@@ -10,7 +10,7 @@ from pathlib import Path
 import json,time
 from diagnostics.jra_pc_sp_benchmark import observed_sp_race_links_from_saved_navigation
 from diagnostics.jra_one_shot_market_capture import http_fetch, RequestPacer, LIMIT
-from diagnostics.jra_odds_phase import source_final_odds_detected
+from diagnostics.jra_odds_phase import source_final_odds_detected,source_not_published_detected
 
 class SPSourceError(ValueError):
     pass
@@ -161,8 +161,7 @@ def _capture_sp_observed_markets(root, opener, racecard, referer,
         links=None
         spec=SimpleNamespace(race_day=day,race_number=number)
         for idx in range(3):
-            visible=menu.decode("cp932",errors="replace")
-            if source_final_odds_detected(menu) or "オッズは未発表" in visible:
+            if source_final_odds_detected(menu) or source_not_published_detected(menu):
                 receipt["sp_market_state"]="FINAL_OR_UNPUBLISHED"
                 return
             try:

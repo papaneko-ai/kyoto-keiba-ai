@@ -1227,17 +1227,17 @@
     "diagnostics/kyoto_weekend_postflight.py": "390d205ed60dc9b0ded7590598d2db11042f1e3b",
     "diagnostics/kyoto_weekend_day21_triage.py": "a6639d5cab211d37d1eddefaa9bfc5b23901368d",
     "diagnostics/kyoto_nov15_two_original_observer.py": "62053f01c926f722c27f225a5e102654c824555b",
-    "diagnostics/kyoto_sp_observed_source.py": "ff72f4379b4ed0dc213bede253cf5b4ab99fac23",
+    "diagnostics/kyoto_sp_observed_source.py": "777939a4ac6328a63327334f3f78570c855d2a04",
     "diagnostics/kyoto_nov15_encrypted_evidence.py": "9442376e481e47667ed3668778ca23adea286925",
     "diagnostics/jra_benchmark_acceptance.py": "edbd6b5b9479fdbf3fc88c7450c0c7ae3260a76f",
-    "diagnostics/jra_market_integrity_gate.py": "7e09f70ed881f8859b5e4d5ae9088e7bab1fc741",
+    "diagnostics/jra_market_integrity_gate.py": "37dad26f76a92e197e01a805bf155be288f2e60b",
     "diagnostics/jra_market_source_chain.py": "70567e703a7362b435cb03affa7217a220364536",
     "diagnostics/jra_multi_capture_20261106.py": "1566aa2a10b215b267abcce0e37582ee8b36d9d2",
     "diagnostics/jra_odds_matrix_parser.py": "13ccf453c00ac27aa41b58dab29717aafe449fa4",
-    "diagnostics/jra_odds_source_archive.py": "8986207dbd4fa445b4bc40bc8f98518ad792d401",
+    "diagnostics/jra_odds_source_archive.py": "892c0a7d72890167444c13381f24db26370f3494",
     "diagnostics/jra_official_link_repair.py": "b6f451910e0052047bd884dacd99c01df800e715",
-    "diagnostics/jra_official_market_navigation.py": "78bc0ccbe28c2ae8a9fd5e8b0cfb646beb80acc7",
-    "diagnostics/jra_one_shot_market_capture.py": "db83d9b2363e2c209be3ebdc54f67a9e207db8e7",
+    "diagnostics/jra_official_market_navigation.py": "6695312d0de3afa1f539bf0f03c0302e76fd40a2",
+    "diagnostics/jra_one_shot_market_capture.py": "4738dfb64d6430e997d8f4e552d39169d7d99b93",
     "diagnostics/jra_pc_sp_benchmark.py": "68b93993c7c67b231153a4a6052d36a9ef3763eb",
     "diagnostics/jra_source_router.py": "d7eae104adecd60374ac0b6cc9ee622f9e47df95",
     "diagnostics/kyoto_p1_nov14_official_one_shot_nav.py": "0aa2e6e53cb78f317d77c001ce55e101f45b8c50",
@@ -2080,5 +2080,46 @@
       }
     ],
     "reason": "Authenticated 11:12 production originals: current status and common caution distinguishable; partial observed markets retained; no live odds certification or formal risk closure. Evidence runs 46214977384,46215026171,46215066658."
+  },
+  "impl43_positive_status_reopen": {
+    "prior_ledger_blob": "a5c52e77ee21c2df33cc0db02016af08d3644e40",
+    "sources": [
+      {
+        "source": "diagnostics/jra_one_shot_market_capture.py",
+        "old_blob": "db83d9b2363e2c209be3ebdc54f67a9e207db8e7",
+        "new_blob": "4738dfb64d6430e997d8f4e552d39169d7d99b93",
+        "review_status": "UNREVIEWED_INDEPENDENT_FMEA",
+        "closed_risks": 0
+      },
+      {
+        "source": "diagnostics/kyoto_sp_observed_source.py",
+        "old_blob": "ff72f4379b4ed0dc213bede253cf5b4ab99fac23",
+        "new_blob": "777939a4ac6328a63327334f3f78570c855d2a04",
+        "review_status": "UNREVIEWED_INDEPENDENT_FMEA",
+        "closed_risks": 0
+      },
+      {
+        "source": "diagnostics/jra_market_integrity_gate.py",
+        "old_blob": "7e09f70ed881f8859b5e4d5ae9088e7bab1fc741",
+        "new_blob": "37dad26f76a92e197e01a805bf155be288f2e60b",
+        "review_status": "UNREVIEWED_INDEPENDENT_FMEA",
+        "closed_risks": 0
+      },
+      {
+        "source": "diagnostics/jra_odds_source_archive.py",
+        "old_blob": "8986207dbd4fa445b4bc40bc8f98518ad792d401",
+        "new_blob": "892c0a7d72890167444c13381f24db26370f3494",
+        "review_status": "UNREVIEWED_INDEPENDENT_FMEA",
+        "closed_risks": 0
+      },
+      {
+        "source": "diagnostics/jra_official_market_navigation.py",
+        "old_blob": "78bc0ccbe28c2ae8a9fd5e8b0cfb646beb80acc7",
+        "new_blob": "6695312d0de3afa1f539bf0f03c0302e76fd40a2",
+        "review_status": "UNREVIEWED_INDEPENDENT_FMEA",
+        "closed_risks": 0
+      }
+    ],
+    "reason": "User requires structural extraction instead of exact caution exception. Known PC/SP dedicated state fields and independent market navigation; unrelated text invariance; genuine unknown state not certified. No risk closure."
   }
 }
