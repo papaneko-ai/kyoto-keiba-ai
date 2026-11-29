@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 from diagnostics.kyoto_nov15_encrypted_evidence import decrypt_evidence
 from diagnostics.kyoto_meeting_condition_union import read,combine
+from diagnostics.kyoto_meeting_handoff import gather
 REPO="papaneko-ai/kyoto-keiba-ai"
 SOURCES=[
  ("20261128","cushion",46122176181,15254316668,"ccd922a4843f3651246c1cd8c69c31a57217f7d65287427a83b0e7857b36d271"),
@@ -34,6 +35,21 @@ def main():
                 union=combine(day,{"day":day,"races":{}},[{"lane":lane,"run_id":rid,"artifact_id":aid,"observation":o,"source_kind":"HISTORICAL_RESEARCH"}])
             assert union["observations"] and all(v==0 for v in union["prestart_counts"].values())
             if lane=="moisture":assert o["source_sha256"]=="ad462a714b8602f1ff504ea8a3f01ff564385c9c2f2adaad06c7371c1eb99a7e" and len(union["observations"])==4
+            # Exercise the full changed handoff on the same actual bytes.
+            run=json.loads(gh(f"actions/runs/{rid}"))
+            def scoped(path):
+                if "/actions/artifacts?" in path:return {"total_count":1,"artifacts":[metadata]}
+                if path.endswith("/actions/runs/"+str(rid)):return run
+                raise ValueError("unexpected scoped endpoint")
+            def download(run_id,name,dest):
+                import shutil
+                assert run_id==rid and name==metadata["name"]
+                for member in cipher.iterdir():shutil.copyfile(member,dest/member.name)
+            with patch("socket.socket.connect",side_effect=deny),patch("socket.create_connection",side_effect=deny):
+                handoff=gather(day,repo=REPO,key=key,api=scoped,download=download)
+            assert len(handoff["condition_sources"])==1 and not handoff["archive_errors"],handoff["archive_errors"]
+            assert len(handoff["condition_union"]["observations"])==len(union["observations"])
+            if lane=="moisture":assert handoff["condition_sources"][0]["source_kind"]=="HISTORICAL_RESEARCH"
             results.append({"day":day,"lane":lane,"run_id":rid,"artifact_id":aid,"archive_sha256":digest,"source_sha256":o["source_sha256"],"observation_count":len(union["observations"])})
     out=Path("generic-condition-proof");out.mkdir()
     (out/"summary.json").write_text(json.dumps({"sources":results,"source_network_requests":0,"full_data_acquisition_certified":False},sort_keys=True)+"\n")

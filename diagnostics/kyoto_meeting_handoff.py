@@ -17,6 +17,19 @@ from diagnostics.kyoto_impl31_sp_saved_roster_audit import assess_checked
 from diagnostics.kyoto_impl30_nextday_adaptation import make
 from diagnostics.kyoto_meeting_condition_union import read as read_condition,combine as combine_conditions
 
+# Previously verified isolated research original, not a future date allowlist.
+MOISTURE_RESEARCH={"day":"20261129","run_id":46231227851,"artifact_id":15298355971,
+    "head_sha":"fd75749dd1dab0331570c36184265294ed65792f",
+    "source_sha256":"ad462a714b8602f1ff504ea8a3f01ff564385c9c2f2adaad06c7371c1eb99a7e"}
+def fixed_moisture_research(day,rid,item,run,repo):
+    f=MOISTURE_RESEARCH
+    return (day==f["day"] and rid==f["run_id"] and item["id"]==f["artifact_id"]
+        and run.get("id")==rid and run.get("head_sha")==f["head_sha"]
+        and run.get("head_repository",{}).get("full_name")==repo
+        and run.get("head_branch")=="proof/impl44-moisture-fragment-source"
+        and run.get("event")=="push" and run.get("status")=="completed"
+        and str(run.get("path","")).split("@",1)[0]==".github/workflows/impl44-moisture-source-proof.yml")
+
 def gather(day,*,repo,key,api,download,next_day=None,clock=time.monotonic,deadline=None):
     require_meeting_day(day)
     if next_day is not None:
@@ -34,7 +47,7 @@ def gather(day,*,repo,key,api,download,next_day=None,clock=time.monotonic,deadli
             errors.append({"stage":"ARTIFACT_INDEX","error_class":type(exc).__name__});break
         for a in rows:
             if not isinstance(a,dict) or a.get("expired") is not False:continue
-            m=re.fullmatch(r"kyoto-(pc|sp|auxiliary|cushion|moisture)-([1-9][0-9]*)-([0-9]{8})",str(a.get("name","")))
+            m=re.fullmatch(r"kyoto-(pc|sp|auxiliary|cushion|moisture|moisture-research)-([1-9][0-9]*)-([0-9]{8})",str(a.get("name","")))
             if not m or m[3]!=day:continue
             lane,rid=m[1],int(m[2]);wr=a.get("workflow_run")
             if not isinstance(wr,dict) or wr.get("id")!=rid:
@@ -63,23 +76,26 @@ def gather(day,*,repo,key,api,download,next_day=None,clock=time.monotonic,deadli
             try:
                 if rid not in run_meta:run_meta[rid]=api(f"repos/{repo}/actions/runs/{rid}")
                 run=run_meta[rid]
-                if (run.get("id")!=rid or run.get("head_repository",{}).get("full_name")!=repo
+                item=seen[(rid,lane)]
+                historical=lane=="moisture-research" and fixed_moisture_research(day,rid,item,run,repo)
+                if not historical and (lane=="moisture-research" or run.get("id")!=rid or run.get("head_repository",{}).get("full_name")!=repo
                     or run.get("head_branch")!="main" or run.get("event") not in (("schedule","workflow_dispatch","workflow_run") if lane in ("cushion","moisture") else ("schedule","workflow_dispatch"))
                     or not str(run.get("path","")).split("@",1)[0].startswith(".github/workflows/")):
                     raise ValueError("run_provenance")
-                item=seen[(rid,lane)]
                 with tempfile.TemporaryDirectory(dir=tmp) as jobdir:
                     folder=Path(jobdir);cipher=folder/"cipher";cipher.mkdir();raw=folder/"raw"
                     download(rid,item["name"],cipher)
                     decrypt_evidence(cipher,raw,key_hex=key,repo=repo,run_id=str(rid),day=day)
                     receipt=json.loads((raw/"receipt.json").read_text(encoding="utf8"))
                     if receipt.get("day")!=day:raise ValueError("source_receipt_meeting")
-                    if lane in ("cushion","moisture"):
+                    if lane in ("cushion","moisture","moisture-research"):
                         workflow=str(run.get("path","")).split("@",1)[0]
                         allowed={".github/workflows/kyoto-meeting-condition-source.yml", ".github/workflows/kyoto-20261128-29-cushion-source.yml" if lane=="cushion" else ".github/workflows/kyoto-moisture-source.yml"}
-                        if workflow not in allowed:raise ValueError("condition_workflow_identity")
-                        obs=read_condition(lane,raw,day)
-                        conditions.append({"run_id":rid,"artifact_id":item["id"],"lane":lane,"observation":obs})
+                        if not historical and workflow not in allowed:raise ValueError("condition_workflow_identity")
+                        family="moisture" if historical else lane
+                        obs=read_condition(family,raw,day)
+                        if historical and (receipt.get("research_only") is not True or obs["source_sha256"]!=MOISTURE_RESEARCH["source_sha256"]):raise ValueError("historical_original_identity")
+                        conditions.append({"run_id":rid,"artifact_id":item["id"],"lane":family,"observation":obs,"source_kind":"HISTORICAL_RESEARCH" if historical else "AUTHENTICATED_CAPTURE"})
                         receipts.append({"run_id":rid,"lane":lane,"artifact_id":item["id"],"run_conclusion":run.get("conclusion"),"authenticated_originals":True,"replayed_condition":True})
                         continue
                     if lane=="sp":
