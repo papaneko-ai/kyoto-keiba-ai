@@ -509,7 +509,8 @@ def coverage_gaps(day,coverage,allowed_run_ids,workout_review=None,allowed_worko
             for f in HORSE:
                 if f in WEIGHT_FIELDS and cancelled_weights is not None and h in cancelled_weights:
                     exemptions[f]+=1
-                    not_applicable.append({"family":f,"horse":h,"reason":"OFFICIAL_PRESTART_CANCELLATION"})
+                    not_applicable.append({"family":f,"horse":h,"reason":"OFFICIAL_PRESTART_CANCELLATION",
+                                           "evidence":copy.deepcopy(cancel_rows[race])})
                     continue
                 if f=="workout":
                     wr=workout_rows.get(race,{})
