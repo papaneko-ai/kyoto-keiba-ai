@@ -94,7 +94,8 @@ class Runtime(unittest.TestCase):
             calls.append(u)
             if u==PRIMARY_INDEX:return b'<a href="/race/20270104-kyoto-09/">Kyoto 9R</a>'
             return sample().decode().replace("2026年11月28日","2027年1月4日").replace("11/24","1/2").encode()
-        items,_,errors=collect_primary(day,[],roster,get,lambda:late)
+        with patch('diagnostics.kyoto_impl33_workout_runtime.now',lambda:late):
+            items,_,errors=collect_primary(day,[],roster,get,lambda:late)
         self.assertEqual(calls,[PRIMARY_INDEX,url]);self.assertEqual(len(items),1);self.assertFalse(errors)
         v,_,_=combine_primary(day,9,items,roster[9]);self.assertEqual(sum(map(len,v.values())),0)
     def test_index_checkpoint_precedes_discovery_no_extra_http(self):
