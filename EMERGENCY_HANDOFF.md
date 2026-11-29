@@ -766,3 +766,10 @@
 - §132の方針に沿い、collector d3272bdbc9043ceb52c1f0a654ba60f996e3ebf3 をfix/impl30-nov29-positive-status-20261129へ作成。既知PC/SPの正式状態欄の現在/最終/未発表/構造未確認を区別し、現在状態の正の証拠があれば無関係文言や注意書きに依存しない。構造が未確認なら原本を保存し、認定を保留。旧/未知レイアウト互換の保守的判定は残存、全面転換未完。正式市場選択欄を優先、他市場の曖昧/不在/チャネル不一致を当該市場だけの欠落として扱い、正しい市場を独立保存する。両市場ANDと時点・真正性の認定維持。H01〜H05の全種別統合完成は今後のP0。
 - preflight46215897620/job141199833112 SUCCESS、artifact15292016295 SHA256 8cd9967edd06c54e8bc834fbd353e793928ded7d7b38d98a0ed11eb71d2aa43e。初回実原本proof46215933041は証拠作成側のHTML再シリアライズ©文字のcp932変換失敗（4 targeted tests合格、collector自体の障害ではない）。proof scriptのみ修正し再実行46215972379/job141200077032 SUCCESS：CURRENT16/16 FINAL4/4 UNRELATED_TEXT_AND_ACTION80/80 R9_PARTIAL2/2、JRA HTTP=0、真正な状態変更・誤R/誤場も拒否。実市場数値原本の取得成功ではない。
 - PR#197 exact HEAD8562b381d8f5d5b04411366352f9b70d4b82e4d2、base ef5716aa9ef85de6520d33b9fc48cb351feba6bd、tree aeaa00501da915a3812a3375cdbcf9260deb26c5、配備検査待ち。ユーザー明示の本番組込み指示あり、検証済みexact HEADで反映後独立GET照合。次の11:57枠を優先、既存通信・予約・Secrets/Turso・夜間独立reader維持。固定25正式閉鎖0。
+
+
+## 134. E43 構造状態・市場独立リンク抽出の本番反映完了（2026-11-29）
+- collector d3272bdbc9043ceb52c1f0a654ba60f996e3ebf3、preflight46215897620 SUCCESS、実原本proof46215972379 SUCCESS（CURRENT16/16 FINAL4/4、無関係文言・リンク追加80/80、9R個別市場維持2/2、JRA追加HTTP0）。§133の検証境界維持。
+- PR#197 exact HEAD8562b381d8f5d5b04411366352f9b70d4b82e4d2、配備CI6/6成功：46216042794、46216042851、46216042814、46216042819、46216042808、46216042813。ユーザーの緊急本番反映指示に基づきmerge。
+- 本番main0f2f5d38ca020f7a2b7942abb2860515ce9f08a0、tree aeaa00501da915a3812a3375cdbcf9260deb26c5 が候補と完全一致、parents ef5716aa9ef85de6520d33b9fc48cb351feba6bd/8562b381d8f5d5b04411366352f9b70d4b82e4d2。main/merge/日中observer・aux・handoff・selectorの新pinを独立GET照合済み。既存予約、通信上限、夜間独立reader、Secrets/Turso維持。
+- 残存：次回11:57枠以降の実市場数値原本による取得・統合・独立再解析確認、旧/未知レイアウトの肯定的抽出への全面転換、夜間旧reader整合、全データH01〜H05の完全化。発売対象外の根拠未立証。固定25正式0/25。§132を最終総括の最優先工程に固定。実取得確認なしで完了認定しない。
