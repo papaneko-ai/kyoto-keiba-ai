@@ -221,7 +221,7 @@ def capture_day(root,day,selected,prior,fetch,*,parent_run,errors=()):
                 try:
                     got=collect_one(p,result_raw=item["raw"],result_meta=item["meta"],day=day,race=race,fetch=fetch,requested_markets=needed)
                     row["state"]="CAPTURE_ATTEMPTED"
-                    row["current_markets"]={m:{k:v[k] for k in ("state","source_sha256","captured_at_utc","pair_count","validation_error_class","error_class") if k in v} for m,v in got["markets"].items()}
+                    row["current_markets"]={m:{k:v[k] for k in ("state","source_sha256","captured_at_utc","pair_count","validation_error_class","validation_reason","error_class") if k in v} for m,v in got["markets"].items()}
                     if got["global_stop"]:out["global_stop"]=True
                 finally:
                     if p.is_dir():

@@ -67,7 +67,12 @@ def seed_from_result(raw,meta,day,race):
 def structured_final(raw):
     soup=BeautifulSoup(raw.decode("cp932",errors="strict"),"html.parser")
     status=soup.select("#contentsBody div.cell.time strong")
-    return len(status)==1 and status[0].get_text(" ",strip=True)=="最終オッズ" and source_odds_phase(raw)=="FINAL"
+    # A dedicated status area may also contain non-status emphasis. Count
+    # semantic status claims, not every strong element in that area.
+    # Reuse the common phase classifier: duplicate or conflicting recognized
+    # states remain unknown; a legacy footer mention cannot qualify.
+    final_nodes=[n for n in status if n.get_text(" ",strip=True)=="最終オッズ"]
+    return len(final_nodes)==1 and source_odds_phase(raw)=="FINAL"
 
 def result_roster(raw,url,expected=None):
     p=extract_result_roster(raw,url)
@@ -192,14 +197,16 @@ def collect_one(root,*,result_raw,result_meta,day,race,fetch,expected_registered
             row={"state":"ORIGINAL_SAVED","source_sha256":sha256(raw).hexdigest(),
                  "captured_at_utc":out["requests"][-1]["captured_at_utc"]}
             try:
-                if not structured_final(raw) or not _html_race_identity(raw,day,"京都",race):
-                    raise FinalOddsRejected("explicit_final_phase_or_race_unproven")
+                if not structured_final(raw):raise FinalOddsRejected("explicit_final_phase_unproven")
+                if not _html_race_identity(raw,day,"京都",race):raise FinalOddsRejected("market_race_identity_unproven")
                 if roster is None:raise FinalOddsRejected("roster_unverified")
                 registered,active,cancelled,matched=roster
                 matrix=parse_final_matrix(raw,market,registered,active)
                 row.update(state="FINAL_MARKET_OBSERVED",cancelled_horses=cancelled,
                            prerace_roster_crosschecked=matched,**matrix)
-            except Exception as e:row["validation_error_class"]=type(e).__name__
+            except Exception as e:
+                row["validation_error_class"]=type(e).__name__
+                if isinstance(e,FinalOddsRejected):row["validation_reason"]=str(e)
             out["markets"][market]=row
     except Exception as e:
         out["error_class"]=type(e).__name__

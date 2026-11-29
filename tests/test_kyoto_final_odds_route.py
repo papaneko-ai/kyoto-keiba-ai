@@ -2,7 +2,7 @@ import tempfile,unittest
 from pathlib import Path
 from hashlib import sha256
 from urllib.error import HTTPError
-from diagnostics.kyoto_final_odds_route import collect_one,seed_from_result,parse_final_matrix,FinalOddsRejected
+from diagnostics.kyoto_final_odds_route import collect_one,seed_from_result,parse_final_matrix,structured_final,FinalOddsRejected
 from tests.test_kyoto_impl30_postrace_day import result,ROSTER
 DAY="20261128";R=1;STAMP="2026-11-28T13:00:00Z";HOST="https://jra.jp";URL=HOST+"/JRADB/accessS.html"
 def h(x):return x.encode("cp932")
@@ -51,10 +51,23 @@ class FinalOdds(unittest.TestCase):
     def test_current_and_roster_conflict_preserve_original(self):
         out,calls,files=self.run_capture(phase="12時00分現在オッズ")
         self.assertEqual(out["markets"]["quinella"]["state"],"ORIGINAL_SAVED")
+        self.assertEqual(out["markets"]["quinella"]["validation_reason"],"explicit_final_phase_unproven")
         self.assertEqual(out["markets"]["bracket_quinella"]["state"],"FINAL_MARKET_OBSERVED")
         out,calls,files=self.run_capture(registered=((1,1,"wrong"),ROSTER[1]))
         self.assertEqual(len(calls),3);self.assertIn("quinella.html",files)
         self.assertTrue(all(x["state"]=="ORIGINAL_SAVED" for x in out["markets"].values()))
+    def test_final_status_semantics_not_emphasis_count(self):
+        final=market("quinella")
+        mark=h("<strong>最終オッズ</strong>")
+        def with_status(value):
+            return final.replace(mark,mark+h("<strong>"+value+"</strong>"))
+        self.assertTrue(structured_final(final))
+        self.assertTrue(structured_final(with_status("参考情報")))
+        self.assertTrue(structured_final(final.replace(mark,h("<strong>注意事項</strong>")+mark)))
+        for other in ("最終オッズ","12時00分現在オッズ","オッズは未発表"):
+            self.assertFalse(structured_final(with_status(other)),other)
+        self.assertFalse(structured_final(market("quinella","12時00分現在オッズ")))
+        self.assertFalse(structured_final(final.replace(mark,b"").replace(b"</html>",mark+b"</html>")))
     def test_seed_identity_and_sha(self):
         raw=result_source();m=metadata(raw)
         self.assertTrue(seed_from_result(raw,m,DAY,R)["direct_race_action"])
