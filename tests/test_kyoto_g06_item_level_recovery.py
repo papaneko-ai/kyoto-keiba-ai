@@ -62,6 +62,35 @@ class Tests(unittest.TestCase):
             setup(d,"PC",["bracket_quinella"])
             x=recover_saved_markets(d,race_spec=SPEC,active_runners=RUNNERS,verified_start_utc=START)
             self.assertTrue(x["both_markets_verified"])
+    def test_malformed_and_conflicting_sibling_receipts_are_local(self):
+        with tempfile.TemporaryDirectory() as d:
+            setup(d,"PC",["quinella","bracket_quinella"])
+            p=Path(d)/"pc"/"receipt.json";r=json.loads(p.read_text())
+            q=next(x for x in r["request_receipts"] if x["step"]=="quinella")
+            r["request_receipts"] += [None,{"step":"quinella",**{k:v for k,v in q.items() if k!="step"},"sha256":"0"*64}]
+            p.write_text(json.dumps(r))
+            got=recover_saved_markets(d,race_spec=SPEC,active_runners=RUNNERS,verified_start_utc=START)
+            self.assertIsNone(got["markets"]["quinella"]["selected"])
+            self.assertIsNotNone(got["markets"]["bracket_quinella"]["selected"])
+            self.assertTrue(any(x["reason"]=="CONFLICTING_REQUEST_STEP" for x in got["blocked_evidence"]))
+            self.assertTrue(any(x["reason"]=="INVALID_REQUEST_STEP" for x in got["blocked_evidence"]))
+            # A conflicting shared menu really is relevant to both market proofs.
+            m=next(x for x in r["request_receipts"] if isinstance(x,dict) and x.get("step")=="odds_menu")
+            r["request_receipts"].append({**m,"sha256":"0"*64});p.write_text(json.dumps(r))
+            got=recover_saved_markets(d,race_spec=SPEC,active_runners=RUNNERS,verified_start_utc=START)
+            self.assertFalse(any(v["selected"] for v in got["markets"].values()))
+    def test_single_market_oserror_does_not_drop_sibling(self):
+        from unittest.mock import patch
+        from diagnostics import kyoto_g06_item_level_recovery as module
+        real=module._read_verified
+        def fail(directory,name,step):
+            if name=="quinella_original.html":raise OSError("injected")
+            return real(directory,name,step)
+        with tempfile.TemporaryDirectory() as d,patch.object(module,"_read_verified",side_effect=fail):
+            setup(d,"PC",["quinella","bracket_quinella"])
+            got=recover_saved_markets(d,race_spec=SPEC,active_runners=RUNNERS,verified_start_utc=START)
+            self.assertIsNone(got["markets"]["quinella"]["selected"])
+            self.assertIsNotNone(got["markets"]["bracket_quinella"]["selected"])
     def test_tamper_rejected(self):
         with tempfile.TemporaryDirectory() as d:
             setup(d,"PC",["quinella"],tamper=True)
