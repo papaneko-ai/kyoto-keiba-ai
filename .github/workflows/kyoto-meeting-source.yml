@@ -1,0 +1,288 @@
+name: Kyoto generic meeting source acquisition
+run-name: kyoto-meeting:${{ inputs.race_day }}:${{ inputs.phase }}
+on:
+  workflow_dispatch:
+    inputs:
+      race_day:
+        description: Official meeting date YYYYMMDD (identity, not acquisition time)
+        type: string
+        required: true
+      phase:
+        description: Select the source opportunity; daytime also performs SP compensation
+        type: choice
+        required: true
+        default: daytime
+        options: [daytime, PC, SP, auxiliary, postrace]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  # Keep serialization compatible with the existing historical source group.
+  group: ${{ format('kyoto-20261128-29-source-{0}', inputs.race_day) }}
+  cancel-in-progress: false
+  queue: max
+jobs:
+  pc:
+    if: ${{ github.repository == 'papaneko-ai/kyoto-keiba-ai' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && (inputs.phase == 'daytime' || inputs.phase == 'PC') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      PYTHONPATH: .
+      KYOTO_TARGET_DAY: ${{ inputs.race_day }}
+      COLLECTOR_SHA: '75be17c2fb9c689be0e67de2db62e26219a6348c'
+      GH_TOKEN: ${{ github.token }}
+      ARCHIVE_KEY: ${{ secrets.KYOTO_JRA_ARCHIVE_AES256_HEX }}
+      KYOTO_WEEKEND_HTTP_APPROVED: 'YES'
+      KYOTO_AUX_HTTP_APPROVED: 'NO'
+      KYOTO_POSTRACE_HTTP_APPROVED: 'NO'
+      KYOTO_SHARED_CLAIM_ACTIVATE: ${{ vars.KYOTO_SHARED_CLAIM_ACTIVATE || 'NO' }}
+      KYOTO_SHARED_CLAIM_TARGET: 'PRODUCTION'
+      KYOTO_SHARED_CLAIM_PRODUCTION_APPROVED: ${{ vars.KYOTO_SHARED_CLAIM_PRODUCTION_APPROVED || 'NO' }}
+      KYOTO_SHARED_CLAIM_APPROVED_PRODUCTION_HOST: ${{ vars.KYOTO_SHARED_CLAIM_APPROVED_PRODUCTION_HOST }}
+      KYOTO_SHARED_CLAIM_TURSO_URL: ${{ vars.KYOTO_SHARED_CLAIM_TURSO_URL }}
+      KYOTO_SHARED_CLAIM_TURSO_TOKEN: ${{ secrets.KYOTO_SHARED_CLAIM_TURSO_TOKEN }}
+    steps:
+      - name: Record actual runner start for raw preservation reserve
+        run: echo "KYOTO_JOB_START_SECONDS=$(cut -d. -f1 /proc/uptime)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.COLLECTOR_SHA }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11.18'
+      - name: Install tested collector dependencies
+        run: python -m pip install --no-deps beautifulsoup4==4.15.0 soupsieve==4.1.3 typing-extensions==4.16.0 cryptography==46.0.7 cffi==2.1.1 pycparser==3.12
+      - name: Check actual source revision and meeting identity
+        id: guard
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$COLLECTOR_SHA"
+          python - <<'PY'
+          import os,re
+          from diagnostics.kyoto_acquisition_context import require_meeting_day
+          require_meeting_day(os.environ['KYOTO_TARGET_DAY'])
+          assert re.fullmatch(r'[0-9a-fA-F]{64}',os.environ['ARCHIVE_KEY'])
+          PY
+      - name: Optional shared claim schema diagnostic
+        continue-on-error: true
+        run: python -m diagnostics.kyoto_impl23_claim_preflight --day "$KYOTO_TARGET_DAY"
+      - name: Capture independently observed PC sources
+        run: |
+          set -euo pipefail
+          elapsed=$(( $(cut -d. -f1 /proc/uptime) - KYOTO_JOB_START_SECONDS ))
+          remaining=$(( 1200 - 120 - elapsed ))
+          if (( remaining < 1 )); then remaining=1; fi
+          timeout --signal=TERM --kill-after=5s "${remaining}s" python -m diagnostics.kyoto_weekend_capture --day "$KYOTO_TARGET_DAY" --channel PC --source pc_raw --destination pc_sealed
+      - name: Inspect saved originals without suppressing preservation
+        if: always()
+        continue-on-error: true
+        run: python -m diagnostics.kyoto_weekend_postflight --day "$KYOTO_TARGET_DAY" --channel PC --root pc_raw
+      - name: Seal available originals even after a local failure
+        if: always()
+        run: python -m diagnostics.kyoto_weekend_capture --day "$KYOTO_TARGET_DAY" --channel PC --source pc_raw --destination pc_sealed --seal-only
+      - name: Preserve encrypted pc archive
+        if: always()
+        id: upload_primary
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: kyoto-pc-${{ github.run_id }}-${{ env.KYOTO_TARGET_DAY }}
+          path: pc_sealed/
+          retention-days: 90
+          if-no-files-found: error
+      - name: Retry the same archive upload after failure
+        if: ${{ always() && steps.upload_primary.outcome == 'failure' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: kyoto-pc-${{ github.run_id }}-${{ env.KYOTO_TARGET_DAY }}
+          path: pc_sealed/
+          retention-days: 90
+          if-no-files-found: error
+          overwrite: true
+  sp:
+    needs: pc
+    if: ${{ always() && github.repository == 'papaneko-ai/kyoto-keiba-ai' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && (inputs.phase == 'daytime' || inputs.phase == 'SP') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      PYTHONPATH: .
+      KYOTO_TARGET_DAY: ${{ inputs.race_day }}
+      COLLECTOR_SHA: '75be17c2fb9c689be0e67de2db62e26219a6348c'
+      GH_TOKEN: ${{ github.token }}
+      ARCHIVE_KEY: ${{ secrets.KYOTO_JRA_ARCHIVE_AES256_HEX }}
+      KYOTO_WEEKEND_HTTP_APPROVED: 'YES'
+      KYOTO_AUX_HTTP_APPROVED: 'NO'
+      KYOTO_POSTRACE_HTTP_APPROVED: 'NO'
+    steps:
+      - name: Record actual runner start for raw preservation reserve
+        run: echo "KYOTO_JOB_START_SECONDS=$(cut -d. -f1 /proc/uptime)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.COLLECTOR_SHA }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11.18'
+      - name: Install tested collector dependencies
+        run: python -m pip install --no-deps beautifulsoup4==4.15.0 soupsieve==4.1.3 typing-extensions==4.16.0 cryptography==46.0.7 cffi==2.1.1 pycparser==3.12
+      - name: Check actual source revision and meeting identity
+        id: guard
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$COLLECTOR_SHA"
+          python - <<'PY'
+          import os,re
+          from diagnostics.kyoto_acquisition_context import require_meeting_day
+          require_meeting_day(os.environ['KYOTO_TARGET_DAY'])
+          assert re.fullmatch(r'[0-9a-fA-F]{64}',os.environ['ARCHIVE_KEY'])
+          PY
+      - name: Preserve cross-job request separation
+        run: sleep 3
+      - name: Capture independently observed SP sources
+        run: |
+          set -euo pipefail
+          elapsed=$(( $(cut -d. -f1 /proc/uptime) - KYOTO_JOB_START_SECONDS ))
+          remaining=$(( 720 - 120 - elapsed ))
+          if (( remaining < 1 )); then remaining=1; fi
+          timeout --signal=TERM --kill-after=5s "${remaining}s" python -m diagnostics.kyoto_weekend_capture --day "$KYOTO_TARGET_DAY" --channel SP --source sp_raw --destination sp_sealed
+      - name: Inspect saved originals without suppressing preservation
+        if: always()
+        continue-on-error: true
+        run: python -m diagnostics.kyoto_weekend_postflight --day "$KYOTO_TARGET_DAY" --channel SP --root sp_raw
+      - name: Seal available originals even after a local failure
+        if: always()
+        run: python -m diagnostics.kyoto_weekend_capture --day "$KYOTO_TARGET_DAY" --channel SP --source sp_raw --destination sp_sealed --seal-only
+      - name: Preserve encrypted sp archive
+        if: always()
+        id: upload_primary
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: kyoto-sp-${{ github.run_id }}-${{ env.KYOTO_TARGET_DAY }}
+          path: sp_sealed/
+          retention-days: 90
+          if-no-files-found: error
+      - name: Retry the same archive upload after failure
+        if: ${{ always() && steps.upload_primary.outcome == 'failure' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: kyoto-sp-${{ github.run_id }}-${{ env.KYOTO_TARGET_DAY }}
+          path: sp_sealed/
+          retention-days: 90
+          if-no-files-found: error
+          overwrite: true
+  auxiliary:
+    if: ${{ github.repository == 'papaneko-ai/kyoto-keiba-ai' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.phase == 'auxiliary' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      PYTHONPATH: .
+      KYOTO_TARGET_DAY: ${{ inputs.race_day }}
+      COLLECTOR_SHA: '75be17c2fb9c689be0e67de2db62e26219a6348c'
+      GH_TOKEN: ${{ github.token }}
+      ARCHIVE_KEY: ${{ secrets.KYOTO_JRA_ARCHIVE_AES256_HEX }}
+      KYOTO_WEEKEND_HTTP_APPROVED: 'NO'
+      KYOTO_AUX_HTTP_APPROVED: 'YES'
+      KYOTO_POSTRACE_HTTP_APPROVED: 'NO'
+    steps:
+      - name: Record actual runner start for raw preservation reserve
+        run: echo "KYOTO_JOB_START_SECONDS=$(cut -d. -f1 /proc/uptime)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.COLLECTOR_SHA }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11.18'
+      - name: Install tested collector dependencies
+        run: python -m pip install --no-deps beautifulsoup4==4.15.0 soupsieve==4.1.3 typing-extensions==4.16.0 cryptography==46.0.7 cffi==2.1.1 pycparser==3.12
+      - name: Check actual source revision and meeting identity
+        id: guard
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$COLLECTOR_SHA"
+          python - <<'PY'
+          import os,re
+          from diagnostics.kyoto_acquisition_context import require_meeting_day
+          require_meeting_day(os.environ['KYOTO_TARGET_DAY'])
+          assert re.fullmatch(r'[0-9a-fA-F]{64}',os.environ['ARCHIVE_KEY'])
+          PY
+      - name: Capture auxiliary independently of other data families
+        run: python -m diagnostics.kyoto_impl30_auxiliary_refresh --day "$KYOTO_TARGET_DAY" --out auxiliary_sealed
+      - name: Preserve encrypted auxiliary archive
+        if: always()
+        id: upload_primary
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: kyoto-auxiliary-${{ github.run_id }}-${{ env.KYOTO_TARGET_DAY }}
+          path: auxiliary_sealed/
+          retention-days: 90
+          if-no-files-found: error
+      - name: Retry the same archive upload after failure
+        if: ${{ always() && steps.upload_primary.outcome == 'failure' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: kyoto-auxiliary-${{ github.run_id }}-${{ env.KYOTO_TARGET_DAY }}
+          path: auxiliary_sealed/
+          retention-days: 90
+          if-no-files-found: error
+          overwrite: true
+  postrace:
+    if: ${{ github.repository == 'papaneko-ai/kyoto-keiba-ai' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.phase == 'postrace' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 16
+    env:
+      PYTHONPATH: .
+      KYOTO_TARGET_DAY: ${{ inputs.race_day }}
+      COLLECTOR_SHA: '75be17c2fb9c689be0e67de2db62e26219a6348c'
+      GH_TOKEN: ${{ github.token }}
+      ARCHIVE_KEY: ${{ secrets.KYOTO_JRA_ARCHIVE_AES256_HEX }}
+      KYOTO_WEEKEND_HTTP_APPROVED: 'NO'
+      KYOTO_AUX_HTTP_APPROVED: 'NO'
+      KYOTO_POSTRACE_HTTP_APPROVED: 'YES'
+    steps:
+      - name: Record actual runner start for raw preservation reserve
+        run: echo "KYOTO_JOB_START_SECONDS=$(cut -d. -f1 /proc/uptime)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.COLLECTOR_SHA }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11.18'
+      - name: Install tested collector dependencies
+        run: python -m pip install --no-deps beautifulsoup4==4.15.0 soupsieve==4.1.3 typing-extensions==4.16.0 cryptography==46.0.7 cffi==2.1.1 pycparser==3.12
+      - name: Check actual source revision and meeting identity
+        id: guard
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$COLLECTOR_SHA"
+          python - <<'PY'
+          import os,re
+          from diagnostics.kyoto_acquisition_context import require_meeting_day
+          require_meeting_day(os.environ['KYOTO_TARGET_DAY'])
+          assert re.fullmatch(r'[0-9a-fA-F]{64}',os.environ['ARCHIVE_KEY'])
+          PY
+      - name: Capture postrace independently of other data families
+        run: python -m diagnostics.kyoto_impl30_postrace_runtime --day "$KYOTO_TARGET_DAY" --out postrace_sealed
+      - name: Preserve encrypted postrace archive
+        if: always()
+        id: upload_primary
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: kyoto-postrace-${{ github.run_id }}-${{ env.KYOTO_TARGET_DAY }}
+          path: postrace_sealed/
+          retention-days: 90
+          if-no-files-found: error
+      - name: Retry the same archive upload after failure
+        if: ${{ always() && steps.upload_primary.outcome == 'failure' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: kyoto-postrace-${{ github.run_id }}-${{ env.KYOTO_TARGET_DAY }}
+          path: postrace_sealed/
+          retention-days: 90
+          if-no-files-found: error
+          overwrite: true

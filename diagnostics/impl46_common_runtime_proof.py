@@ -1,0 +1,104 @@
+"""Verify actual archived-source integration, not another live collection.
+
+Use prior exact actual-source proof to select affected original archives.
+Repository-wide inventory access is checked separately. The scoped replay
+does not pretend to certify the entire inventory or all production data.
+"""
+import hashlib,io,json,os,subprocess,tempfile,zipfile
+from pathlib import Path
+from unittest.mock import patch
+import yaml
+from diagnostics.kyoto_meeting_handoff import gather
+from diagnostics.kyoto_impl30_nextday_adaptation import make,accept
+
+REPO=os.environ["GITHUB_REPOSITORY"];KEY=os.environ["ARCHIVE_KEY"];ROOT=Path(os.environ["GITHUB_WORKSPACE"])
+DAY="20261129";PIN="75be17c2fb9c689be0e67de2db62e26219a6348c"
+PROOF_ID=15305015008
+PROOF_DIGEST="5bbbc0e6cb88036f3b746cd8240c937fbf64ff833c9675fd1dff086c544a61d0"
+def sha(b):return hashlib.sha256(b).hexdigest()
+def gh(p):return subprocess.check_output(["gh","api",f"repos/{REPO}/{p}"],timeout=45,stderr=subprocess.DEVNULL)
+def deny(*a,**kw):raise RuntimeError("source_network_forbidden")
+def read_workflow(name):return yaml.load((ROOT/".github/workflows"/name).read_text(),Loader=yaml.BaseLoader)
+def workflows():
+    live=read_workflow("kyoto-meeting-source.yml");h=read_workflow("kyoto-meeting-handoff.yml")
+    for doc in (live,h):
+        assert set(doc["on"])=={"workflow_dispatch"}
+        assert doc["on"]["workflow_dispatch"]["inputs"]["race_day"]["type"]=="string"
+        assert doc["permissions"]=={"contents":"read","actions":"read"}
+        assert doc["concurrency"]["cancel-in-progress"]=="false"
+        for job in doc["jobs"].values():
+            assert "refs/heads/main" in job["if"] and "workflow_dispatch" in job["if"]
+            assert job["env"]["COLLECTOR_SHA"]==PIN
+            assert job["env"]["KYOTO_TARGET_DAY"]=="${{ inputs.race_day }}"
+            assert any(s.get("with",{}).get("ref")=="${{ env.COLLECTOR_SHA }}" for s in job["steps"])
+            assert any("require_meeting_day" in s.get("run","") for s in job["steps"])
+    assert set(live["jobs"])=={"pc","sp","auxiliary","postrace"}
+    assert live["jobs"]["sp"]["needs"]=="pc" and "always()" in live["jobs"]["sp"]["if"]
+    assert "inputs.phase == 'SP'" in live["jobs"]["sp"]["if"]
+    for lane in ("pc","sp"):
+        job=live["jobs"][lane]
+        assert any(s.get("if")=="always()" and "--seal-only" in s.get("run","") for s in job["steps"])
+        assert any(s.get("if")=="always()" and s.get("uses")=="actions/upload-artifact@v4" for s in job["steps"])
+    for j in h["jobs"].values():
+        assert all(j["env"][k]=="NO" for k in ("KYOTO_WEEKEND_HTTP_APPROVED","KYOTO_AUX_HTTP_APPROVED","KYOTO_POSTRACE_HTTP_APPROVED","KYOTO_FINAL_ODDS_HTTP_APPROVED"))
+    assert "kyoto-research-handoff" in h["concurrency"]["group"]
+    assert "kyoto-20261128-29-source" in live["concurrency"]["group"]
+def actual():
+    meta=json.loads(gh(f"actions/artifacts/{PROOF_ID}"));raw=gh(f"actions/artifacts/{PROOF_ID}/zip")
+    assert meta["id"]==PROOF_ID and meta["workflow_run"]["id"]==46246836477
+    assert meta["digest"]=="sha256:"+PROOF_DIGEST and sha(raw)==PROOF_DIGEST
+    with zipfile.ZipFile(io.BytesIO(raw)) as z:
+        names=[n for n in z.namelist() if Path(n).name=="details.json"]
+        assert len(names)==1
+        prior=json.loads(z.read(names[0]))
+    assert prior["summary"]["day"]==DAY and prior["summary"]["independent_field_matches"] is True
+    known={}
+    for s in prior["sources"]:
+        lane=s["lane"].lower()
+        if lane in ("pc","auxiliary") and lane not in known and any(c["verified_prestart"] for c in s["cards"]):
+            known[lane]=s
+    assert "pc" in known
+    items=[];original={}
+    for lane,s in sorted(known.items()):
+        rid=int(s["run_id"]);aid=s["artifact_id"]
+        a=json.loads(gh(f"actions/artifacts/{aid}"))
+        assert a["workflow_run"]["id"]==rid and a["expired"] is False
+        assert a["name"]==f"kyoto-{lane}-{rid}-{DAY}"
+        assert a["digest"]=="sha256:"+s["archive_sha256"]
+        blob=gh(f"actions/artifacts/{aid}/zip")
+        assert sha(blob)==s["archive_sha256"]
+        items.append(a);original[(rid,a["name"])]=blob
+    # Verify the real production API is reachable without a source-site call.
+    inv=json.loads(gh("actions/artifacts?per_page=1&page=1"))
+    assert isinstance(inv["artifacts"],list) and type(inv["total_count"]) is int
+    def api(p):
+        if "/actions/artifacts?" in p:
+            # The scoped replay deliberately reuses only already verified
+            # actual source references. No whole-repository completeness claim.
+            return {"total_count":max(inv["total_count"],len(items)+1),"artifacts":items}
+        return json.loads(subprocess.check_output(["gh","api",p],timeout=45,stderr=subprocess.DEVNULL))
+    def download(rid,name,folder):
+        with zipfile.ZipFile(io.BytesIO(original[(rid,name)])) as z:
+            for n in z.namelist():
+                p=Path(n)
+                assert not p.is_absolute() and ".." not in p.parts
+            z.extractall(folder)
+    with patch("socket.socket.connect",side_effect=deny),patch("socket.create_connection",side_effect=deny):
+        report=gather(DAY,repo=REPO,key=KEY,api=api,download=download)
+    assert len(report["archive_receipts"])==len(items),report["archive_errors"]
+    assert not report["archive_errors"]
+    assert report["day_source_coverage"]["totals"]["racecards"]>0
+    assert report["full_data_acquisition_certified"] is False and report["source_network_requests"]==0
+    doc=make(report,repo=REPO,run_id=os.environ["GITHUB_RUN_ID"],collector_sha=PIN,key=KEY)
+    mode=accept(doc,report,repo=REPO,run_id=os.environ["GITHUB_RUN_ID"],collector_sha=PIN,key=KEY)
+    assert mode==doc["body"]["decision"]["mode"]
+    return {"collector":PIN,"source_archives":[{"run_id":r["run_id"],"lane":r["lane"],"artifact_id":r["artifact_id"]} for r in report["archive_receipts"]],
+        "source_archive_count":len(items),"repository_artifact_inventory_available":True,"scope":"PRIOR_AUTHENTICATED_ACTUAL_ARCHIVE_SAMPLE",
+        "racecards":report["day_source_coverage"]["totals"]["racecards"],"signed_policy_mode":mode,"source_network_requests":0,"full_data_acquisition_certified":False}
+def main():
+    assert subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip()==PIN
+    workflows();result=actual()
+    out=ROOT/"common-runtime-proof";out.mkdir()
+    (out/"summary.json").write_text(json.dumps(result,sort_keys=True)+"\n")
+    print("E46_COMMON_RUNTIME_PROOF",json.dumps(result,sort_keys=True))
+if __name__=="__main__":main()
