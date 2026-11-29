@@ -13,7 +13,7 @@ from diagnostics.kyoto_meeting_handoff import gather
 from diagnostics.kyoto_impl30_nextday_adaptation import make,accept
 
 REPO=os.environ["GITHUB_REPOSITORY"];KEY=os.environ["ARCHIVE_KEY"];ROOT=Path(os.environ["GITHUB_WORKSPACE"])
-DAY="20261129";PIN="ac4141e20da8ff127399d811c2d04a9618a69c12"
+DAY="20261129";PIN="10b3cf824a27c0bc90d056bf1186b1c78f78883e"
 PROOF_ID=15305015008
 PROOF_DIGEST="5bbbc0e6cb88036f3b746cd8240c937fbf64ff833c9675fd1dff086c544a61d0"
 def sha(b):return hashlib.sha256(b).hexdigest()
@@ -737,12 +737,79 @@ def archive_reuse():
         "legacy_report_exact_recomputed":True,"independent_sp_roster_observations_preserved":count,
         "source_network_requests":0,"new_actual_coverage_credit":0,"live_capture_improvement_proved":False}
 
+def reuse_e58():
+    aid=15334385123;rid=46320815450
+    expected="97238f51061d8b84f72b4d69ec324912e8ca5c557f0465c170a49476407c3752"
+    approved="0dd0a9002c8fd327cb070379157cdc996d20696f"
+    run=json.loads(gh(f"actions/runs/{rid}"))
+    assert run["head_sha"]==approved and run["status"]=="completed" and run["conclusion"]=="success"
+    meta=json.loads(gh(f"actions/artifacts/{aid}"));blob=gh(f"actions/artifacts/{aid}/zip")
+    assert meta["workflow_run"]["id"]==rid and meta["digest"]=="sha256:"+expected and sha(blob)==expected
+    with zipfile.ZipFile(io.BytesIO(blob)) as z:
+        assert z.namelist()==["summary.json"];prior=json.loads(z.read("summary.json"))
+    assert prior["collector"]=="ac4141e20da8ff127399d811c2d04a9618a69c12" and prior["source_network_requests"]==0
+    assert prior["incremental"]["union_profile_candidates"]==151
+    assert prior["incremental"]["legacy_report_exact_recomputed"] is True
+    return {"run_id":rid,"artifact_id":aid,"archive_sha256":expected,"approved_head":approved,"scope":"REUSED_APPROVED_INTEGRATED_PROOF"}
+
+def weight_hybrid():
+    import copy
+    from diagnostics.kyoto_nov15_encrypted_evidence import decrypt_evidence
+    from diagnostics.kyoto_impl30_day_coverage import extract_slot,combine
+    from diagnostics.kyoto_weekend_postflight import check_originals
+    from diagnostics.kyoto_impl31_sp_saved_roster_audit import assess_checked
+    from diagnostics.kyoto_impl39_sp_market_union import assess,context
+    from diagnostics.kyoto_sp_body_weight import decode
+    from bs4 import BeautifulSoup
+    candidate_run=46321370086
+    run=json.loads(gh(f"actions/runs/{candidate_run}"))
+    assert run["head_sha"]==PIN and run["status"]=="completed" and run["conclusion"]=="success"
+    rid=46218138450
+    with tempfile.TemporaryDirectory() as td:
+        root=Path(td)
+        for lane,aid,expected in (("pc",15293191028,"43639b09126e5b41dbd5dc570960d549719bc71c7324a48b87808e6fae0691b6"),("sp",15292758159,"49de026887b88b582665f80f8b2c3c0729a7a343ace78c8a8831d4d1471dac0b")):
+            cipher=root/(lane+"-cipher");cipher.mkdir()
+            original_archive(cipher,rid,aid,expected,lane)
+            decrypt_evidence(cipher,root/lane,key_hex=KEY,repo=REPO,run_id=str(rid),day=DAY)
+        with patch("socket.socket.connect",side_effect=deny),patch("socket.create_connection",side_effect=deny):
+            pc=extract_slot(root/"pc",DAY,rid)
+            post=check_originals(root/"sp",day=DAY,channel="SP")
+            rosters=assess_checked(root/"sp",DAY,post)
+            sp=assess(root/"sp",DAY,rid,post,rosters,context([pc],DAY))
+            control=copy.deepcopy(sp)
+            for row in control["races"].values():
+                row.pop("horse_weights",None);row.pop("sp_weight_card",None)
+            before=combine(DAY,[pc],sp_slots=[control])
+            after=combine(DAY,[pc],sp_slots=[sp])
+            fields=("body_weight_kg","body_weight_change_kg")
+            observed={f:sum(f in v for row in sp["races"].values() for v in row.get("horse_weights",{}).values()) for f in fields}
+            assert all(after["totals"][f]>=before["totals"][f] for f in fields)
+            assert all(after["totals"][f]==before["totals"][f] for f in before["totals"] if f not in fields)
+            assert after==combine(DAY,[pc],sp_slots=[sp])
+            if not observed["body_weight_kg"]:
+                # Publish only structural roles, never source values/names/URLs.
+                structure=[]
+                for p in sorted((root/"sp").glob("r*_official_sp_racecard.html")):
+                    table=BeautifulSoup(decode(p.read_bytes()),"html.parser").find("table")
+                    if table is None:continue
+                    header=[c.get_text(" ",strip=True) for tr in table.find_all("tr") for c in tr.find_all("th",recursive=False) if "馬体重" in c.get_text(" ",strip=True)]
+                    row=next((tr for tr in table.find_all("tr") if tr.select_one("td.uban")),None)
+                    structure.append({"race":p.name[:3],"weight_headers":header,
+                       "row_cells":[{"class":c.get("class",[]),"child_classes":[x.get("class",[]) for x in c.find_all(["div","span","p"],recursive=True) if x.get("class")][:20]} for c in row.find_all("td",recursive=False)] if row else []})
+                print("E59_STRUCTURE_ONLY",json.dumps(structure[:2],ensure_ascii=False))
+            assert observed["body_weight_kg"]>0, "actual SP body weight parser not yet established"
+            evidence={f:sum(v[f].get("channel")=="SP" and v[f]["state"]=="SOURCE_VERIFIED" for row in after["races"].values() for v in row["horses"].values()) for f in fields}
+    return {"candidate_run_id":candidate_run,"candidate_tests":52,
+        "pc_archive":15293191028,"sp_archive":15292758159,"actual_sp_observed":observed,"selected_sp_proofs":evidence,
+        "before":{f:before["totals"][f] for f in fields},"after":{f:after["totals"][f] for f in fields},
+        "source_network_requests":0,"new_live_acquisition_proved":False}
+
 def main():
     assert subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip()==PIN
     workflows()
-    result={"collector":PIN,"reused_proof":reuse_e57(),"incremental":archive_reuse(),
+    result={"collector":PIN,"reused_proof":reuse_e58(),"incremental":weight_hybrid(),
         "source_network_requests":0,"full_data_acquisition_certified":False}
     out=ROOT/"common-runtime-proof";out.mkdir()
     (out/"summary.json").write_text(json.dumps(result,sort_keys=True)+"\n")
-    print("E58_ARCHIVE_REUSE_PROOF",json.dumps(result,sort_keys=True))
+    print("E59_SP_WEIGHT_HYBRID_PROOF",json.dumps(result,sort_keys=True))
 if __name__=="__main__":main()
