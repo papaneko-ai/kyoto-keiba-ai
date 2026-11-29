@@ -107,12 +107,25 @@ class TestSelection(unittest.TestCase):
         self.assertEqual(item["source"],"cd4ebdc588c4c17126c8eeeb8a8fe0a10c77e4ce")
         self.assertEqual(item["preflight_run"],46229291502)
         self.assertEqual(item["day"],"20261129")
+        from diagnostics.kyoto_impl30_collector_selection import AUXILIARY_MARKET_PRIMARY_RECEIPT as primary, MOISTURE_ORIGINAL_REVIEW_RECEIPT as moisture
+        self.assertEqual(primary["previous_source"],item["source"])
+        self.assertEqual(primary["source"],"8303fcd8b90356644a94102c7c56371ce781910b")
+        self.assertEqual(primary["day"],"20261129")
+        self.assertEqual(primary["preflight_run"],46231000152)
+        self.assertEqual(primary["original_replay_run"],46231073533)
+        self.assertEqual(primary["authenticated_originals"],11)
+        self.assertFalse(primary["performance_advantage_proven"])
+        self.assertEqual(primary["new_market_credit"],0)
+        self.assertEqual(moisture["historical_fields"],4)
+        self.assertEqual(moisture["prestart_credit"],0)
+        self.assertFalse(moisture["publication_time_verified"])
         for name in ("auxiliary-refresh","result-handoff"):
             content=(root/("kyoto-20261128-29-"+name+".yml")).read_text()
-            expected=item["source"] if name=="auxiliary-refresh" else DEPLOYED_RECEIPT["override"]
-            unexpected=DEPLOYED_RECEIPT["override"] if name=="auxiliary-refresh" else item["source"]
+            expected=primary["source"] if name=="auxiliary-refresh" else DEPLOYED_RECEIPT["override"]
+            unexpected=DEPLOYED_RECEIPT["override"] if name=="auxiliary-refresh" else primary["source"]
             self.assertIn(expected,content)
             self.assertNotIn(unexpected,content)
+            self.assertNotIn(item["source"],content)
             self.assertNotIn(aux["source"],content)
             self.assertNotIn(IMPL43_POSITIVE_DEPLOYED_RECEIPT["override"],content)
             self.assertNotIn(IMPL43_NO_CASCADE_DEPLOYED_RECEIPT["override"],content)

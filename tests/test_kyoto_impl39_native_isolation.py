@@ -82,7 +82,11 @@ class Isolation(unittest.TestCase):
                     self.assertEqual(item["previous_source"],rec["source"])
                     self.assertEqual(item["preflight_run"],46229291502)
                     self.assertEqual(item["day"],"20261129")
-                    aux_ref=DAY_REF.replace(SUNDAY_PIN,item["source"])
+                    from diagnostics.kyoto_impl30_collector_selection import AUXILIARY_MARKET_PRIMARY_RECEIPT as primary
+                    self.assertEqual(primary["previous_source"],item["source"])
+                    self.assertEqual(primary["day"],"20261129")
+                    self.assertEqual(primary["preflight_run"],46231000152)
+                    aux_ref=DAY_REF.replace(SUNDAY_PIN,primary["source"])
                     j["steps"][0]["with"]["ref"]=aux_ref
                     for s in j["steps"]:
                         if 'test "$(git rev-parse HEAD)"' in s.get("run",""):

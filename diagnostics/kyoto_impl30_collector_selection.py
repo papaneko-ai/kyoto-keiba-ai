@@ -334,3 +334,37 @@ def main():
     print("COLLECTOR_SELECTION="+reason+" SHA="+selected)
 
 if __name__=="__main__":main()
+
+# Independently tested source pin and immutable proof receipts. No performance credit.
+AUXILIARY_MARKET_PRIMARY_RECEIPT={
+    "day":"20261129",
+    "previous_source":AUXILIARY_MARKET_ITEM_RECOVERY_RECEIPT["source"],
+    "source":"8303fcd8b90356644a94102c7c56371ce781910b",
+    "preflight_run":46231000152,
+    "preflight_job":141246535669,
+    "preflight_artifact_id":15298575052,
+    "preflight_artifact_sha256":"12d97e99a140879cfabced3604003178450180a73d93cc364324fe8be7400d3b",
+    "original_replay_run":46231073533,
+    "original_replay_artifact_id":15298325539,
+    "original_replay_artifact_sha256":"eba6bb4de5329fe292d84f94b7927b90673c30664bc9f935b5cb6f730865b1fd",
+    "authenticated_originals":11,
+    "actual_replay_primary":"PC",
+    "performance_advantage_proven":False,
+    "new_market_credit":0,
+}
+MOISTURE_ORIGINAL_REVIEW_RECEIPT={
+    "day":"20261129",
+    "source":"6c22a0e5914d43eef21280512a6b5b8f8b9fa743",
+    "original_run":46231227851,
+    "original_artifact_id":15298355971,
+    "original_artifact_sha256":"d56418405594ff9ca771b26b61abdbbeab6b25441929f377bd4913bbf8cf3d",
+    "raw_sha256":"ad462a714b8602f1ff504ea8a3f01ff564385c9c2f2adaad06c7371c1eb99a7e",
+    "replay_run":46231485250,
+    "replay_artifact_id":15298516036,
+    "replay_artifact_sha256":"443a4af25ead3ff8f9707da947f8009938f692c37f1574a967e13909882f83a3",
+    "measurement_utc":"2026-11-28T21:00:00+00:00",
+    "capture_utc":"2026-11-29T05:55:58.150142+00:00",
+    "historical_fields":4,
+    "prestart_credit":0,
+    "publication_time_verified":False,
+}
