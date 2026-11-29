@@ -30,7 +30,7 @@ def fixed_moisture_research(day,rid,item,run,repo):
         and run.get("event")=="push" and run.get("status")=="completed"
         and str(run.get("path","")).split("@",1)[0]==".github/workflows/impl44-moisture-source-proof.yml")
 
-def gather(day,*,repo,key,api,download,next_day=None,clock=time.monotonic,deadline=None,postrace_loader=None):
+def gather(day,*,repo,key,api,download,next_day=None,clock=time.monotonic,deadline=None,postrace_loader=None,workout_loader=None):
     require_meeting_day(day)
     if next_day is not None:
         require_meeting_day(next_day)
@@ -113,7 +113,7 @@ def gather(day,*,repo,key,api,download,next_day=None,clock=time.monotonic,deadli
                         "authenticated_originals":True,"replayed_races":len(slot.get("races",{}))})
                     # Reuse the named roster of the same independently opened
                     # racecard. Match its digest again to the selected day union.
-                    if postrace_loader is not None:
+                    if postrace_loader is not None or workout_loader is not None:
                         for n,row in slot.get("races",{}).items():
                             try:
                                 race=int(n)
@@ -137,12 +137,16 @@ def gather(day,*,repo,key,api,download,next_day=None,clock=time.monotonic,deadli
     if postrace_loader is not None:
         try:coverage,postrace_union=postrace_loader(day,coverage,named_candidates)
         except Exception as exc:postrace_union={"state":"LOCAL_REPLAY_FAILURE","error_class":type(exc).__name__,"full_data_acquisition_certified":False}
+    workout_union={"state":"NOT_REQUESTED","full_data_acquisition_certified":False}
+    if workout_loader is not None:
+        try:workout_union=workout_loader(day,coverage,named_candidates)
+        except Exception as exc:workout_union={"state":"LOCAL_REPLAY_FAILURE","error_class":type(exc).__name__,"full_data_acquisition_certified":False}
     return {"schema":"kyoto_meeting_handoff.v1","day":day,"next_day":next_day,
         "github_run_listing_complete":index_complete,
         "all_run_metadata_screened":index_complete and not errors,
         "archive_receipts":receipts,"archive_errors":errors,
         "day_source_coverage":coverage,
-        "condition_sources":conditions,"condition_union":condition_union,"postrace_union":postrace_union,
+        "condition_sources":conditions,"condition_union":condition_union,"postrace_union":postrace_union,"workout_union":workout_union,
         "source_only":True,"source_network_requests":0,"full_data_acquisition_certified":False}
 
 def main():
@@ -173,7 +177,16 @@ def main():
             raw=subprocess.check_output(["gh","api",f"repos/{repo}/{path}"],stderr=subprocess.DEVNULL,timeout=min(35,remaining))
             return raw if binary else json.loads(raw)
         return build(day,coverage,candidates,repo=repo,key=key,get=gh,fetch_zip=lambda aid:gh(f"actions/artifacts/{aid}/zip",True))
-    report=gather(a.day,repo=repo,key=key,api=api,download=download,next_day=a.next_day,deadline=deadline,postrace_loader=postrace_loader)
+    def workout_loader(day,coverage,candidates):
+        from diagnostics.kyoto_meeting_workout_union import build
+        end=time.monotonic()+180
+        def gh(path,binary=False):
+            remaining=end-time.monotonic()
+            if remaining<=0:raise TimeoutError("workout_union_deadline")
+            raw=subprocess.check_output(["gh","api",f"repos/{repo}/{path}"],stderr=subprocess.DEVNULL,timeout=min(35,remaining))
+            return raw if binary else json.loads(raw)
+        return build(day,coverage,candidates,repo=repo,key=key,get=gh,fetch_zip=lambda aid:gh(f"actions/artifacts/{aid}/zip",True))
+    report=gather(a.day,repo=repo,key=key,api=api,download=download,next_day=a.next_day,deadline=deadline,postrace_loader=postrace_loader,workout_loader=workout_loader)
     a.out.mkdir()
     with (a.out/"report.json").open("x",encoding="utf8") as f:json.dump(report,f,sort_keys=True,ensure_ascii=False)
     sha=subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip()
