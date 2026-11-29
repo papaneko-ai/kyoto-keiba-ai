@@ -5,9 +5,9 @@ no raw source values, no fabricated horse counts, no inferred root causes.
 """
 import hashlib,json
 if __package__:
-    from .kyoto_semantic_data import RULES, nonapplicable
+    from .kyoto_semantic_data import RULES, nonapplicable, sha as is_sha
 else:
-    from kyoto_semantic_data import RULES, nonapplicable
+    from kyoto_semantic_data import RULES, nonapplicable, sha as is_sha
 
 SCHEMA="kyoto_day_item_repair_worklist.v1"
 O="two-source-production-observer.yml"; A="auxiliary-refresh.yml"
@@ -67,7 +67,7 @@ def build(report):
         raise ValueError("day_review_race_inventory")
     workflows=report["workflows"]
     route_refs={f:[source_refs(workflows,r) for r in routes] for f,routes in ROUTES.items()}
-    repair=[];verified=[];unknown=[];pending=[];not_applicable=[];semantic_not_applicable=[];weight_not_applicable=[];applicability=[];seen=set()
+    repair=[];verified=[];unknown=[];pending=[];not_applicable=[];semantic_not_applicable=[];weight_not_applicable=[];applicability=[];rejected_applicability=[];seen=set()
     def add(race,f,horse,state):
         key=cell_key(race,f,horse)
         if key in seen:raise ValueError("duplicate_repair_cell")
@@ -88,7 +88,8 @@ def build(report):
         if kind=="market":
             if reason!="OFFICIAL_NONSALE_EXPLICIT_BOTH_SECTIONS" or h is not None:raise ValueError("market_applicability_identity")
             e=a.get("evidence")
-            if not isinstance(e,list) or not e:raise ValueError("market_applicability_evidence")
+            if not isinstance(e,list) or not e or any(not isinstance(x,dict) or x.get("state")!="NOT_OFFERED_EXPLICIT_BOTH_SECTIONS" or not is_sha(x.get("archive_sha256")) or not is_sha(x.get("pdf_sha256")) or type(x.get("run_id")) is not int or x["run_id"]<=0 or type(x.get("artifact_id")) is not int or x["artifact_id"]<=0 for x in e):
+                raise ValueError("market_applicability_evidence")
             proof={"observations":e};target=not_applicable
         else:
             if not str(h).isdigit() or not 1<=int(h)<=18:raise ValueError("horse_applicability_identity")
@@ -113,8 +114,19 @@ def build(report):
         for f in r.get("unknown_horse_families",[]):
             if f not in HORSE:raise ValueError("unknown_horse_family")
             add(race,f,None,"UNKNOWN_HORSE_DENOMINATOR")
+        # Applicability failures must be local to the cell.  Preserve unrelated
+        # evidence; a rejected claim must never resolve the affected cell.
         for kind,field in (("market","market_not_applicable"),("weight","weight_not_applicable"),("semantic","semantic_not_applicable")):
-            for a in r.get(field,[]):add_exemption(r,a,kind)
+            for a in r.get(field,[]):
+                try:add_exemption(r,a,kind)
+                except (ValueError,TypeError,KeyError,AttributeError) as exc:
+                    a=a if isinstance(a,dict) else {}
+                    f=a.get("family");h=a.get("horse")
+                    rejected_applicability.append({"race":race,"family":f,"horse":h,"error":str(exc)[:100],"state":"APPLICABILITY_EVIDENCE_UNESTABLISHED"})
+                    if isinstance(f,str) and f in ROUTES and f!="cushion" and ((h is None and f not in HORSE) or (f in HORSE and str(h).isdigit() and 1<=int(h)<=18)):
+                        k=cell_key(race,f,h)
+                        occupied={cell_key(race,x.get("family"),x.get("horse")) for field2 in ("missing","bound_evidence") for x in r.get(field2,[])}
+                        if k not in seen and k not in occupied:add(race,f,h,"APPLICABILITY_EVIDENCE_UNESTABLISHED")
         for m in r.get("missing",[]):
             f=m["family"];h=m.get("horse")
             if f not in ROUTES or f=="cushion" or (h is not None and (f not in HORSE or not str(h).isdigit() or not 1<=int(h)<=18)):
@@ -146,7 +158,7 @@ def build(report):
             "coverage_sha256":sha(coverage),"coverage_counts":coverage.get("counts",{}),
             "route_evidence":route_refs,"repair_rows":repair,"unknown_denominator_rows":unknown,"not_due_rows":pending,
             "verified_bound_cells":verified,"market_not_applicable_rows":not_applicable,"semantic_not_applicable_rows":semantic_not_applicable,"weight_not_applicable_rows":weight_not_applicable,
-            "applicability_rows":applicability,"full_acquisition_certified":False,"automatic_code_promotion":False,"root_causes_closed":0}
+            "applicability_rows":applicability,"rejected_applicability_rows":rejected_applicability,"full_acquisition_certified":False,"automatic_code_promotion":False,"root_causes_closed":0}
 
 def compare_slot(worklist,slot_report):
     """Separate other-slot/lane compensation from still unestablished cells.
