@@ -16,7 +16,7 @@ def inputs(root,day):
     root.mkdir();raw=root/'g03';saved=root/'saved';saved.mkdir()
     def fetch(url):
         return card(count=3,race=source_race(url),day=day).replace(b'</html>',SEED.replace(b'<html>',b''))
-    report=acquire_all(day=day,root=raw,meeting_raw=meeting().replace(b'20261121',day.encode()),
+    report=acquire_all(day=day,root=raw,meeting_raw=meeting().replace(b'20261121',day.encode()).replace(b'pw01dde01082026',b'pw01dde0108'+day[:4].encode()),
         meeting_url=PARENT,fetch=fetch,captured_at_utc=lambda:day[:4]+'-'+day[4:6]+'-'+day[6:]+'T00:00:00Z',allowed=True)
     assert report['complete'], report
     for f in raw.iterdir():f.rename(saved/('g03_'+f.name))
