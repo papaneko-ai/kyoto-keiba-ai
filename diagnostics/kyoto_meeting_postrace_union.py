@@ -16,8 +16,11 @@ def match_rosters(coverage,candidates):
         row=coverage.get("races",{}).get(str(n),{})
         if row.get("state")!="ROSTER_VERIFIED":continue
         for named in candidates.get(n,[]):
-            if digest(named)==row.get("named_roster_digest"):
-                roster[n]=named;starts[n]=row["start_utc"];break
+            try:
+                if digest(named)==row.get("named_roster_digest"):
+                    start=row["start_utc"]
+                    roster[n]=named;starts[n]=start;break
+            except (KeyError,TypeError,ValueError,AttributeError):continue
     return roster,starts
 
 def build(day,coverage,candidates,*,repo,key,get,fetch_zip,sale_report_loader=None):

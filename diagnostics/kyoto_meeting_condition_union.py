@@ -29,6 +29,10 @@ def read(lane,raw,day):
         raise ValueError("condition_observation_unestablished")
     return observation
 def cells(day,source):
+    if not isinstance(source,dict):raise ValueError("condition_source_shape")
+    rid=source["run_id"];aid=source["artifact_id"]
+    if (type(rid) not in (int,str) or not re.fullmatch(r"[1-9][0-9]*",str(rid))
+        or type(aid) is not int or aid<=0):raise ValueError("condition_source_identity")
     o=source["observation"];lane=source["lane"];captured=utc(o["captured_at_utc"])
     if o["day"]!=day or o.get("venue")!="京都" or not re.fullmatch(r"[a-f0-9]{64}",o["source_sha256"]):
         raise ValueError("condition_identity")
@@ -38,13 +42,17 @@ def cells(day,source):
         rows=[{"measurement_utc":o["measurement_utc"],"fields":{"cushion_value":o["cushion_value"]}}]
     elif lane=="moisture":rows=o.get("observations",[])
     else:raise ValueError("condition_lane")
+    if not isinstance(rows,list):raise ValueError("condition_rows")
+    allowed={"cushion_value"} if lane=="cushion" else set(MOISTURE_FIELDS.values())
     for row in rows:
         try:
             measured=utc(row["measurement_utc"])
             if measured.astimezone(JST).strftime("%Y%m%d")!=day or measured>captured:continue
+            fields=row.get("fields",{})
+            if not isinstance(fields,dict):continue
         except (KeyError,TypeError,ValueError,AttributeError):continue
-        for family,value in row.get("fields",{}).items():
-            if family not in FAMILIES:continue
+        for family,value in fields.items():
+            if family not in allowed or type(value) not in (int,str,float):continue
             try:
                 val=Decimal(value)
                 if not val.is_finite() or not 0<=val<=100 or (family=="cushion_value" and val==0):continue
@@ -59,7 +67,7 @@ def combine(day,coverage,sources):
     for source in sources:
         try:observations.extend(cells(day,source))
         except (KeyError,ValueError,TypeError,AttributeError) as exc:
-            errors.append({"run_id":source.get("run_id"),"error_class":type(exc).__name__})
+            errors.append({"run_id":source.get("run_id") if isinstance(source,dict) else None,"error_class":type(exc).__name__})
     observations.sort(key=lambda x:(x["family"],x["measurement_utc"],x["captured_at_utc"],int(x["run_id"]),x["source_sha256"],x["value"]))
     per_race={};counts=dict.fromkeys(FAMILIES,0)
     for n,r in coverage.get("races",{}).items():

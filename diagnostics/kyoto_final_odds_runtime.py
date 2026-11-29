@@ -62,8 +62,9 @@ def run_identity(r,rid,day,workflow):
 def workflow_of(run):
     return str(run.get("path","")).split("@",1)[0].rsplit("/",1)[-1]
 
-def exact_runs(day,workflow,*,get=api,errors=None):
-    out=[];seen=set();page=1
+def exact_run_batches(day,workflow,*,get=api,errors=None):
+    """Yield discovered original producers before reading the next index page."""
+    seen=set();page=1
     while True:
         query="" if workflow in (GENERIC_PARENT,GENERIC_FINAL) else f"created={date(day)}&"
         try:
@@ -73,29 +74,42 @@ def exact_runs(day,workflow,*,get=api,errors=None):
         except Exception as e:
             if errors is None:raise
             errors.append({"workflow":workflow,"page":page,"error_class":type(e).__name__});break
-        new=set()
+        new=set();batch=[]
         for r in rows:
-            if not isinstance(r,dict) or type(r.get("id")) is not int or r["id"] in seen:continue
+            if not isinstance(r,dict) or type(r.get("id")) is not int or r["id"] in seen or r["id"] in new:continue
             new.add(r["id"])
-            try:out.append(run_identity(r,r["id"],day,workflow))
+            try:
+                checked=run_identity(r,r["id"],day,workflow)
+                utc(checked["created_at"])
+                batch.append(checked)
             except (ValueError,KeyError,TypeError,AttributeError):continue
         seen.update(new)
+        if batch:yield sorted(batch,key=lambda r:(r["created_at"],r["id"]),reverse=True)
         if page*100>=total:break
         if len(rows)<100 or not new:
             if errors is not None:errors.append({"workflow":workflow,"page":page,"state":"ARCHIVE_INDEX_INCOMPLETE"})
             else:raise FinalOddsRejected("archive_index_incomplete")
             break
         page+=1
-    return sorted(out,key=lambda r:(r["created_at"],r["id"]),reverse=True)
 
-def all_runs(day,kind,get,errors):
-    # Fixed historic paths describe known archive locations only.
+def exact_runs(day,workflow,*,get=api,errors=None):
+    return sorted((r for batch in exact_run_batches(day,workflow,get=get,errors=errors) for r in batch),
+                  key=lambda r:(r["created_at"],r["id"]),reverse=True)
+
+def run_batches(day,kind,get,errors):
+    # Prefer the meeting-specific production route for new meetings; retain
+    # historical workflows as archive locations for the original two days.
     historical=[PARENT if kind=="parent" else WORKFLOW] if day in ("20261128","20261129") else []
     generic=[GENERIC_PARENT if kind=="parent" else GENERIC_FINAL]
-    out={}
+    seen=set()
     for workflow in historical+generic:
-        for row in exact_runs(day,workflow,get=get,errors=errors):out[row["id"]]=row
-    return list(out.values())
+        for batch in exact_run_batches(day,workflow,get=get,errors=errors):
+            fresh=[r for r in batch if r["id"] not in seen]
+            seen.update(r["id"] for r in fresh)
+            if fresh:yield fresh
+
+def all_runs(day,kind,get,errors):
+    return [r for batch in run_batches(day,kind,get,errors) for r in batch]
 
 def open_archive(root,day,rid,workflow,key,*,get=api,fetch_zip=download):
     run=run_identity(get(f"actions/runs/{rid}"),rid,day,workflow)
@@ -125,23 +139,31 @@ def open_archive(root,day,rid,workflow,key,*,get=api,fetch_zip=download):
 def parent_results(root,day,rid,key,*,get=api,fetch_zip=download,clock=time.monotonic,budget=120,opened=None):
     # A missing or failed trigger cannot discard independently authenticated
     # earlier result seeds for the same meeting.
-    errors=[];runs={}
-    if rid is not None:
-        try:
-            trigger=get(f"actions/runs/{rid}")
-            runs[rid]=run_identity(trigger,rid,day,workflow_of(trigger))
-            if workflow_of(trigger) not in PARENTS:raise FinalOddsRejected("trigger_not_parent")
-        except Exception as e:
-            runs.pop(rid,None);errors.append({"scope":"trigger","run_id":rid,"error_class":type(e).__name__})
-    for row in all_runs(day,"parent",get,errors):runs[row["id"]]=row
-    runs=list(runs.values())
-    selected={};all_seeds={};end=clock()+budget
-    for run in sorted(runs,key=lambda x:(x["created_at"],x["id"]),reverse=True):
+    errors=[];seen=set();selected={};all_seeds={};end=clock()+budget
+    def bounded_get(path):
+        if clock()>=end:raise TimeoutError("parent_replay_budget")
+        return get(path)
+    def bounded_zip(aid):
+        if clock()>=end:raise TimeoutError("parent_replay_budget")
+        return fetch_zip(aid)
+    def candidates():
+        if rid is not None:
+            try:
+                trigger=bounded_get(f"actions/runs/{rid}")
+                run=run_identity(trigger,rid,day,workflow_of(trigger))
+                if workflow_of(trigger) not in PARENTS:raise FinalOddsRejected("trigger_not_parent")
+                yield run
+            except Exception as e:errors.append({"scope":"trigger","run_id":rid,"error_class":type(e).__name__})
+        for batch in run_batches(day,"parent",bounded_get,errors):
+            yield from batch
+    for run in candidates():
         pid=run["id"]
+        if pid in seen:continue
         if clock()>=end:
-            errors.append({"run_id":pid,"state":"PARENT_REPLAY_BUDGET"});continue
+            errors.append({"run_id":pid,"state":"PARENT_REPLAY_BUDGET"});break
+        seen.add(pid)
         try:
-            path,proof=open_archive(Path(root)/f"parent_{pid}",day,pid,workflow_of(run),key,get=get,fetch_zip=fetch_zip)
+            path,proof=open_archive(Path(root)/f"parent_{pid}",day,pid,workflow_of(run),key,get=bounded_get,fetch_zip=bounded_zip)
             if opened is not None:opened.append((pid,path,proof))
             pages,_,missing=reopen_navigation(path,day,only_results=True)
             for race in RACES:
@@ -197,14 +219,19 @@ def replay_race(path,day,race,seed,*,out):
                "matrix_sha256":sha(canon(v["pairs"]))} for m,v in got["markets"].items() if v["state"]==FINAL}
 def previous_markets(root,day,current_run,key,selected,all_seeds,*,get=api,fetch_zip=download,clock=time.monotonic,budget=100):
     found={};conflicts=set();errors=[];end=clock()+budget
-    runs=all_runs(day,"final",get,errors)
-    for run in runs:
+    def bounded_get(path):
+        if clock()>=end:raise TimeoutError("final_replay_budget")
+        return get(path)
+    def bounded_zip(aid):
+        if clock()>=end:raise TimeoutError("final_replay_budget")
+        return fetch_zip(aid)
+    for run in (r for batch in run_batches(day,"final",bounded_get,errors) for r in batch):
         rid=run["id"]
         if str(rid)==str(current_run):continue
         if clock()>=end:
-            errors.append({"run_id":rid,"state":"FINAL_REPLAY_BUDGET"});continue
+            errors.append({"run_id":rid,"state":"FINAL_REPLAY_BUDGET"});break
         try:
-            path,proof=open_archive(Path(root)/f"final_{rid}",day,rid,workflow_of(run),key,get=get,fetch_zip=fetch_zip)
+            path,proof=open_archive(Path(root)/f"final_{rid}",day,rid,workflow_of(run),key,get=bounded_get,fetch_zip=bounded_zip)
             report=json.loads((path/"receipt.json").read_bytes())
             if report.get("schema")!=SCHEMA or report.get("day")!=day or set(report.get("races",{}))!={str(n) for n in RACES}:
                 raise FinalOddsRejected("final_day_receipt")

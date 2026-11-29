@@ -16,9 +16,9 @@ def utc(s):
     return x
 
 def identity(run,day,repo):
-    rid=run.get("id")
+    rid=run.get("id");head=run.get("head_repository")
     if (repo!=REPO or type(rid) is not int or rid<=0 or run.get("head_branch")!="main"
-        or run.get("head_repository",{}).get("full_name")!=repo or run.get("status")!="completed"
+        or not isinstance(head,dict) or head.get("full_name")!=repo or run.get("status")!="completed"
         or str(run.get("path","")).split("@",1)[0]!=".github/workflows/"+WORKFLOW
         or not re.fullmatch(r"[a-f0-9]{40}",run.get("head_sha",""))):
         return False
@@ -31,27 +31,33 @@ def identity(run,day,repo):
     # Historical scheduled collection was specifically for the previous day.
     return run.get("event")=="schedule" and day=="20261129" and created==day_date(day)+timedelta(days=1)
 
-def discover_runs(day,repo,get,errors):
-    out={};seen=set();page=1
+def discover_batches(day,repo,get,errors):
+    seen=set();page=1
     while True:
         try:
             d=get(f"actions/workflows/{WORKFLOW}/runs?branch=main&per_page=100"+(f"&page={page}" if page>1 else ""))
             rows=d["workflow_runs"];total=d["total_count"]
             if not isinstance(rows,list) or type(total) is not int or total<0:raise ValueError("report_index")
-            new=set()
+            new=set();batch=[]
             for run in rows:
                 if not isinstance(run,dict) or type(run.get("id")) is not int:continue
                 rid=run["id"]
                 if rid in seen or rid in new:continue
                 new.add(rid)
-                if identity(run,day,repo):out[rid]=run
+                try:
+                    if identity(run,day,repo):batch.append(run)
+                except (TypeError,ValueError,KeyError,AttributeError):
+                    errors.append({"stage":"REPORT_RUN_IDENTITY","run_id":rid})
             seen.update(new)
+            if batch:yield sorted(batch,key=lambda r:(r["created_at"],r["id"]),reverse=True)
             if page*100>=total:break
             if len(rows)<100 or not new:raise ValueError("report_index_incomplete")
             page+=1
         except Exception as exc:
             errors.append({"stage":"REPORT_RUN_INDEX","page":page,"error_class":type(exc).__name__});break
-    return sorted(out.values(),key=lambda r:(r["created_at"],r["id"]),reverse=True)
+def discover_runs(day,repo,get,errors):
+    return sorted((r for batch in discover_batches(day,repo,get,errors) for r in batch),
+                  key=lambda r:(r["created_at"],r["id"]),reverse=True)
 
 def open_one(run,day,key,get,fetch_zip):
     rid=run["id"]
@@ -85,7 +91,7 @@ def open_one(run,day,key,get,fetch_zip):
 def build(day,*,repo,key,get,fetch_zip):
     errors=[];sources=[]
     if repo!=REPO:raise ValueError("report_repo")
-    for run in discover_runs(day,repo,get,errors):
+    for run in (r for batch in discover_batches(day,repo,get,errors) for r in batch):
         try:sources.append(open_one(run,day,key,get,fetch_zip))
         except Exception as exc:errors.append({"run_id":run["id"],"stage":"REPORT_REPLAY","error_class":type(exc).__name__})
     races={}
