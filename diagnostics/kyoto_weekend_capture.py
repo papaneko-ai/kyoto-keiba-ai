@@ -428,6 +428,8 @@ def capture(day: str, channel: str, output: str, *, live: bool,
                     plan=None
                     plan_error=type(exc).__name__
             opts={"race_order":plan["race_order"]} if plan is not None else {}
+            if plan is not None and isinstance(plan.get("market_order_by_race"),dict):
+                opts["market_order_by_race"]=plan["market_order_by_race"]
             multi = capture_all(root, day=day, opener=shared_sp_client,
                                 pacer=shared_sp_pacer,
                                 deadline_monotonic=deadline,**opts)

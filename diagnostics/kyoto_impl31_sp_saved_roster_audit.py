@@ -151,7 +151,7 @@ def assess_checked(root,day,post,*,observed_links=None):
     for n in range(1,13):
         key=str(n);r={'state':'NO_VERIFIED_RAW_RACECARD','runner_count':None};results[key]=r
         prefix=f'r{n:02d}_';name=prefix+'official_sp_racecard.html'
-        if name not in verified or post.get('sp_race_integrity',{}).get(key,{}).get('state')!='DIGEST_UTC_CHECKED_ONLY':continue
+        if name not in verified or post.get('sp_race_integrity',{}).get(key,{}).get('state') not in ('DIGEST_UTC_CHECKED_ONLY','DIGEST_UTC_PARTIAL'):continue
         try:
             rp=root/(prefix+'sp_receipt.json')
             if rp.is_symlink() or not rp.is_file():raise ValueError('receipt')

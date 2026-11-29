@@ -46,6 +46,13 @@ class SPUnion(unittest.TestCase):
                 self.assertEqual(c["totals"]["paired_same_slot_races"],1)
                 self.assertEqual(c["authenticated_pc_slots"],1)
                 self.assertEqual(c["races"]["11"]["markets"]["quinella"]["channel"],"SP")
+                # A bad sibling SHA must not erase the authentic card/menu/quinella.
+                bracket=p/"r11_official_sp_bracket_quinella_odds.html"
+                original_bracket=bracket.read_bytes();bracket.write_bytes(original_bracket+b"tampered")
+                partial=replay()
+                self.assertEqual(set(partial["races"]["11"]["markets"]),{"quinella"})
+                self.assertEqual(combine(DAY,[pc],sp_slots=[partial])["totals"]["paired_same_slot_races"],0)
+                bracket.write_bytes(original_bracket)
                 rec["sp_bracket_quinella_action"]="swBad/A0";emit()
                 partial=replay();self.assertEqual(set(partial["races"]["11"]["markets"]),{"quinella"})
                 self.assertEqual(combine(DAY,[pc],sp_slots=[partial])["totals"]["paired_same_slot_races"],0)

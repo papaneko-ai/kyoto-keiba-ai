@@ -73,7 +73,7 @@ def capture_observed_sp(out, *, navigation_original, navigation_url, race_day,
     return receipt
 
 def capture_verified_sp_seed(originals, *, race_day, race_number, source_url,
-                             opener, pacer=None, include_odds=False):
+                             opener, pacer=None, include_odds=False, market_order=None):
     """Independently sourced official SP racecard, not a transformed PC URL.
 
     The seed must be observed outside the PC navigation chain (e.g. official
@@ -124,7 +124,7 @@ def capture_verified_sp_seed(originals, *, race_day, race_number, source_url,
         if include_odds:
             _capture_sp_observed_markets(
                 root,opener,page["raw"],source_url,race_day,
-                race_number,receipt,shared_pacer)
+                race_number,receipt,shared_pacer,market_order=market_order)
     except Exception as exc:
         receipt["state"]="SP_HTTP_FAILED"
         receipt["error_class"]=type(exc).__name__
@@ -135,7 +135,7 @@ def capture_verified_sp_seed(originals, *, race_day, race_number, source_url,
 
 
 def _capture_sp_observed_markets(root, opener, racecard, referer,
-                                 day, number, receipt, pacer):
+                                 day, number, receipt, pacer, *, market_order=None):
     from urllib.parse import urlsplit
     source_host=urlsplit(referer).hostname
     if source_host not in ("sp.jra.jp","app.jra.jp"):
@@ -194,7 +194,10 @@ def _capture_sp_observed_markets(root, opener, racecard, referer,
                 menu=page["raw"]
         if links is None:
             return
-        for market in ("quinella","bracket_quinella"):
+        default=("quinella","bracket_quinella")
+        order=tuple(market_order) if isinstance(market_order,(tuple,list)) and tuple(market_order) in (default,default[::-1]) else default
+        if order!=default:receipt["sp_market_request_order"]=list(order)
+        for market in order:
             if market not in links["markets"]:continue
             item=links["markets"][market]
             receipt["network_requests_started"]+=1

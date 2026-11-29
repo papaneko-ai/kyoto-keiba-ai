@@ -99,7 +99,7 @@ def assess(root,day,run_id,post,rosters,pc_context):
             if n!=str(number) or not 1<=number<=12:continue
             observed=rosters["races"][n]
             if observed["state"] not in ("SP_STRUCTURAL_ROSTER_OBSERVED","SP_SPLIT_LAYOUT_OBSERVED","SP_SPLIT_LAYOUT_PARTIAL"):continue
-            if post["sp_race_integrity"][n]["state"]!="DIGEST_UTC_CHECKED_ONLY":continue
+            if post["sp_race_integrity"][n]["state"] not in ("DIGEST_UTC_CHECKED_ONLY","DIGEST_UTC_PARTIAL"):continue
             prefix=f"r{number:02d}_"
             rec=json.loads((root/(prefix+"sp_receipt.json")).read_text(encoding="utf8"))
             url=rec["observed_sp_source_url"]

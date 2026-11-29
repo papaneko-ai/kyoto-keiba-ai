@@ -89,7 +89,7 @@ class _SPTransportBoundary:
         return response
 
 
-def capture_all(root, *, day, opener, pacer, deadline_monotonic=None, monotonic=time.monotonic, race_order=None):
+def capture_all(root, *, day, opener, pacer, deadline_monotonic=None, monotonic=time.monotonic, race_order=None, market_order_by_race=None):
     root = Path(root)
     receipt_path = root / "sp_discovery_receipt.json"
     discovery = json.loads(receipt_path.read_text(encoding="utf8"))
@@ -133,6 +133,8 @@ def capture_all(root, *, day, opener, pacer, deadline_monotonic=None, monotonic=
     if any(type(n) is not int for n in order) or sorted(order)!=list(range(1,13)):
         raise ValueError("invalid_sp_race_order")
     transport=_SPTransportBoundary(opener,deadline_monotonic,monotonic)
+    # Optional ordering must never block acquisition or remove a family.
+    priorities=market_order_by_race if isinstance(market_order_by_race,dict) else {}
     outcomes = {}
     for number in order:
         urls = candidates[str(number)]
@@ -173,7 +175,8 @@ def capture_all(root, *, day, opener, pacer, deadline_monotonic=None, monotonic=
             else:
                 result = capture_verified_sp_seed(staging, race_day=day, race_number=number,
                                                   source_url=exact_url, opener=transport if transport is not None else opener,
-                                                  pacer=pacer, include_odds=True)
+                                                  pacer=pacer, include_odds=True,
+                                                  **({"market_order":priorities[str(number)]} if str(number) in priorities else {}))
             outcomes[str(number)] = {"state": result["state"], "network_requests_started": result.get("network_requests_started", 0),
                                      "racecard_fetched": result.get("racecard_fetched", False),
                                      "sp_market_state": result.get("sp_market_state", "NOT_ATTEMPTED")}

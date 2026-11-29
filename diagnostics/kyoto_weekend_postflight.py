@@ -167,29 +167,34 @@ def check_originals(root, *, day, channel):
                         raise ValueError("sp_race_receipt_identity")
                     if any(p.name not in {prefix+name for name,_ in fields} for p in originals):
                         raise ValueError("sp_unknown_race_original")
-                    race_rows=[]
+                    race_rows=[];rejected_files=[]
                     for name,key in fields:
                         path=root/(prefix+name)
                         claimed=(key+"_sha256" in saved or key+"_captured_at_utc" in saved or
                                  (key=="racecard" and saved.get("racecard_fetched") is True))
                         if not claimed and not path.exists() and not path.is_symlink():continue
-                        if path.is_symlink() or not path.is_file() or not 0<path.stat().st_size<=1_500_000:
-                            raise ValueError("sp_race_original_missing_or_unsafe")
-                        digest=hashlib.sha256(path.read_bytes()).hexdigest()
-                        stamp=saved.get(key+"_captured_at_utc")
-                        if digest!=saved.get(key+"_sha256") or not _utc(stamp):
-                            raise ValueError("sp_race_original_sha_or_day_utc_mismatch")
-                        race_rows.append({"filename":path.name,"sha256":digest,"captured_at_utc":stamp})
+                        try:
+                            if path.is_symlink() or not path.is_file() or not 0<path.stat().st_size<=1_500_000:
+                                raise ValueError("sp_race_original_missing_or_unsafe")
+                            digest=hashlib.sha256(path.read_bytes()).hexdigest()
+                            stamp=saved.get(key+"_captured_at_utc")
+                            if digest!=saved.get(key+"_sha256") or not _utc(stamp):
+                                raise ValueError("sp_race_original_sha_or_day_utc_mismatch")
+                            race_rows.append({"filename":path.name,"sha256":digest,"captured_at_utc":stamp})
+                        except (OSError,ValueError,TypeError,KeyError,AttributeError) as exc:
+                            rejected_files.append({"filename":prefix+name,"error_class":type(exc).__name__})
                     report["source_rows"].extend(race_rows)
                     names={r["filename"] for r in race_rows}
-                    checks[str(number)]={"state":"DIGEST_UTC_CHECKED_ONLY" if names else "NO_RACE_ORIGINAL",
+                    state=("DIGEST_UTC_PARTIAL" if names else "RACE_ORIGINAL_REJECTED") if rejected_files else ("DIGEST_UTC_CHECKED_ONLY" if names else "NO_RACE_ORIGINAL")
+                    checks[str(number)]={"state":state,
                         "verified_files":len(names),"racecard_verified_bytes":prefix+"official_sp_racecard.html" in names,
-                        "both_market_originals_verified_bytes":all(prefix+name in names for name in ("official_sp_quinella_odds.html","official_sp_bracket_quinella_odds.html"))}
+                        "both_market_originals_verified_bytes":all(prefix+name in names for name in ("official_sp_quinella_odds.html","official_sp_bracket_quinella_odds.html")),
+                        **({"rejected_files":rejected_files} if rejected_files else {})}
                 except (OSError,ValueError,TypeError,KeyError,AttributeError) as exc:
                     checks[str(number)]={"state":"RACE_ORIGINAL_REJECTED","verified_files":0,"error_class":type(exc).__name__}
             # Keep independently verified bytes from unaffected races. A bad
             # race prevents a lane-wide integrity claim, not the AES archive.
-            rejected=any(v["state"]=="RACE_ORIGINAL_REJECTED" for v in checks.values())
+            rejected=any(v["state"] in ("RACE_ORIGINAL_REJECTED","DIGEST_UTC_PARTIAL") for v in checks.values())
             report["state"]="SP_RACEWISE_PARTIAL_INTEGRITY" if rejected else "SP_RAW_ORIGINALS_DIGEST_UTC_CONSISTENT_ONLY"
             report["source_verified"]=bool(report["source_rows"]) and not rejected
         else:

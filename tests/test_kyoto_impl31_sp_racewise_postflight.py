@@ -31,16 +31,22 @@ class Racewise(unittest.TestCase):
         self.race(1);self.race(2);self.race(3)
         (self.root/'r02_official_sp_quinella_odds.html').write_bytes(b'tampered')
         result=self.check();self.assertEqual(result['state'],'SP_RACEWISE_PARTIAL_INTEGRITY');self.assertFalse(result['source_verified'])
-        self.assertEqual(result['sp_race_integrity']['2']['state'],'RACE_ORIGINAL_REJECTED')
+        self.assertEqual(result['sp_race_integrity']['2']['state'],'DIGEST_UTC_PARTIAL')
+        self.assertEqual(result['sp_race_integrity']['2']['verified_files'],2)
+        self.assertFalse(result['sp_race_integrity']['2']['both_market_originals_verified_bytes'])
         self.assertEqual(result['sp_race_integrity']['1']['verified_files'],3);self.assertEqual(result['sp_race_integrity']['3']['verified_files'],3)
         self.assertEqual((self.root/'r02_official_sp_quinella_odds.html').read_bytes(),b'tampered')
-        self.assertFalse(any(x['filename'].startswith('r02_') for x in result['source_rows']))
+        self.assertEqual({x['filename'] for x in result['source_rows'] if x['filename'].startswith('r02_')},
+                         {'r02_official_sp_racecard.html','r02_official_sp_bracket_quinella_odds.html'})
     def test_receipt_identity_timestamp_and_missing_original_rejected(self):
         for n in range(1,5):self.race(n)
         for n,key,val in [(1,'race_number',2),(2,'racecard_captured_at_utc','2026-11-28T02:00:00Z')]:
             p=self.root/f'r{n:02d}_sp_receipt.json';d=json.loads(p.read_text());d[key]=val;p.write_text(json.dumps(d))
         (self.root/'r03_sp_receipt.json').unlink();(self.root/'r04_official_sp_bracket_quinella_odds.html').unlink()
-        r=self.check();self.assertFalse(r['source_verified']);self.assertTrue(all(r['sp_race_integrity'][str(n)]['state']=='RACE_ORIGINAL_REJECTED' for n in range(1,5)))
+        r=self.check();self.assertFalse(r['source_verified'])
+        self.assertTrue(all(r['sp_race_integrity'][str(n)]['state']=='RACE_ORIGINAL_REJECTED' for n in (1,3)))
+        self.assertEqual(r['sp_race_integrity']['4']['state'],'DIGEST_UTC_PARTIAL')
+        self.assertFalse(r['sp_race_integrity']['4']['both_market_originals_verified_bytes'])
     def test_encrypted_reopen_and_handoff_keep_partial_result(self):
         self.race(1);self.race(2);(self.root/'r02_official_sp_quinella_odds.html').write_bytes(b'tampered')
         post=self.check();(self.root/'source_verification.json').write_text(json.dumps(post));out=self.root.parent/'sealed'

@@ -13,6 +13,7 @@ DAYS=("20261128","20261129")
 RACES=list(range(1,13))
 MODES=("BASELINE","GAP_FIRST","START_FIRST")
 EVALUATION_SECONDS=180
+MARKETS=("quinella","bracket_quinella")
 def utc(s):
     t=datetime.fromisoformat(s.replace("Z","+00:00"))
     if t.utcoffset()!=timedelta(0):raise ValueError("not_utc")
@@ -26,7 +27,7 @@ def plan_from_pc(pc,day,rid,now,previous=None):
         or slot.get("day")!=day or slot.get("run_id")!=str(rid) or not isinstance(slot.get("races"),dict)):
         return None
     starts_only=slot.get("market_replay_complete") is False
-    future={}; gaps={}; urgent={}; expired=[]; unknown=[]
+    future={}; gaps={}; urgent={}; expired=[]; unknown=[];market_order={}
     for n in RACES:
         row=slot["races"].get(str(n),{})
         try:
@@ -36,6 +37,23 @@ def plan_from_pc(pc,day,rid,now,previous=None):
             cutoff=start-timedelta(minutes=10)
         except (KeyError,TypeError,ValueError,AttributeError):
             unknown.append(n);continue
+        # Per-market order uses independently replayed prestart PC archive
+        # evidence. It changes only request priority: never suppress a market
+        # or promote a historical quote to a fresh observation.
+        if not starts_only and now<start:
+            proven=set()
+            markets=row.get("markets",{})
+            if isinstance(markets,dict):
+                for family in MARKETS:
+                    try:
+                        m=markets[family];t=utc(m["utc"])
+                        if (m["channel"] in ("PC","SP") and re.fullmatch(r"[a-f0-9]{64}",m["sha256"])
+                            and type(m["pair_count"]) is int and m["pair_count"]>0
+                            and stamp<=t<=now and t<start and t.strftime("%Y%m%d")==day):
+                            proven.add(family)
+                    except (KeyError,TypeError,ValueError,AttributeError):continue
+            order=list(sorted(MARKETS,key=lambda m:m in proven))
+            if order!=list(MARKETS):market_order[str(n)]=order
         if cutoff<=now:
             # Evaluation needs a ten-minute margin; acquisition does not.
             # An actual upcoming race with missing market originals retains
@@ -79,6 +97,7 @@ def plan_from_pc(pc,day,rid,now,previous=None):
     return {"schema":"kyoto_impl31_sp_gap_plan.v1","day":day,"source_run_id":str(rid),
         "selected_at_utc":now.isoformat(),"mode":mode,"reason":reason,"race_order":races,
         "targets":{str(n):v.isoformat() for n,v in gaps.items()},
+        **({"market_order_by_race":market_order} if market_order else {}),
         "urgent_prestart_missing_market_races":[] if starts_only else order(urgent),
         **({"urgent_prestart_market_unassessed_races":order(urgent),"market_replay_complete":False} if starts_only else {}),
         "window_seconds":EVALUATION_SECONDS,"previous_measured_targets":comparable,
@@ -114,7 +133,7 @@ def feedback(plan,raw_receipt,post,day,rid):
             stamp=utc(row["captured_at_utc"])
             return start<=stamp<window_end and stamp<cutoff
         integrity=post.get("sp_race_integrity",{}).get(key,{})
-        if integrity.get("state")!="DIGEST_UTC_CHECKED_ONLY" or not inside("racecard"):
+        if integrity.get("state") not in ("DIGEST_UTC_CHECKED_ONLY","DIGEST_UTC_PARTIAL") or not inside("racecard"):
             unknown.append(n);continue
         if integrity.get("both_market_originals_verified_bytes") is True and inside("quinella_odds") and inside("bracket_quinella_odds"):
             recovered.append(n);outcome="PAIR_WITHIN_WINDOW"
