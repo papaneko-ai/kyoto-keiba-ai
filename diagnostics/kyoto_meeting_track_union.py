@@ -37,34 +37,70 @@ def _slots(slots,allowed,day):
         else:accepted[rid]=slot
     return [accepted[r] for r in sorted(accepted) if r not in conflicts],sorted(conflicts)
 
+def _pc_identity(day,row):
+    """Identity from the existing independently reopened PC/aux roster."""
+    if not all(sha(row[k]) for k in ("roster_digest","named_roster_digest")):
+        raise ValueError("roster_identity")
+    c=row["racecard"]
+    t=_same_day_utc(c["utc"],day);start=_same_day_utc(row["start_utc"],day)
+    if (c.get("channel")=="SP" or not sha(c["sha256"]) or not sha(c["value_digest"]) or t>=start):
+        raise ValueError("pc_card_identity")
+    return (row["roster_digest"],row["named_roster_digest"],start.isoformat())
+
 def _observations(day,slots,sp_slots,allowed,allowed_sp):
     out={f:[] for f in FIELDS};errors=[]
-    for channel,group,ids in (("PC_OR_AUX",slots,allowed),("SP",sp_slots,allowed_sp)):
-        valid,conflicts=_slots(group,ids,day)
+    pc,pc_conflicts=_slots(slots,allowed,day)
+    mobile,sp_conflicts=_slots(sp_slots,allowed_sp,day)
+    for channel,conflicts in (("PC_OR_AUX",pc_conflicts),("SP",sp_conflicts)):
         errors.extend({"channel":channel,"run_id":rid,"reason":"CONFLICTING_SLOT"} for rid in conflicts)
-        for slot in valid:
+    identities={}
+    for slot in pc:
+        for race,row in slot["races"].items():
+            if race not in RACES or not isinstance(row,dict):continue
+            try:identities.setdefault(race,set()).add(_pc_identity(day,row))
+            except (KeyError,ValueError,TypeError,AttributeError):continue
+    for channel,group in (("PC_OR_AUX",pc),("SP",mobile)):
+        for slot in group:
             rid=str(slot["run_id"])
             for race,row in sorted(slot["races"].items()):
                 if race not in RACES or not isinstance(row,dict):continue
                 try:
-                    c=row["racecard"]
                     if not all(sha(row[k]) for k in ("roster_digest","named_roster_digest")):continue
-                    t=_same_day_utc(c["utc"],day);start=_same_day_utc(row["start_utc"],day)
-                    if not sha(c["sha256"]) or not sha(c["value_digest"]) or t>=start:continue
-                    if channel=="SP" and (c.get("channel")!="SP" or c.get("source_kind")!="INDEPENDENT_SP_PRESTART_ROSTER"):continue
-                    if channel=="PC_OR_AUX" and c.get("channel")=="SP":continue
+                    start=_same_day_utc(row["start_utc"],day)
+                    c=row.get("racecard")
+                    if channel=="PC_OR_AUX":
+                        _pc_identity(day,row)
+                        binding="INDEPENDENT_PC_OR_AUX_CARD"
+                    elif c is not None:
+                        if (not isinstance(c,dict) or c.get("channel")!="SP" or c.get("source_kind")!="INDEPENDENT_SP_PRESTART_ROSTER"):continue
+                        binding="INDEPENDENT_SP_CARD"
+                    else:
+                        # The pinned SP reader uses this shape after it has
+                        # independently reopened SP original bytes, verified
+                        # their SHA/UTC, and matched named runners to PC context.
+                        # The absence of a redundant standalone card object
+                        # is not missing track evidence. Bind to exact roster
+                        # and start of a single independently accepted PC identity.
+                        identity=(row["roster_digest"],row["named_roster_digest"],start.isoformat())
+                        if identities.get(race)!= {identity}:continue
+                        binding="INDEPENDENT_SP_CARD_MATCHED_PC_CONTEXT"
+                    if c is not None:
+                        t=_same_day_utc(c["utc"],day)
+                        if not sha(c["sha256"]) or not sha(c["value_digest"]) or t>=start:continue
                 except (KeyError,ValueError,TypeError,AttributeError):continue
                 for field in FIELDS:
                     q=row.get("track",{}).get(field)
                     if not isinstance(q,dict):continue
                     try:
-                        if (q["sha256"]!=c["sha256"] or _same_day_utc(q["utc"],day)!=t or q["value_digest"] not in DIGESTS[field]):continue
+                        qt=_same_day_utc(q["utc"],day)
+                        if not sha(q["sha256"]) or qt>=start or q["value_digest"] not in DIGESTS[field]:continue
+                        if c is not None and (q["sha256"]!=c["sha256"] or qt!=t):continue
                         if channel=="SP" and (q.get("channel")!="SP" or q.get("source_kind")!="INDEPENDENT_SP_PRESTART_CARD"):continue
                         if channel=="PC_OR_AUX" and q.get("channel")=="SP":continue
                         out[field].append({"source_race":int(race),"run_id":rid,"sha256":q["sha256"],
-                            "utc":t.isoformat(),"value_digest":q["value_digest"],"source_channel":channel,
-                            "source_card_sha256":c["sha256"],"source_start_utc":start.isoformat(),
-                            "source_scope":SCOPE,"venue":"京都","day":day})
+                            "utc":qt.isoformat(),"value_digest":q["value_digest"],"source_channel":channel,
+                            "source_card_sha256":q["sha256"],"source_start_utc":start.isoformat(),
+                            "source_binding":binding,"source_scope":SCOPE,"venue":"京都","day":day})
                     except (KeyError,ValueError,TypeError,AttributeError):continue
     for field in out:out[field].sort(key=lambda v:(v["utc"],v["run_id"],v["source_race"],v["sha256"]))
     return out,errors
