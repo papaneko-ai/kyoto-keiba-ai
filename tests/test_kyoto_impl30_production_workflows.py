@@ -135,9 +135,16 @@ class ProductionWorkflowContract(unittest.TestCase):
         self.assertEqual(POSTRACE_RUNTIME_RECEIPT["recovered_candidates"],13)
         self.assertNotEqual(expected_postrace_pin,POSTRACE_RECEIPT["source"])
         self.assertEqual(POSTRACE_RECEIPT["observed_repaired_candidates"],13)
-        self.assertEqual(job["steps"][0]["with"]["ref"],expected_postrace_pin)
+        from diagnostics.kyoto_impl30_collector_selection import POSTRACE_INPUT_INDEPENDENCE_RECEIPT as repair
+        self.assertEqual(repair["previous_source"],expected_postrace_pin)
+        self.assertEqual(repair["day"],"20261129")
+        self.assertEqual(repair["preflight_run"],46230543512)
+        self.assertEqual(repair["offline_tests_passed"],19)
+        expected_ref="${{ inputs.race_day == '20261129' && '"+repair["source"]+"' || '"+expected_postrace_pin+"' }}"
+        self.assertEqual(job["steps"][0]["with"]["ref"],expected_ref)
         self.assertNotEqual(expected_postrace_pin,pin)
-        self.assertIn('test "$(git rev-parse HEAD)" = '+repr(expected_postrace_pin),raw)
+        self.assertNotEqual(repair["source"],pin)
+        self.assertIn('test "$(git rev-parse HEAD)" = "'+expected_ref+'"',raw)
         self.assertNotIn(pin,raw)
         self.assertEqual(job["env"]["KYOTO_WEEKEND_HTTP_APPROVED"],"NO")
         self.assertEqual(job["env"]["KYOTO_POSTRACE_HTTP_APPROVED"],"YES")

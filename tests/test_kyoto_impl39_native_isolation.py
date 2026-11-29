@@ -6,6 +6,8 @@ import yaml
 from diagnostics.kyoto_impl30_collector_selection import DEPLOYED_RECEIPT,POSTRACE_RECEIPT,POSTRACE_RUNTIME_RECEIPT,POSTRACE_REFUND_RECEIPT,POSTRACE_SP_INPUT_RECEIPT,POSTRACE_INDEPENDENT_READER_RECEIPT,AUXILIARY_MARKET_BUDGET_RECEIPT,SP_CURRENT_WEIGHT_READER_RECEIPT,POSTRACE_ITEM_READER_RECEIPT,AUXILIARY_MARKET_ITEM_RECOVERY_RECEIPT
 POSTRACE_PIN=POSTRACE_REFUND_RECEIPT['source']
 POSTRACE_PRODUCER_PIN=POSTRACE_SP_INPUT_RECEIPT['source']
+from diagnostics.kyoto_impl30_collector_selection import POSTRACE_INPUT_INDEPENDENCE_RECEIPT
+POSTRACE_DAY_REF="${{ inputs.race_day == '20261129' && '"+POSTRACE_INPUT_INDEPENDENCE_RECEIPT["source"]+"' || '"+POSTRACE_PRODUCER_PIN+"' }}"
 WORKOUT_PIN="0b66d5941b191af84a3d2f6d3682e00d21b525ad"
 WORKOUT_SP_READER="fed005c89fcfa940c479538ee983f211598a6640"
 SUNDAY_PIN=DEPLOYED_RECEIPT["override"]
@@ -101,10 +103,13 @@ class Isolation(unittest.TestCase):
                 elif n=="postrace-evidence":
                     j=expected["jobs"]["postrace-source-evidence"]
                     old_pin=j["steps"][0]["with"]["ref"]
-                    j["steps"][0]["with"]["ref"]=POSTRACE_PRODUCER_PIN
+                    self.assertEqual(POSTRACE_INPUT_INDEPENDENCE_RECEIPT["previous_source"],POSTRACE_PRODUCER_PIN)
+                    self.assertEqual(POSTRACE_INPUT_INDEPENDENCE_RECEIPT["day"],"20261129")
+                    self.assertEqual(POSTRACE_INPUT_INDEPENDENCE_RECEIPT["preflight_run"],46230543512)
+                    j["steps"][0]["with"]["ref"]=POSTRACE_DAY_REF
                     for step in j["steps"]:
                         if 'test "$(git rev-parse HEAD)"' in step.get("run",""):
-                            step["run"]=step["run"].replace(repr(old_pin),repr(POSTRACE_PRODUCER_PIN))
+                            step["run"]=step["run"].replace(repr(old_pin),'"'+POSTRACE_DAY_REF+'"')
                 if n in ("two-source-production-observer","result-handoff"):
                     changed=0
                     for j in expected["jobs"].values():
