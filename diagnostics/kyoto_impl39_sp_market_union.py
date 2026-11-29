@@ -85,6 +85,19 @@ def card_track(raw,sha,stamp):
         pass
     return result
 
+def card_weights(raw,named,sha,stamp):
+    """Current SP weight fields are bound independently to the exact card."""
+    from diagnostics.kyoto_sp_body_weight import extract
+    result={}
+    try:
+        for n,(mass,delta) in extract(raw,named).items():
+            fields={}
+            for field,value in (("body_weight_kg",mass),("body_weight_change_kg",delta)):
+                if value is not None:fields[field]={**proof(sha,stamp.isoformat(),value),"channel":"SP","source_kind":"INDEPENDENT_SP_PRESTART_WEIGHT"}
+            if fields:result[str(n)]=fields
+    except (ValueError,TypeError,KeyError,OSError,AttributeError,IndexError):pass
+    return result
+
 def assess(root,day,run_id,post,rosters,pc_context):
     root=Path(root)
     out={"day":day,"run_id":str(run_id),"races":{},"network_requests":0}
@@ -153,8 +166,16 @@ def assess(root,day,run_id,post,rosters,pc_context):
             # contains current conditions independently of its odds route.
             # Preserve those fields even when the menu or market is absent.
             track=standalone["track"] if standalone is not None else card_track(card,card_sha,card_time)
-            if standalone is None and track:
-                out["races"][n]={**{k:pc[k] for k in ("roster_digest","named_roster_digest","start_utc")},"track":track,"markets":{},"paired_same_slot":False}
+            weights=card_weights(card,named,card_sha,card_time)
+            weight_evidence={}
+            if weights:
+                weight_evidence={"sp_weight_card":{**proof(card_sha,card_time.isoformat(),pc["named_roster_digest"]),
+                    "channel":"SP","source_kind":"INDEPENDENT_SP_PRESTART_WEIGHT_CARD"},
+                    "horse_weights":weights}
+            if standalone is not None:
+                out["races"][n].update(weight_evidence)
+            elif track or weight_evidence:
+                out["races"][n]={**{k:pc[k] for k in ("roster_digest","named_roster_digest","start_utc")},"track":track,"markets":{},"paired_same_slot":False,**weight_evidence}
             token=exact_odds_action(card,"SP",race_day=day,race_number=number)
             if token!=rec.get("sp_odds_menu_action"):continue
             menu,menu_time,_=raw_at("official_sp_odds_menu.html")
@@ -172,7 +193,7 @@ def assess(root,day,run_id,post,rosters,pc_context):
             if not _html_race_identity(menu,day,"京都",number):continue
             links=find_market_links(menu,expected_race_day=day,expected_race_number=number,expected_host=host,allow_partial=True)
             if links["source_final_odds_detected"]:continue
-            row={**{k:pc[k] for k in ("roster_digest","named_roster_digest","start_utc")},"track":track,"markets":{},"paired_same_slot":False}
+            row={**{k:pc[k] for k in ("roster_digest","named_roster_digest","start_utc")},"track":track,"markets":{},"paired_same_slot":False,**weight_evidence}
             for market in MARKETS:
                 try:
                     raw,stamp,sha=raw_at(f"official_sp_{market}_odds.html")
@@ -188,6 +209,6 @@ def assess(root,day,run_id,post,rosters,pc_context):
             a,b=(row["markets"].get(m) for m in MARKETS)
             row["paired_same_slot"]=bool(a and b and a["cancelled_horses"]==b["cancelled_horses"])
             if standalone is not None:row={**standalone,**row}
-            if row["markets"] or row["track"] or standalone is not None:out["races"][n]=row
+            if row["markets"] or row["track"] or weight_evidence or standalone is not None:out["races"][n]=row
         except (KeyError,ValueError,TypeError,OSError,AttributeError,IndexError):continue
     return out

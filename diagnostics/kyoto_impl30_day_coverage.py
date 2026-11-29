@@ -251,6 +251,22 @@ def same_slot_market_pairs(rows,day,cutoff):
             "prediction_ready":False})
     return result
 
+def sp_weight_proof(row,horse,field,day,cutoff,named):
+    """An unrelated SP field or different source card cannot fill a horse cell."""
+    if field not in ("body_weight_kg","body_weight_change_kg"):return None
+    try:
+        card=row["sp_weight_card"];p=row["horse_weights"][horse][field]
+        if (row["named_roster_digest"]!=named or _utc(row["start_utc"])!=cutoff
+            or not _valid_source_proof(card,day,cutoff) or card["value_digest"]!=digest(named)
+            or card.get("channel")!="SP" or card.get("source_kind")!="INDEPENDENT_SP_PRESTART_WEIGHT_CARD"
+            or not _valid_source_proof(p,day,cutoff) or p["sha256"]!=card["sha256"]
+            or _utc(p["utc"])!=_utc(card["utc"]) or p.get("channel")!="SP"
+            or p.get("source_kind")!="INDEPENDENT_SP_PRESTART_WEIGHT"):return None
+        if row.get("racecard",{}).get("channel")=="SP" and (
+            card["sha256"]!=row["racecard"]["sha256"] or _utc(card["utc"])!=_utc(row["racecard"]["utc"])):return None
+        return p
+    except (ValueError,TypeError,KeyError,AttributeError):return None
+
 def combine(day,slots,*,sp_slots=()):
     """Union by exact roster, never sum slot totals; latest bound observations."""
     if not valid_meeting_day(day):raise ValueError("day_identity")
@@ -377,13 +393,6 @@ def combine(day,slots,*,sp_slots=()):
         if standalone:row["roster_source_channel"]="SP"
         totals["racecards"]+=int(row["racecard"]["state"]=="SOURCE_VERIFIED")
         totals["registered_horses_known"]+=len(numbers)
-        for h in numbers:
-            row["horses"][h]={}
-            for f in HORSE:
-                result=choose([(r,x["horses"][h].get(f)) for r,x in rows],cutoff)
-                row["horses"][h][f]=result
-                totals[f]+=int(result["state"]=="SOURCE_VERIFIED")
-                if result["state"]!="SOURCE_VERIFIED":row["missing"].append(f"horse_{h}:{f}:{result['state']}")
         mobile=[]
         if not standalone:
             for s in sp_slots:
@@ -396,6 +405,18 @@ def combine(day,slots,*,sp_slots=()):
             # can fill PC gaps without claiming the PC navigation digest.
             mobile.extend((r,x) for r,x in standalone_rows
                           if _roster_signature(x)[1:]==(named,cutoff,numbers))
+        for h in numbers:
+            row["horses"][h]={}
+            for f in HORSE:
+                candidates=[(r,x["horses"][h].get(f)) for r,x in rows]
+                # Preserve PC observations, use exact-roster SP weight cells
+                # as another source; latest wins, same-time conflicts stay open.
+                candidates.extend((r,p) for r,x in (rows if standalone else mobile)
+                                  if (p:=sp_weight_proof(x,h,f,day,cutoff,named)) is not None)
+                result=choose(candidates,cutoff)
+                row["horses"][h][f]=result
+                totals[f]+=int(result["state"]=="SOURCE_VERIFIED")
+                if result["state"]!="SOURCE_VERIFIED":row["missing"].append(f"horse_{h}:{f}:{result['state']}")
         for section,fields in (("track",TRACK),("markets",MARKETS)):
             for f in fields:
                 result=choose([(r,x[section].get(f)) for r,x in rows]+([(r,x["markets"].get(f)) for r,x in mobile] if section=="markets" else []),cutoff)
