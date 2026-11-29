@@ -38,56 +38,80 @@ def gather(day,*,repo,key,api,download,next_day=None,clock=time.monotonic,deadli
     if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+",repo):raise ValueError("invalid_repository")
     if deadline is None:deadline=clock()+600
     errors=[];seen={};conflicts=set();page=1;index_complete=False
-    while clock()<deadline:
-        try:
-            response=api(f"repos/{repo}/actions/artifacts?per_page=100&page={page}")
-            rows=response["artifacts"]
-            if not isinstance(rows,list):raise ValueError("artifact_index_shape")
-        except Exception as exc:
-            errors.append({"stage":"ARTIFACT_INDEX","error_class":type(exc).__name__});break
-        for a in rows:
-            if not isinstance(a,dict) or a.get("expired") is not False:continue
-            m=re.fullmatch(r"kyoto-(pc|sp|auxiliary|cushion|moisture|moisture-research)-([1-9][0-9]*)-([0-9]{8})",str(a.get("name","")))
-            if not m or m[3]!=day:continue
-            lane,rid=m[1],int(m[2]);wr=a.get("workflow_run")
-            if not isinstance(wr,dict) or wr.get("id")!=rid:
-                errors.append({"lane":lane,"run_id":rid,"stage":"ARTIFACT_RUN_BINDING"});continue
-            ident=(rid,lane)
-            if ident in seen and seen[ident]["id"]!=a.get("id"):conflicts.add(ident)
-            if type(a.get("id")) is not int or a["id"]<=0:
-                errors.append({"lane":lane,"run_id":rid,"stage":"ARTIFACT_ID"});continue
-            seen[ident]={"id":a["id"],"name":a["name"]}
-        total=response.get("total_count")
-        if type(total) is int and page*100>=total:
-            index_complete=True;break
-        if len(rows)<100:
-            index_complete=(type(total) is int and total<=(page-1)*100+len(rows))
-            break
-        page+=1
-    # Recover all available candidates, even with a partial artifact listing.
-    # Read PC/aux first so SP can supplement them. No per-date workflow map.
-    slots=[];sp_slots=[];receipts=[];run_meta={};conditions=[];named_candidates={}
-    with tempfile.TemporaryDirectory(prefix="kyoto_generic_handoff_") as tmp:
-        for rid,lane in sorted(seen,key=lambda x:((0 if x[1] in ("pc","auxiliary") else 1 if x[1]=="sp" else 2),x[0],x[1])):
-            if clock()>=deadline:
-                errors.append({"stage":"ARCHIVE_READ_BUDGET_EXHAUSTED"});break
-            if (rid,lane) in conflicts:
-                errors.append({"run_id":rid,"lane":lane,"stage":"DUPLICATE_ARTIFACT_IDENTITY"});continue
+    # Reopen each discovered page before asking for another inventory page.
+    # A slow, expanding repository-wide index must not starve actual replay.
+    # Retain contributions by (run,lane) until duplicate identities are resolved.
+    slot_entries={};sp_pending={};sp_entries={};condition_entries={};receipt_entries={};run_meta={};named_entries={}
+    budget_exhausted=False
+    def named_rows(raw,lane,slot):
+        result={}
+        if postrace_loader is None and workout_loader is None:return result
+        for n,row in slot.get("races",{}).items():
             try:
-                if rid not in run_meta:run_meta[rid]=api(f"repos/{repo}/actions/runs/{rid}")
-                run=run_meta[rid]
-                item=seen[(rid,lane)]
-                historical=lane=="moisture-research" and fixed_moisture_research(day,rid,item,run,repo)
-                if not historical and (lane=="moisture-research" or run.get("id")!=rid or run.get("head_repository",{}).get("full_name")!=repo
-                    or run.get("head_branch")!="main" or run.get("event") not in (("schedule","workflow_dispatch","workflow_run") if lane in ("cushion","moisture") else ("schedule","workflow_dispatch"))
-                    or not str(run.get("path","")).split("@",1)[0].startswith(".github/workflows/")):
-                    raise ValueError("run_provenance")
-                with tempfile.TemporaryDirectory(dir=tmp) as jobdir:
-                    folder=Path(jobdir);cipher=folder/"cipher";cipher.mkdir();raw=folder/"raw"
+                race=int(n)
+                if lane=="sp":
+                    named=inspect_heading((raw/f"r{race:02d}_official_sp_racecard.html").read_bytes(),day,race)
+                else:
+                    runners=json.loads((raw/"g03_receipt.json").read_text(encoding="utf8"))["races"][n]["runners"]
+                    named=tuple((x["number"],x["frame"],x["name"]) for x in runners)
+                if digest(named)==row.get("named_roster_digest"):result[race]=named
+            except (ValueError,KeyError,TypeError,OSError,AttributeError):continue
+        return result
+    def mark_budget():
+        nonlocal budget_exhausted
+        if not budget_exhausted:
+            errors.append({"stage":"ARCHIVE_READ_BUDGET_EXHAUSTED"})
+            budget_exhausted=True
+    with tempfile.TemporaryDirectory(prefix="kyoto_generic_handoff_") as tmp:
+        while clock()<deadline:
+            try:
+                response=api(f"repos/{repo}/actions/artifacts?per_page=100&page={page}")
+                rows=response["artifacts"]
+                if not isinstance(rows,list):raise ValueError("artifact_index_shape")
+            except Exception as exc:
+                errors.append({"stage":"ARTIFACT_INDEX","error_class":type(exc).__name__});break
+            batch=set()
+            for a in rows:
+                if not isinstance(a,dict) or a.get("expired") is not False:continue
+                m=re.fullmatch(r"kyoto-(pc|sp|auxiliary|cushion|moisture|moisture-research)-([1-9][0-9]*)-([0-9]{8})",str(a.get("name","")))
+                if not m or m[3]!=day:continue
+                lane,rid=m[1],int(m[2]);wr=a.get("workflow_run")
+                if not isinstance(wr,dict) or wr.get("id")!=rid:
+                    errors.append({"lane":lane,"run_id":rid,"stage":"ARTIFACT_RUN_BINDING"});continue
+                ident=(rid,lane)
+                if type(a.get("id")) is not int or a["id"]<=0:
+                    errors.append({"lane":lane,"run_id":rid,"stage":"ARTIFACT_ID"});continue
+                if ident in seen:
+                    if seen[ident]["id"]!=a["id"] and ident not in conflicts:
+                        conflicts.add(ident)
+                        errors.append({"run_id":rid,"lane":lane,"stage":"DUPLICATE_ARTIFACT_IDENTITY"})
+                    continue
+                seen[ident]={"id":a["id"],"name":a["name"]}
+                batch.add(ident)
+            total=response.get("total_count")
+            if type(total) is int and page*100>=total:index_complete=True
+            elif len(rows)<100:index_complete=(type(total) is int and total<=(page-1)*100+len(rows))
+            # Each family retains its own originals. SP is decrypted now and
+            # assessed once after the PC context has been assembled; no repeat
+            # network downloads and no dependency on completion of the index.
+            for ident in sorted(batch,key=lambda x:((0 if x[1] in ("pc","auxiliary") else 1 if x[1] in ("cushion","moisture","moisture-research") else 2),x[0],x[1])):
+                rid,lane=ident
+                if ident in conflicts:continue
+                if clock()>=deadline:mark_budget();break
+                try:
+                    if rid not in run_meta:run_meta[rid]=api(f"repos/{repo}/actions/runs/{rid}")
+                    run=run_meta[rid];item=seen[ident]
+                    historical=lane=="moisture-research" and fixed_moisture_research(day,rid,item,run,repo)
+                    if not historical and (lane=="moisture-research" or run.get("id")!=rid or run.get("head_repository",{}).get("full_name")!=repo
+                        or run.get("head_branch")!="main" or run.get("event") not in (("schedule","workflow_dispatch","workflow_run") if lane in ("cushion","moisture") else ("schedule","workflow_dispatch"))
+                        or not str(run.get("path","")).split("@",1)[0].startswith(".github/workflows/")):
+                        raise ValueError("run_provenance")
+                    folder=Path(tmp)/f"{rid}-{lane}";folder.mkdir();cipher=folder/"cipher";cipher.mkdir();raw=folder/"raw"
                     download(rid,item["name"],cipher)
                     decrypt_evidence(cipher,raw,key_hex=key,repo=repo,run_id=str(rid),day=day)
                     receipt=json.loads((raw/"receipt.json").read_text(encoding="utf8"))
                     if receipt.get("day")!=day:raise ValueError("source_receipt_meeting")
+                    info={"run_id":rid,"lane":lane,"artifact_id":item["id"],"run_conclusion":run.get("conclusion"),"authenticated_originals":True}
                     if lane in ("cushion","moisture","moisture-research"):
                         workflow=str(run.get("path","")).split("@",1)[0]
                         allowed={".github/workflows/kyoto-meeting-condition-source.yml", ".github/workflows/kyoto-20261128-29-cushion-source.yml" if lane=="cushion" else ".github/workflows/kyoto-moisture-source.yml"}
@@ -95,38 +119,46 @@ def gather(day,*,repo,key,api,download,next_day=None,clock=time.monotonic,deadli
                         family="moisture" if historical else lane
                         obs=read_condition(family,raw,day)
                         if historical and (receipt.get("research_only") is not True or obs["source_sha256"]!=MOISTURE_RESEARCH["source_sha256"]):raise ValueError("historical_original_identity")
-                        conditions.append({"run_id":rid,"artifact_id":item["id"],"lane":family,"observation":obs,"source_kind":"HISTORICAL_RESEARCH" if historical else "AUTHENTICATED_CAPTURE"})
-                        receipts.append({"run_id":rid,"lane":lane,"artifact_id":item["id"],"run_conclusion":run.get("conclusion"),"authenticated_originals":True,"replayed_condition":True})
-                        continue
-                    if lane=="sp":
+                        condition_entries[ident]={"run_id":rid,"artifact_id":item["id"],"lane":family,"observation":obs,"source_kind":"HISTORICAL_RESEARCH" if historical else "AUTHENTICATED_CAPTURE"}
+                        receipt_entries[ident]={**info,"replayed_condition":True}
+                    elif lane=="sp":
                         if receipt.get("channel")!="SP":raise ValueError("source_receipt_channel")
-                        post=check_originals(raw,day=day,channel="SP")
-                        if post.get("state")=="SP_PROVENANCE_REJECTED":raise ValueError("sp_provenance")
-                        slot=assess(raw,day,rid,post,assess_checked(raw,day,post),context(slots,day))
-                        if slot.get("races"):sp_slots.append(slot)
+                        sp_pending[ident]=(raw,info)
                     else:
                         if lane=="pc" and receipt.get("channel") not in ("PC",None):raise ValueError("source_receipt_channel")
                         if lane=="auxiliary" and receipt.get("schema")!="kyoto_impl30_auxiliary_refresh.v1":raise ValueError("source_receipt_channel")
                         slot=extract_slot(raw,day,rid)
-                        slots.append(slot)
-                    receipts.append({"run_id":rid,"lane":lane,"artifact_id":item["id"],"run_conclusion":run.get("conclusion"),
-                        "authenticated_originals":True,"replayed_races":len(slot.get("races",{}))})
-                    # Reuse the named roster of the same independently opened
-                    # racecard. Match its digest again to the selected day union.
-                    if postrace_loader is not None or workout_loader is not None:
-                        for n,row in slot.get("races",{}).items():
-                            try:
-                                race=int(n)
-                                if lane=="sp":
-                                    named=inspect_heading((raw/f"r{race:02d}_official_sp_racecard.html").read_bytes(),day,race)
-                                else:
-                                    runners=json.loads((raw/"g03_receipt.json").read_text(encoding="utf8"))["races"][n]["runners"]
-                                    named=tuple((x["number"],x["frame"],x["name"]) for x in runners)
-                                if digest(named)==row.get("named_roster_digest"):
-                                    named_candidates.setdefault(race,[]).append(named)
-                            except (ValueError,KeyError,TypeError,OSError,AttributeError):continue
+                        slot_entries[ident]=slot
+                        receipt_entries[ident]={**info,"replayed_races":len(slot.get("races",{}))}
+                        named_entries[ident]=named_rows(raw,lane,slot)
+                except Exception as exc:
+                    errors.append({"run_id":rid,"lane":lane,"stage":"ARCHIVE_REPLAY","error_class":type(exc).__name__})
+            if budget_exhausted or index_complete or len(rows)<100:break
+            page+=1
+        if not index_complete and clock()>=deadline:mark_budget()
+        slots=[slot_entries[k] for k in sorted(slot_entries) if k not in conflicts]
+        pc_context=context(slots,day)
+        # Local replay of already authenticated SP bytes is independent of the
+        # network discovery deadline. An incomplete index is not a data veto.
+        for ident,(raw,info) in sorted(sp_pending.items()):
+            if ident in conflicts:continue
+            rid,lane=ident
+            try:
+                post=check_originals(raw,day=day,channel="SP")
+                if post.get("state")=="SP_PROVENANCE_REJECTED":raise ValueError("sp_provenance")
+                slot=assess(raw,day,rid,post,assess_checked(raw,day,post),pc_context)
+                if slot.get("races"):sp_entries[ident]=slot
+                receipt_entries[ident]={**info,"replayed_races":len(slot.get("races",{}))}
+                named_entries[ident]=named_rows(raw,lane,slot)
             except Exception as exc:
                 errors.append({"run_id":rid,"lane":lane,"stage":"ARCHIVE_REPLAY","error_class":type(exc).__name__})
+        sp_slots=[sp_entries[k] for k in sorted(sp_entries) if k not in conflicts]
+        conditions=[condition_entries[k] for k in sorted(condition_entries) if k not in conflicts]
+        receipts=[receipt_entries[k] for k in sorted(receipt_entries,key=lambda x:((0 if x[1] in ("pc","auxiliary") else 1 if x[1]=="sp" else 2),x[0],x[1])) if k not in conflicts]
+        named_candidates={}
+        for ident,rows in sorted(named_entries.items()):
+            if ident not in conflicts:
+                for race,named in rows.items():named_candidates.setdefault(race,[]).append(named)
     coverage=combine(day,slots,sp_slots=sp_slots)
     coverage["authenticated_sp_slots"]=len(sp_slots)
     # Keep independent condition evidence even if not usable at prediction time.
