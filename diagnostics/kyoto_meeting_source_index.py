@@ -22,7 +22,8 @@ def legacy_auxiliary(day):
     return [("Kyoto Nov28-29 afternoon auxiliary refresh",AUX,("auxiliary",),True)] if day in ("20261128","20261129") else []
 
 def _repo_run(row,repo,file):
-    return (row.get("head_repository",{}).get("full_name")==repo and
+    head=row.get("head_repository")
+    return (isinstance(head,dict) and head.get("full_name")==repo and
         row.get("head_branch")=="main" and
         str(row.get("path","")).split("@",1)[0]==".github/workflows/"+file)
 
@@ -70,7 +71,8 @@ def source_run_batches(day,repo,api,lanes,errors,*,legacy=(),exclude_run_id=None
                     # Older readers also accept metadata omitting these fields;
                     # reject explicit contradictory provenance even there.
                     if row.get("head_branch") not in (None,"main"):continue
-                    if row.get("head_repository") is not None and row["head_repository"].get("full_name")!=repo:continue
+                    head=row.get("head_repository")
+                    if head is not None and (not isinstance(head,dict) or head.get("full_name")!=repo):continue
                     if row.get("path") and str(row["path"]).split("@",1)[0]!=".github/workflows/"+file:continue
                     available=old_lanes
                 for lane in available:

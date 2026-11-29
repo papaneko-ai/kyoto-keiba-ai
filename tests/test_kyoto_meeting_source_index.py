@@ -22,6 +22,9 @@ class SourceIndexTest(unittest.TestCase):
               row(3,head_repository={"full_name":"other/repo"}),row(2,path="other.yml"),row(1)]
         self.assertEqual(list(source_runs(DAY,REPO,lambda _:{"total_count":7,"workflow_runs":rows},
             "pc",[],exclude_run_id="7")),[1])
+    def test_malformed_provenance_is_local(self):
+        rows=[row(5,head_repository=None),row(4,head_repository="broken"),row(3)]
+        self.assertEqual(list(source_runs(DAY,REPO,lambda _:{"total_count":3,"workflow_runs":rows},"pc",[])),[3])
     def test_page_streaming_and_local_failure(self):
         calls=[];errors=[]
         def api(endpoint):
