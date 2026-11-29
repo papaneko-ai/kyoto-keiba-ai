@@ -85,9 +85,54 @@ def card_track(raw,sha,stamp):
         pass
     return result
 
+def card_weights(raw,named,sha,stamp):
+    """Extract today's SP bodyweight fields from the dedicated current card.
+    Called only after exact authenticated card/roster/start binding. A malformed
+    or unpublished horse field never vetoes its peers or other data families.
+    """
+    import re,unicodedata
+    from bs4 import BeautifulSoup
+    try:text=raw.decode("utf8")
+    except UnicodeDecodeError:text=raw.decode("cp932")
+    table=BeautifulSoup(text,"html.parser").find("table")
+    if table is None:return {}
+    heads=table.select("th.uma")
+    if len(heads)!=1 or "馬体重" not in heads[0].get_text(" ",strip=True):return {}
+    names={n:name for n,_,name in named}
+    seen=set();duplicates=set();result={}
+    for tr in table.select("tr"):
+        nums=[c for c in tr.find_all("td",recursive=False) if "uban" in c.get("class",[])]
+        if len(nums)!=1:continue
+        v=nums[0].get_text(" ",strip=True)
+        if not v.isascii() or not v.isdigit():continue
+        n=int(v)
+        if n not in names:continue
+        if n in seen:
+            duplicates.add(n);continue
+        seen.add(n)
+        links=tr.select('a[href*="/JRADB/accessU.html"]')
+        if len(links)!=1 or links[0].get_text(" ",strip=True)!=names[n]:continue
+        candidates=tr.select("span.batai")
+        if len(candidates)!=1:continue
+        node=candidates[0]
+        # A past-performance cell must never masquerade as the current cell.
+        if node.find_parent("tr") is not tr or node.find_parent("table") is not table:continue
+        t=unicodedata.normalize("NFKC",node.get_text(" ",strip=True)).replace("−","-")
+        match=re.fullmatch(r"([2-7][0-9]{2})\s*kg(?:\s*\(([^()]*)\))?",t)
+        if not match:continue
+        mass=int(match[1]);delta=match[2]
+        fields={"body_weight_kg":{**proof(sha,stamp.isoformat(),mass),"channel":"SP","source_kind":"INDEPENDENT_SP_PRESTART_WEIGHT"}}
+        if delta is not None and re.fullmatch(r"(?:[+-][0-9]{1,3}|0|±0)",delta.strip()):
+            value=0 if delta.strip()=="±0" else int(delta.strip())
+            if abs(value)<=199:fields["body_weight_change_kg"]={**proof(sha,stamp.isoformat(),value),"channel":"SP","source_kind":"INDEPENDENT_SP_PRESTART_WEIGHT"}
+        result[str(n)]=fields
+    for n in duplicates:result.pop(str(n),None)
+    return result
+
+
 def assess(root,day,run_id,post,rosters,pc_context):
     root=Path(root)
-    out={"day":day,"run_id":str(run_id),"races":{},"network_requests":0}
+    out={"day":day,"run_id":str(run_id),"races":{},"network_requests":0,"sp_card_weight_observations":{}}
     if not valid_meeting_day(day) or post.get("day")!=day or post.get("channel")!="SP":return out
     verified={x["filename"]:x for x in post.get("source_rows",[])}
     for n in map(str,range(1,13)):
@@ -149,6 +194,14 @@ def assess(root,day,run_id,post,rosters,pc_context):
             named=sp_rows(decoded.encode("cp932"))
             if digest(named)!=pc["named_roster_digest"] or [x[0] for x in named]!=pc["numbers"]:continue
             registered=tuple((n,f) for n,f,_ in named)
+            try:
+                weights=card_weights(card,named,card_sha,card_time)
+                if weights:
+                    out["sp_card_weight_observations"][n]={
+                        "roster_digest":pc["roster_digest"],"named_roster_digest":pc["named_roster_digest"],
+                        "start_utc":pc["start_utc"],"numbers":pc["numbers"],
+                        "card_sha256":card_sha,"card_utc":card_time.isoformat(),"fields":weights}
+            except (ValueError,TypeError,KeyError,AttributeError,IndexError):pass
             # The authenticated, prestart, PC-roster-matched mobile card
             # contains current conditions independently of its odds route.
             # Preserve those fields even when the menu or market is absent.

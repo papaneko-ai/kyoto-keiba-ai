@@ -30,7 +30,7 @@ def fixed_moisture_research(day,rid,item,run,repo):
         and run.get("event")=="push" and run.get("status")=="completed"
         and str(run.get("path","")).split("@",1)[0]==".github/workflows/impl44-moisture-source-proof.yml")
 
-def gather(day,*,repo,key,api,download,next_day=None,clock=time.monotonic,deadline=None,postrace_loader=None,workout_loader=None):
+def gather(day,*,repo,key,api,download,next_day=None,clock=time.monotonic,deadline=None,postrace_loader=None,workout_loader=None,read_archive=None):
     require_meeting_day(day)
     if next_day is not None:
         require_meeting_day(next_day)
@@ -41,11 +41,10 @@ def gather(day,*,repo,key,api,download,next_day=None,clock=time.monotonic,deadli
     # Reopen each discovered page before asking for another inventory page.
     # A slow, expanding repository-wide index must not starve actual replay.
     # Retain contributions by (run,lane) until duplicate identities are resolved.
-    slot_entries={};sp_pending={};sp_entries={};condition_entries={};receipt_entries={};run_meta={};named_entries={}
+    slot_entries={};sp_pending={};sp_entries={};condition_entries={};receipt_entries={};run_meta={};named_entries={};raw_entries={}
     budget_exhausted=False
     def named_rows(raw,lane,slot):
         result={}
-        if postrace_loader is None and workout_loader is None:return result
         for n,row in slot.get("races",{}).items():
             try:
                 race=int(n)
@@ -107,11 +106,23 @@ def gather(day,*,repo,key,api,download,next_day=None,clock=time.monotonic,deadli
                         or not str(run.get("path","")).split("@",1)[0].startswith(".github/workflows/")):
                         raise ValueError("run_provenance")
                     folder=Path(tmp)/f"{rid}-{lane}";folder.mkdir();cipher=folder/"cipher";cipher.mkdir();raw=folder/"raw"
-                    download(rid,item["name"],cipher)
-                    decrypt_evidence(cipher,raw,key_hex=key,repo=repo,run_id=str(rid),day=day)
+                    archive_sha=None
+                    if read_archive is not None and lane in ("pc","sp","auxiliary"):
+                        # Reuse the canonical archive reader, retaining its
+                        # verified ZIP digest and already authenticated bytes.
+                        try:
+                            verified_folder=folder/"verified";verified_folder.mkdir()
+                            raw,archive_sha=read_archive(day,str(rid),lane,item["id"],verified_folder,key)
+                        except Exception as exc:
+                            errors.append({"run_id":rid,"lane":lane,"stage":"SEMANTIC_ARCHIVE_READER_FALLBACK","error_class":type(exc).__name__})
+                            raw=folder/"raw"
+                    if archive_sha is None:
+                        download(rid,item["name"],cipher)
+                        decrypt_evidence(cipher,raw,key_hex=key,repo=repo,run_id=str(rid),day=day)
                     receipt=json.loads((raw/"receipt.json").read_text(encoding="utf8"))
                     if receipt.get("day")!=day:raise ValueError("source_receipt_meeting")
                     info={"run_id":rid,"lane":lane,"artifact_id":item["id"],"run_conclusion":run.get("conclusion"),"authenticated_originals":True}
+                    if archive_sha is not None:info["archive_sha256"]=archive_sha
                     if lane in ("cushion","moisture","moisture-research"):
                         workflow=str(run.get("path","")).split("@",1)[0]
                         allowed={".github/workflows/kyoto-meeting-condition-source.yml", ".github/workflows/kyoto-20261128-29-cushion-source.yml" if lane=="cushion" else ".github/workflows/kyoto-moisture-source.yml"}
@@ -131,6 +142,7 @@ def gather(day,*,repo,key,api,download,next_day=None,clock=time.monotonic,deadli
                         slot_entries[ident]=slot
                         receipt_entries[ident]={**info,"replayed_races":len(slot.get("races",{}))}
                         named_entries[ident]=named_rows(raw,lane,slot)
+                        raw_entries[ident]=(raw,info)
                 except Exception as exc:
                     errors.append({"run_id":rid,"lane":lane,"stage":"ARCHIVE_REPLAY","error_class":type(exc).__name__})
             if budget_exhausted or index_complete or len(rows)<100:break
@@ -147,7 +159,8 @@ def gather(day,*,repo,key,api,download,next_day=None,clock=time.monotonic,deadli
                 post=check_originals(raw,day=day,channel="SP")
                 if post.get("state")=="SP_PROVENANCE_REJECTED":raise ValueError("sp_provenance")
                 slot=assess(raw,day,rid,post,assess_checked(raw,day,post),pc_context)
-                if slot.get("races"):sp_entries[ident]=slot
+                if slot.get("races") or slot.get("sp_card_weight_observations"):sp_entries[ident]=slot
+                raw_entries[ident]=(raw,info)
                 receipt_entries[ident]={**info,"replayed_races":len(slot.get("races",{}))}
                 named_entries[ident]=named_rows(raw,lane,slot)
             except Exception as exc:
@@ -159,7 +172,13 @@ def gather(day,*,repo,key,api,download,next_day=None,clock=time.monotonic,deadli
         for ident,rows in sorted(named_entries.items()):
             if ident not in conflicts:
                 for race,named in rows.items():named_candidates.setdefault(race,[]).append(named)
-    coverage=combine(day,slots,sp_slots=sp_slots)
+        coverage=combine(day,slots,sp_slots=sp_slots)
+        semantic_weight={"state":"NOT_EVALUATED","full_acquisition_certified":False}
+        try:
+            from diagnostics.kyoto_meeting_weight_adapter import overlay
+            coverage,semantic_weight=overlay(day,coverage,sp_slots,{k:v for k,v in raw_entries.items() if k not in conflicts},named_candidates,key)
+        except Exception as exc:
+            semantic_weight={"state":"LOCAL_SEMANTIC_ADAPTER_FAILURE","error_class":type(exc).__name__,"full_acquisition_certified":False}
     coverage["authenticated_sp_slots"]=len(sp_slots)
     # Keep independent condition evidence even if not usable at prediction time.
     # Condition aggregation failure cannot erase the core source coverage.
@@ -177,7 +196,7 @@ def gather(day,*,repo,key,api,download,next_day=None,clock=time.monotonic,deadli
         "github_run_listing_complete":index_complete,
         "all_run_metadata_screened":index_complete and not errors,
         "archive_receipts":receipts,"archive_errors":errors,
-        "day_source_coverage":coverage,
+        "day_source_coverage":coverage,"weight_semantic_union":semantic_weight,
         "condition_sources":conditions,"condition_union":condition_union,"postrace_union":postrace_union,"workout_union":workout_union,
         "source_only":True,"source_network_requests":0,"full_data_acquisition_certified":False}
 
@@ -229,7 +248,10 @@ def main():
             raw=subprocess.check_output(["gh","api",f"repos/{repo}/{path}"],stderr=subprocess.DEVNULL,timeout=min(35,remaining))
             return raw if binary else json.loads(raw)
         return build(day,coverage,candidates,repo=repo,key=key,get=gh,fetch_zip=lambda aid:gh(f"actions/artifacts/{aid}/zip",True))
-    report=gather(a.day,repo=repo,key=key,api=api,download=download,next_day=a.next_day,deadline=deadline,postrace_loader=postrace_loader,workout_loader=workout_loader)
+    from diagnostics.kyoto_semantic_weight_replay import get_archive
+    def read_archive(day,rid,lane,aid,folder,key):
+        return get_archive(day,rid,lane,aid,folder,key,limit=timeout(35))
+    report=gather(a.day,repo=repo,key=key,api=api,download=download,next_day=a.next_day,deadline=deadline,postrace_loader=postrace_loader,workout_loader=workout_loader,read_archive=read_archive)
     a.out.mkdir()
     with (a.out/"report.json").open("x",encoding="utf8") as f:json.dump(report,f,sort_keys=True,ensure_ascii=False)
     sha=subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip()
