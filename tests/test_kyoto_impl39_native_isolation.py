@@ -217,6 +217,10 @@ class Isolation(unittest.TestCase):
         self.assertEqual(expected.count(semantic_filter),2)
         expected=expected.replace(semantic_filter,semantic_filter+"      - 'diagnostics/kyoto_semantic_data.py'\n      - 'diagnostics/kyoto_semantic_weight_replay.py'\n      - 'tests/test_kyoto_semantic_data.py'\n")
         expected=expected.replace("tests.test_kyoto_moisture_day_union\n","tests.test_kyoto_moisture_day_union tests.test_kyoto_semantic_data\n")
+        # Only the two path triggers for the existing shared track overlay are added.
+        common_filter="      - 'diagnostics/kyoto_day_item_repair_worklist.py'\n"
+        self.assertEqual(expected.count(common_filter),2)
+        expected=expected.replace(common_filter,common_filter+"      - 'diagnostics/kyoto_meeting_track_union.py'\n")
         self.assertEqual((ROOT/path).read_text(),expected)
     def test_native_probe(self):
         d=doc("native-scheduler-diagnostic")
