@@ -138,6 +138,6 @@ def apply(coverage,raw_coverage,replay,day,*,postrace_items=None):
         if row.get("state")=="GAPS" and not row["missing"]:row["state"]="ALL_REVIEWED_CELLS_PRESENT"
         if changed:ledger["non_sale_races"].append(n)
     ledger["denominator_changed"]=bool(ledger["non_sale_races"])
-    result["gross_counts_before_market_applicability"]=copy.deepcopy(coverage.get("counts",{}))
-    result["all_reviewed_cells_present"]=bool(result.get("counts")) and all(t["expected"]==t["verified"] and not t["unknown_denominator_races"] for t in result["counts"].values()) and not ledger["conflict_races"]
+    result.setdefault("gross_counts_before_market_applicability",copy.deepcopy(coverage.get("counts",{})))
+    result["all_reviewed_cells_present"]=bool(result.get("counts")) and all(t["expected"]==t["verified"] and not t["unknown_denominator_races"] for t in result["counts"].values()) and not ledger["conflict_races"] and not ledger["cell_errors"]
     return result,ledger
