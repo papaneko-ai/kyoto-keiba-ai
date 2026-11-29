@@ -53,10 +53,20 @@ def _race_fields(raw):
     else:return extracted
     soup=BeautifulSoup(decoded,"html.parser")
     def current(node):
-        for p in [node,*node.parents]:
-            if getattr(p,"name",None) in ("table","td","th","tr","script","style"):return False
-            if set(p.get("class",[]))&{"record_unit","past","past_race","past-performance"}:return False
-        return True
+        # Scope by semantic role, not the mere presence of a table.
+        # The authenticated PC race header is a direct table caption;
+        # horse/previous-race rows are not current conditions.
+        ancestry=[node,*node.parents]
+        for p in ancestry:
+            if getattr(p,"name",None) in ("td","th","tr","tbody","thead","tfoot","script","style"):return False
+            classes=set(p.get("class",[]))
+            if classes&{"record_unit","past","past_race","past-performance"}:return False
+        tables=[p for p in ancestry if getattr(p,"name",None)=="table"]
+        if not tables:return True
+        if len(tables)!=1:return False
+        captions=[p for p in ancestry if getattr(p,"name",None)=="caption"]
+        if len(captions)!=1 or captions[0].parent is not tables[0]:return False
+        return any("race_header" in p.get("class",[]) for p in ancestry[:ancestry.index(captions[0])])
     structured={f:set() for f in extracted}
     bad=set();handled=set()
     # The observed official DOM: current condition block, list item, caption

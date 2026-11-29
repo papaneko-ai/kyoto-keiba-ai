@@ -173,4 +173,26 @@ class G05Tests(unittest.TestCase):
         self.assertEqual(_race_fields(raw(wx,turf,turf,dirt)),{"weather":"晴","turf_going":"良","dirt_going":"稍重"})
         self.assertEqual(_race_fields(('<div class="record_unit">'+raw(wx,dirt).decode("cp932")+'</div>').encode("cp932")),{"weather":None,"turf_going":None,"dirt_going":None})
 
+    def test_current_race_caption_is_not_historical_table_content(self):
+        from diagnostics.kyoto_g05_conditions import _race_fields
+        def block(label,value,cls):
+            return f'<div class="cell baba"><ul><li class="{cls}"><span class="inner"><span class="cap">{label}</span><span class="txt">{value}</span></span></li></ul></div>'
+        wx=block("天候","曇","weather")
+        turf=block("芝","良","turf")
+        dirt=block("ダート","稍重","durt")
+        history=block("芝","不良","turf")+block("天候","雨","weather")
+        header='<caption><div class="race_header"><div class="left"><div class="date_line"><div class="inner">'+wx+turf+dirt+'</div></div></div></div></caption>'
+        row='<tbody><tr><td class="past">'+history+'</td></tr></tbody>'
+        good='<div id="syutsuba"><table class="basic narrow-xy mt20">'+header+row+'</table></div>'
+        self.assertEqual(_race_fields(good.encode("cp932")),{"weather":"曇","turf_going":"良","dirt_going":"稍重"})
+        missing={"weather":None,"turf_going":None,"dirt_going":None}
+        for decoy in ('<table>'+row+'</table>',
+                      '<table><caption>'+history+'</caption>'+row+'</table>',
+                      '<table><caption><div class="record_unit"><div class="race_header">'+history+'</div></div></caption></table>',
+                      '<table><tr><td><div class="race_header">'+history+'</div></td></tr></table>'):
+            self.assertEqual(_race_fields(decoy.encode("cp932")),missing)
+        conflict=good.replace(turf,turf+block("芝","重","turf"))
+        self.assertEqual(_race_fields(conflict.encode("cp932")),{"weather":"曇","turf_going":None,"dirt_going":"稍重"})
+        self.assertEqual(_race_fields(good.replace(turf,"").encode("utf8")),{"weather":"曇","turf_going":None,"dirt_going":"稍重"})
+
 if __name__=="__main__":unittest.main()

@@ -39,7 +39,7 @@ class SourceFirstCoverageTests(unittest.TestCase):
         self.assertIs(result["completeness_demonstrated"],False)
 
     def assert_current_or_reopened(self,source,prior):
-        for key in ("impl37_emergency_source_reopen","impl37_public_form_reopen","impl37_cancelled_number_reopen","impl37_adaptive_repair_reopen","impl37_both_days_aux_reopen","impl37_archive_salvage_reopen","impl37_g05_cancellation_isolation_reopen","impl37_track_canonical_source_reopen","impl37_cross_day_canonical_reopen","impl38_g05_current_layout_reopen","impl38_g05_freshness_reopen","impl38_g05_measurement_binding_reopen","impl39_market_recovery_host_reopen","impl39_independent_sp_market_origin_reopen","impl39_aux_sp_transport_reopen","impl39_saved_sp_origin_reopen","impl43_race_scoped_odds_reopen","impl43_debut_weight_reopen","impl43_sp_split_identity_reopen","impl43_odds_phase_reopen","impl43_positive_status_reopen","impl43_no_cascade_reopen","impl43_market_failure_isolation_reopen","impl44_market_primary_reopen","impl46_source_intake_and_condition_reopen"):
+        for key in ("impl37_emergency_source_reopen","impl37_public_form_reopen","impl37_cancelled_number_reopen","impl37_adaptive_repair_reopen","impl37_both_days_aux_reopen","impl37_archive_salvage_reopen","impl37_g05_cancellation_isolation_reopen","impl37_track_canonical_source_reopen","impl37_cross_day_canonical_reopen","impl38_g05_current_layout_reopen","impl38_g05_freshness_reopen","impl38_g05_measurement_binding_reopen","impl39_market_recovery_host_reopen","impl39_independent_sp_market_origin_reopen","impl39_aux_sp_transport_reopen","impl39_saved_sp_origin_reopen","impl43_race_scoped_odds_reopen","impl43_debut_weight_reopen","impl43_sp_split_identity_reopen","impl43_odds_phase_reopen","impl43_positive_status_reopen","impl43_no_cascade_reopen","impl43_market_failure_isolation_reopen","impl44_market_primary_reopen","impl46_source_intake_and_condition_reopen","impl46_current_caption_scope_reopen"):
             rows=[r for r in self.doc[key]["sources"] if r["source"]==source]
             self.assertLessEqual(len(rows),1)
             if rows:
@@ -51,15 +51,32 @@ class SourceFirstCoverageTests(unittest.TestCase):
         self.assertEqual(self.doc["source_git_blob_sha1"][source],prior)
 
     def assert_latest_impl46_or_current(self,source,prior):
-        rows=[r for r in self.doc["impl46_source_intake_and_condition_reopen"]["sources"] if r["source"]==source]
-        self.assertLessEqual(len(rows),1)
-        if rows:
-            self.assertEqual(rows[0]["old_blob"],prior)
-            self.assertNotEqual(rows[0]["new_blob"],prior)
-            self.assertEqual(rows[0]["review_status"],"UNREVIEWED_INDEPENDENT_FMEA")
-            self.assertEqual(rows[0]["closed_risks"],0)
-            prior=rows[0]["new_blob"]
+        for key in ("impl46_source_intake_and_condition_reopen","impl46_current_caption_scope_reopen"):
+            rows=[r for r in self.doc[key]["sources"] if r["source"]==source]
+            self.assertLessEqual(len(rows),1)
+            if rows:
+                self.assertEqual(rows[0]["old_blob"],prior)
+                self.assertNotEqual(rows[0]["new_blob"],prior)
+                self.assertEqual(rows[0]["review_status"],"UNREVIEWED_INDEPENDENT_FMEA")
+                self.assertEqual(rows[0]["closed_risks"],0)
+                prior=rows[0]["new_blob"]
         self.assertEqual(self.doc["source_git_blob_sha1"][source],prior)
+
+    def test_impl46_current_caption_scope_reopens_exact_source(self):
+        import subprocess
+        receipt=self.doc["impl46_current_caption_scope_reopen"]
+        self.assertEqual(receipt["prior_ledger_blob"],"c67704bd1c4ca9b108b1434c3191b386cda03dad")
+        self.assertEqual(len(receipt["sources"]),1)
+        row=receipt["sources"][0]
+        self.assertEqual(row["source"],"diagnostics/kyoto_g05_conditions.py")
+        self.assertEqual(row["old_blob"],"536c14c923a1799cf9d5969843fb75f4f4d5faa6")
+        self.assertEqual(row["new_blob"],"8a7ed83b7009413c920210657aadb9bf1c6b60cb")
+        self.assertEqual(row["new_blob"],subprocess.check_output(["git","hash-object",row["source"]],cwd=ROOT,text=True).strip())
+        self.assertEqual(row["review_status"],"UNREVIEWED_INDEPENDENT_FMEA")
+        self.assertEqual(row["closed_risks"],0)
+        self.assertEqual(row["affected_risk_ids"],["GAP-24","GAP-25"])
+        self.assertEqual(len(self.doc["risks"]),25)
+        self.assertTrue(all(not r["remediated"] and not r["test_proven"] for r in self.doc["risks"]))
 
     def test_impl46_reopens_exact_changed_source_and_preserves_risk_status(self):
         import subprocess
@@ -75,7 +92,7 @@ class SourceFirstCoverageTests(unittest.TestCase):
         for row in receipt["sources"]:
             source=row["source"]
             self.assert_latest_impl46_or_current(source,expected[source])
-            self.assertEqual(row["new_blob"],subprocess.check_output(["git","hash-object",source],cwd=ROOT,text=True).strip())
+            self.assertEqual(self.doc["source_git_blob_sha1"][source],subprocess.check_output(["git","hash-object",source],cwd=ROOT,text=True).strip())
             self.assertEqual(set(row["reopened_functions"]),{s["function"] for s in self.doc["surfaces"] if s["source"]==source})
             self.assertEqual(row["added_functions"],[])
         for row in receipt["additional_changed_sources"]:
