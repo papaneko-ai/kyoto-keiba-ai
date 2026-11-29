@@ -10,11 +10,12 @@ def digest(x):
     return sha256(json.dumps(x,sort_keys=True,ensure_ascii=False,separators=(",",":"),allow_nan=False).encode()).hexdigest()
 def is_sha(x):
     return isinstance(x,str) and re.fullmatch(r"[a-f0-9]{64}",x) is not None
-def utc(s,day):
+def utc(s,day,*,later=False):
     t=datetime.fromisoformat(s.replace("Z","+00:00"))
-    if t.utcoffset()!=timedelta(0) or t.strftime("%Y%m%d")!=day:raise ValueError("timestamp")
+    actual=t.strftime("%Y%m%d")
+    if t.utcoffset()!=timedelta(0) or (actual<day if later else actual!=day):raise ValueError("timestamp")
     return t.isoformat()
-def build(report):
+def build(report,*,authenticated_refs=None):
     day=report["day"]
     if not isinstance(day,str) or not re.fullmatch(r"20[0-9]{6}",day):raise ValueError("day")
     status=report.get("postrace_isolated_replay",{})
@@ -30,6 +31,19 @@ def build(report):
             if k in refs:duplicates.add(k)
             refs[k]={"run_id":rid,"artifact_id":ids[0],"source_workflow_head":head}
         except (KeyError,ValueError,TypeError,AttributeError):continue
+    # The generic archive reader has already verified run, ZIP digest,
+    # exact AES day/run and source workflow head. Reuse those proof records
+    # instead of constructing a second postrace interpretation engine.
+    if authenticated_refs is not None:
+        refs={};duplicates=set()
+        for p in authenticated_refs:
+            try:
+                rid=p["run_id"];aid=p["artifact_id"];head=p["workflow_head_sha"];archive=p["archive_sha256"]
+                if type(rid) is not int or rid<=0 or str(rid) not in verified or type(aid) is not int or aid<=0 or not re.fullmatch(r"[a-f0-9]{40}",head) or not is_sha(archive):continue
+                k=str(rid);value={"run_id":rid,"artifact_id":aid,"source_workflow_head":head,"archive_sha256":archive}
+                if k in refs and refs[k]!=value:duplicates.add(k)
+                refs[k]=value
+            except (TypeError,ValueError,KeyError,AttributeError):continue
     for k in duplicates:refs.pop(k,None)
     rows={};counts={f:{"observed":0,"published_or_explicit_chain":0,"unresolved":0,"conflict_or_multiple_versions":0} for f in FIELDS}
     for n in range(1,13):
@@ -48,10 +62,10 @@ def build(report):
                     if state=="MISSING_OR_REJECTED":missing.append(refs[rid]["run_id"]);continue
                     if state not in ("OBSERVED_NOT_EXPLICIT_FINAL","OFFICIAL_PUBLISHED","EXPLICIT_FINAL"):raise ValueError("source_phase")
                     if not is_sha(x["sha256"]) or not is_sha(x["value_digest"]) or type(x.get("correction")) is not bool:raise ValueError("source_binding")
-                    p={**refs[rid],"sha256":x["sha256"],"utc":utc(x["utc"],day),"value_digest":x["value_digest"],"source_phase":state,"correction":x["correction"]}
+                    p={**refs[rid],"sha256":x["sha256"],"utc":utc(x["utc"],day,later=authenticated_refs is not None),"value_digest":x["value_digest"],"source_phase":state,"correction":x["correction"]}
                     if family!="official_result":
                         if not is_sha(x["result_sha256"]) or x["result_sha256"]==x["sha256"]:raise ValueError("result_binding")
-                        p.update(result_sha256=x["result_sha256"],result_utc=utc(x["result_utc"],day))
+                        p.update(result_sha256=x["result_sha256"],result_utc=utc(x["result_utc"],day,later=authenticated_refs is not None))
                         if digest(x["value"])!=p["value_digest"]:raise ValueError("payout_value_digest")
                     seen[digest(p)]=p
                 except (ValueError,KeyError,TypeError,AttributeError) as exc:rejected.append(type(exc).__name__)

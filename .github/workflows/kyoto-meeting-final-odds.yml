@@ -30,7 +30,7 @@ jobs:
     env:
       KYOTO_TARGET_DAY: ${{ inputs.race_day }}
       KYOTO_PARENT_RUN: ${{ inputs.parent_run }}
-      COLLECTOR_SHA: '0bd19efb2a7c90fe114bdd56df2bbcccf718aab7'
+      COLLECTOR_SHA: '5b6bd4aedb15e27ebedef523dc03c9b3161b5a01'
       GH_TOKEN: ${{ github.token }}
       ARCHIVE_KEY: ${{ secrets.KYOTO_JRA_ARCHIVE_AES256_HEX }}
       KYOTO_FINAL_ODDS_HTTP_APPROVED: 'YES'

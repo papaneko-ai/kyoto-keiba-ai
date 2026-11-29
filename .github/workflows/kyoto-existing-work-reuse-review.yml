@@ -80,7 +80,7 @@ jobs:
           from pathlib import Path
           main=Path("proposed-main")
           runtime=Path("proposed-runtime")
-          canonical=("kyoto_semantic_data.py","kyoto_sp_weight_union.py","kyoto_semantic_weight_replay.py")
+          canonical=("kyoto_semantic_data.py","kyoto_sp_weight_union.py","kyoto_semantic_weight_replay.py","kyoto_postrace_observation_ledger.py")
           def normalize(name,text):
               if name=="kyoto_semantic_weight_replay.py":
                   # Explicit generic-day binding is the only allowed adapter difference.
@@ -112,5 +112,10 @@ jobs:
               raise SystemExit("HANDOFF_ADAPTER_IMPORT_MISSING")
           if not any(isinstance(n,ast.Call) and isinstance(n.func,ast.Name) and n.func.id=="overlay" for n in ast.walk(handoff)):
               raise SystemExit("HANDOFF_ADAPTER_CALL_MISSING")
-          print("REUSE_RUNTIME_CANONICAL_MATCH: three existing authority modules; six negative cases; actual runtime call sites")
+          postrace=ast.parse((runtime/"diagnostics/kyoto_meeting_postrace_union.py").read_text())
+          if not any(isinstance(n,ast.ImportFrom) and n.module=="diagnostics.kyoto_postrace_observation_ledger" and any(a.name=="build" and a.asname=="observation_ledger" for a in n.names) for n in ast.walk(postrace)):
+              raise SystemExit("POSTRACE_CANONICAL_IMPORT_MISSING")
+          if not any(isinstance(n,ast.Call) and isinstance(n.func,ast.Name) and n.func.id=="observation_ledger" for n in ast.walk(postrace)):
+              raise SystemExit("POSTRACE_CANONICAL_CALL_MISSING")
+          print("REUSE_RUNTIME_CANONICAL_MATCH: four existing authority modules; eight negative cases; actual runtime call sites")
           PY
