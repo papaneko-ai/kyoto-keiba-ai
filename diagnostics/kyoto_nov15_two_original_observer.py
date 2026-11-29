@@ -82,6 +82,7 @@ def _single_observed_racecard(meeting_original, meeting_url):
     if actual:
         chosen=max(actual)
         return chosen,actual[chosen]
+    if meeting_url!="https://jra.jp/":return None
     choices={}
     for url,label,token in anchors:
         if DAY not in token:

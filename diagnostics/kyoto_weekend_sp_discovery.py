@@ -5,6 +5,7 @@ actual saved official href or exact entry form action from that host. An unknown
 recorded as INCOMPLETE, never a synthetic SP racecard claim.
 """
 from __future__ import annotations
+from diagnostics.kyoto_acquisition_context import valid_meeting_day
 import hashlib
 import re
 import time
@@ -107,7 +108,7 @@ def discover(root, *, day, opener=None, pacer=None):
     root=Path(root)
     if root.exists() or root.is_symlink() or not root.parent.is_dir():
         raise SPDiscoveryError("discovery_root_not_fresh")
-    if day not in ("20261121","20261122","20261128","20261129"):
+    if not valid_meeting_day(day):
         raise SPDiscoveryError("discovery_day_invalid")
     root.mkdir()
     client=opener or build_opener(NoRedirect())
@@ -125,7 +126,7 @@ def discover(root, *, day, opener=None, pacer=None):
     # Sunday is a predeclared, separately testable route fallback.
     # All requests still follow genuine saved official SP anchors; never
     # synthesize URLs or retry already visited pages.
-    max_steps=3 if day=="20261121" else 6
+    max_steps=6
     for step in range(max_steps):
         if not queue:
             # First finish any independently observed navigation chain.
@@ -159,31 +160,22 @@ def discover(root, *, day, opener=None, pacer=None):
                         "error_class":type(exc).__name__})
             # A broken SP homepage must not veto the separate, independently
             # observed official Kyoto R1 seed. Only that exact URL is eligible.
-            if day in ("20261128","20261129"):
-                # Only a different, already observed official branch may be
-                # attempted on transient errors. Never retry the failed URL
-                # or bypass a refusal, redirect, TLS error, or rate limit.
-                transient=(isinstance(exc,HTTPError) and exc.code in (404,408,500,502,503,504)) or (isinstance(exc,(TimeoutError,ConnectionError))) or (isinstance(exc,URLError) and not isinstance(exc,HTTPError) and isinstance(exc.reason,(TimeoutError,ConnectionError)))
-                if transient and queue:
-                    continue
-                stop_followup=not transient
-                break
-            if day=="20261122" and url==SEED:
-                queue=[OFFICIAL_OBSERVED_NOV22_R1]
-                continue
+            transient=(isinstance(exc,HTTPError) and exc.code in (404,408,500,502,503,504)) or isinstance(exc,(TimeoutError,ConnectionError)) or (isinstance(exc,URLError) and not isinstance(exc,HTTPError) and isinstance(exc.reason,(TimeoutError,ConnectionError)))
+            if transient:
+                if not queue and day=="20261122" and OFFICIAL_OBSERVED_NOV22_R1 not in visited:
+                    queue.append(OFFICIAL_OBSERVED_NOV22_R1)
+                if queue:continue
+            stop_followup=not transient
             break
         if status!=200 or actual!=(action[0] if action else url) or "html" not in ctype.lower() or not 0<len(raw)<=LIMIT:
             log.append({"url":url,"request_started_at_utc":stamp,
                         "state":"HTTP_RESPONSE_REJECTED"})
-            if day in ("20261128","20261129"):
-                transient=status in (404,408,500,502,503,504) and actual==url
-                if transient and queue:
-                    continue
-                stop_followup=not transient
-                break
-            if day=="20261122" and url==SEED:
-                queue=[OFFICIAL_OBSERVED_NOV22_R1]
-                continue
+            transient=status in (404,408,500,502,503,504) and actual==(action[0] if action else url)
+            if transient:
+                if not queue and day=="20261122" and OFFICIAL_OBSERVED_NOV22_R1 not in visited:
+                    queue.append(OFFICIAL_OBSERVED_NOV22_R1)
+                if queue:continue
+            stop_followup=not transient
             break
         name=f"official_sp_discovery_{step+1}.html"
         (root/name).write_bytes(raw)
@@ -194,40 +186,39 @@ def discover(root, *, day, opener=None, pacer=None):
         # Nov28 authenticated homepage contains a POST form and literal
         # doAction('/JRADB/accessD.html','sw01dli00/80'). Follow only the
         # exact observed entry action, never execute JavaScript or guess tokens.
-        if day in ("20261128","20261129"):
+        try:
+            decoded=raw.decode("utf-8")
+        except UnicodeDecodeError:
+            decoded=raw.decode("cp932",errors="replace")
+        soup=BeautifulSoup(decoded,"html.parser")
+        forms=[f for f in soup.select("form") if str(f.get("method","")).lower()=="post" and f.select_one('input[name="cname"]') and not str(f.get("action","")).strip()]
+        entries=set()
+        if len(forms)==1 and soup.find("base") is None:
+            for a in soup.select("a[onclick]"):
+                m=re.fullmatch(r"\s*(?:return\s+)?doAction\(\s*['\"](/JRADB/accessD\.html)['\"]\s*,\s*['\"](sw[A-Za-z0-9]+/[A-Za-z0-9]+)['\"]\s*\)\s*;?\s*(?:return\s+false\s*;?)?\s*",a["onclick"])
+                if not m: continue
+                token=m.group(2)
+                label=" ".join(a.get_text(" ",strip=True).split())
+                entry=(url==SEED and label=="出馬表" and re.fullmatch(r"sw01dli00/[A-Za-z0-9]{2}",token))
+                meeting=("京都" in label and re.fullmatch(r"sw01drl0008[0-9]{8}"+re.escape(day)+r"/[A-Za-z0-9]+",token))
+                if entry or meeting:
+                    entries.add((m.group(1),token))
+        if not entries:
+            from diagnostics.kyoto_adaptive_repair import recover_action,RepairRejected
             try:
-                decoded=raw.decode("utf-8")
-            except UnicodeDecodeError:
-                decoded=raw.decode("cp932",errors="replace")
-            soup=BeautifulSoup(decoded,"html.parser")
-            forms=[f for f in soup.select("form") if str(f.get("method","")).lower()=="post" and f.select_one('input[name="cname"]') and not str(f.get("action","")).strip()]
-            entries=set()
-            if len(forms)==1 and soup.find("base") is None:
-                for a in soup.select("a[onclick]"):
-                    m=re.fullmatch(r"\s*(?:return\s+)?doAction\(\s*['\"](/JRADB/accessD\.html)['\"]\s*,\s*['\"](sw[A-Za-z0-9]+/[A-Za-z0-9]+)['\"]\s*\)\s*;?\s*(?:return\s+false\s*;?)?\s*",a["onclick"])
-                    if not m: continue
-                    token=m.group(2)
-                    label=" ".join(a.get_text(" ",strip=True).split())
-                    entry=(url==SEED and label=="出馬表" and re.fullmatch(r"sw01dli00/[A-Za-z0-9]{2}",token))
-                    meeting=("京都" in label and re.fullmatch(r"sw01drl0008[0-9]{8}"+re.escape(day)+r"/[A-Za-z0-9]+",token))
-                    if entry or meeting:
-                        entries.add((m.group(1),token))
-            if not entries:
-                from diagnostics.kyoto_adaptive_repair import recover_action,RepairRejected
-                try:
-                    stage="entry" if url==SEED else "meeting"
-                    path,token,_,proof=recover_action(raw,day,"SP",stage)
-                    entries.add((path,token))
-                    log[-1]["adaptive_navigation_repair"]=proof
-                except RepairRejected:
-                    pass
-            if len(entries)==1:
-                path,token=next(iter(entries))
-                parent=action[0] if action else url
-                target=urljoin(parent,path)
-                key=target+"?"+urlencode({"CNAME":token})
-                post_actions[key]=(target,parent,token)
-                if key not in visited and key not in queue: queue.insert(0,key)
+                stage="entry" if url==SEED else "meeting"
+                path,token,_,proof=recover_action(raw,day,"SP",stage)
+                entries.add((path,token))
+                log[-1]["adaptive_navigation_repair"]=proof
+            except RepairRejected:
+                pass
+        if len(entries)==1:
+            path,token=next(iter(entries))
+            parent=action[0] if action else url
+            target=urljoin(parent,path)
+            key=target+"?"+urlencode({"CNAME":token})
+            post_actions[key]=(target,parent,token)
+            if key not in visited and key not in queue: queue.insert(0,key)
         # Record every independently observed Kyoto race anchor, including
         # ambiguous races, without fetching or certifying it.
         for number,urls in observed_kyoto_race_candidates(raw,url,day).items():
@@ -235,27 +226,16 @@ def discover(root, *, day, opener=None, pacer=None):
         for target,label,token in anchors:
             if day in token and f"12{day}" in token and bool(re.search(r"(?<![0-9])12\s*(R|レース)",label,re.I)) and "京都" in label:
                 matched.add(target)
-        if matched and (day in ("20261121","20261122") or all(len(v)==1 for v in race_candidates.values())):
+        if all(len(v)==1 for v in race_candidates.values()):
             break
         # Enqueue only on-page SP official selections; no URL synthesis.
         # An ambiguous candidate is not automatically visited.
         nav=[u for u,l,t in anchors if (day in t and ("京都" in l or "出馬表" in l or "開催" in l))]
-        if day=="20261121":
-            if len(set(nav))==1:
-                target=nav[0]
-                if target not in visited and target not in queue:
-                    queue.append(target)
-        else:
-            # The Sunday fallback explores bounded *observed* alternatives,
-            # retaining loop protection and never constructing a CNAME.
-            if day in ("20261128","20261129"):
-                observed_race_urls={u for urls in race_candidates.values() for u in urls}
-                order=sorted(set(nav),key=lambda u:(u in observed_race_urls,u))
-            else:
-                order=sorted(set(nav))
-            for target in order:
-                if target not in visited and target not in queue and len(queue)<5:
-                    queue.append(target)
+        observed_race_urls={u for urls in race_candidates.values() for u in urls}
+        order=sorted(set(nav),key=lambda u:(u in observed_race_urls,u))
+        for target in order:
+            if target not in visited and target not in queue and len(queue)<5:
+                queue.append(target)
     result={"schema":"kyoto_weekend_sp_independent_discovery.v1",
             "day":day,"seed":SEED,"attempts":log,
             "racecard_url":next(iter(matched)) if len(matched)==1 else "",

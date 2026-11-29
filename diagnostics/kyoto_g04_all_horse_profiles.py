@@ -87,7 +87,7 @@ def capture(*,root,day,fetch,clock,allowed=False,allow_partial=False,
     if allow_partial:
         from diagnostics.kyoto_g03_independent_partial import verify_partial
         proof=verify_partial(root,expected_day=day)
-        selected=proof["verified_race_numbers"]
+        selected=proof["observed_race_numbers"]
         if not selected:raise G04Rejected("no_independently_verified_races")
     else:
         try:proof=verify_g03(root,expected_day=day)
@@ -113,7 +113,7 @@ def capture(*,root,day,fetch,clock,allowed=False,allow_partial=False,
             if key in seen:raise G04Rejected("duplicate_runner")
             seen.add(key)
             try:
-                url=trusted_url(horse["profile_navigation"],parent_host="www.jra.go.jp" if day in ("20261128","20261129") and info.get("source_url","").startswith("https://www.jra.go.jp/") else "jra.jp")
+                url=trusted_url(horse["profile_navigation"],parent_host="www.jra.go.jp" if info.get("source_url","").startswith("https://www.jra.go.jp/") else "jra.jp")
                 if isolate_invalid_links and url in seen_urls:
                     raise G04Rejected("duplicate_profile_url_identity")
             except (PlanningError,G04Rejected,ValueError,TypeError,KeyError) as exc:
@@ -184,7 +184,7 @@ def capture(*,root,day,fetch,clock,allowed=False,allow_partial=False,
                 if deadline_monotonic is not None and budget_clock()>=deadline_monotonic:
                     raise G04Rejected("g04_market_reserve_deadline_reached")
                 before=_utc(clock())
-                if before>=cutoff:raise G04Rejected("already_after_race_start")
+                # A passed prediction cutoff does not prohibit original collection.
                 raw=fetch(url)
                 after=_utc(clock())
             if type(raw) is not bytes or not 0<len(raw)<=MAX_PROFILE:
@@ -196,7 +196,12 @@ def capture(*,root,day,fetch,clock,allowed=False,allow_partial=False,
             item["source_sha256"]=hashlib.sha256(raw).hexdigest()
             item["source_bytes"]=len(raw)
             item["captured_at_utc"]=after.isoformat()
-            if after>=cutoff:raise G04Rejected("response_after_race_start")
+            item["source_original_saved"]=True
+            item["source_observation_phase"]="POSTSTART_RESEARCH" if after>=cutoff else "PRESTART_OBSERVATION"
+            if after>=cutoff:
+                item["state"]="POSTSTART_ORIGINAL_SAVED_RESEARCH_ONLY"
+                results.append(item)
+                continue
             if parsed is None:
                 parsed=parse_horse_history(raw,source_url=url,fetched_at_utc=after,
                     prediction_cutoff_utc=cutoff,target_date=date.fromisoformat(

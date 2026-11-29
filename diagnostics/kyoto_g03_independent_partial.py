@@ -41,6 +41,7 @@ def verify_partial(root,*,expected_day):
     if not isinstance(entries,dict) or set(entries)!={str(r) for r in range(1,13)}:
         raise PartialProofRejected("wrong_race_receipt_set")
     verified=[]
+    observed_races=[]
     excluded=[]
     for race in range(1,13):
         item=entries[str(race)]
@@ -71,14 +72,15 @@ def verify_partial(root,*,expected_day):
             post=datetime.fromisoformat(
                 f"{day[:4]}-{day[4:6]}-{day[6:]}T{parsed['start_time_jst']}:00"
             ).replace(tzinfo=JST).astimezone(timezone.utc)
+            observed_races.append(race)
             if acquired>=post:
-                raise PartialProofRejected("post_start_source_not_reusable")
+                raise PartialProofRejected("post_start_source_not_reusable_for_prestart")
             verified.append(race)
         except (PartialProofRejected,G03Error,ValueError,TypeError,KeyError,AttributeError,OSError) as exc:
             excluded.append({"race":race,"reason":type(exc).__name__,
                              "detail":str(exc)[:120]})
     return {"schema":"kyoto_g03_racewise_partial_evidence.v1",
-            "day":day,"verified_race_numbers":verified,
+            "day":day,"observed_race_numbers":observed_races,"verified_race_numbers":verified,
             "verified_race_count":len(verified),"excluded_races":excluded,
             "all_12_races_verified":len(verified)==12,
             "prediction_ready":False,"live_jra_network_observed":False}

@@ -151,10 +151,13 @@ def capture(day: str, channel: str, output: str, *, live: bool,
             # Independently recheck valid G03 race originals before downstream
             # G04/G05. Full-12 certification is not weakened by this path.
             partial_verified=[]
+            observed_races=[]
             try:
                 from diagnostics.kyoto_g03_independent_partial import verify_partial
                 partial_proof=verify_partial(root/"pc_originals",expected_day=day)
                 partial_verified=partial_proof["verified_race_numbers"]
+                observed_races=partial_proof["observed_race_numbers"]
+                out["g03_independently_observed_races"]=observed_races
                 out["g03_independently_verified_races"]=partial_verified
                 out["g03_partial_source_excluded"]=partial_proof["excluded_races"]
             except Exception as exc:
@@ -276,7 +279,7 @@ def capture(day: str, channel: str, output: str, *, live: bool,
             # Reuse the same official-only, no-redirect and paced GET client.
             # A G04 failure must not discard the successful G03 originals.
             out["g04_all_horse_profiles_parsed"]=False
-            if partial_verified:
+            if observed_races:
                 try:
                     from diagnostics.kyoto_g04_all_horse_profiles import capture as g04_capture
                     from diagnostics.kyoto_nov15_two_original_observer import _read
@@ -302,7 +305,7 @@ def capture(day: str, channel: str, output: str, *, live: bool,
                         root=root / "pc_originals",day=day,
                         fetch=lambda url: (pc_pacer.before_request(),_read(pc_client,url))[1],
                         clock=lambda:datetime.now(timezone.utc).isoformat(),allowed=True,
-                        allow_partial=(not bool(g03.get("complete")) or len(partial_verified)<12),
+                        allow_partial=True,
                         isolate_invalid_links=True,
                         deadline_monotonic=g04_market_reserve_deadline,
                         monotonic=time.monotonic,prior_profiles=prior_profiles)
