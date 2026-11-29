@@ -60,9 +60,21 @@ def pdf_xml(raw):
     p=subprocess.run(["pdftotext","-bbox-layout","-enc","UTF-8","-","-"],input=raw,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=35,check=True)
     if not 0<len(p.stdout)<=MAX_XML:raise ValueError("bbox_size")
     return p.stdout
+def xml_safe(xml):
+    # Poppler emits control glyphs for circled runner numbers. XML 1.0
+    # forbids these even when encoded as numeric character references.
+    # Replace with a visible sentinel, never delete/concatenate characters.
+    text=xml.decode("utf-8",errors="strict")
+    def permitted(n):
+        return n in (9,10,13) or 32<=n<=0xd7ff or 0xe000<=n<=0xfffd or 0x10000<=n<=0x10ffff
+    text="".join(c if permitted(ord(c)) else "\ufffd" for c in text)
+    def numeric(m):
+        n=int(m[1][1:],16) if m[1].startswith("x") else int(m[1])
+        return m[0] if permitted(n) else "\ufffd"
+    return re.sub(r"&#(x[0-9a-fA-F]{1,8}|[0-9]{1,8});",numeric,text).encode("utf-8")
 def panels(xml):
     if len(xml)>MAX_XML:raise ValueError("bbox_size")
-    pages=ET.fromstring(xml).findall(".//{*}page")
+    pages=ET.fromstring(xml_safe(xml)).findall(".//{*}page")
     if not 1<=len(pages)<=30:raise ValueError("page_inventory")
     for pageno,p in enumerate(pages,1):
         width=float(p.attrib["width"]);height=float(p.attrib["height"])

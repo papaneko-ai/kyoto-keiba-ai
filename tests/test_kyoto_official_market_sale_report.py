@@ -42,6 +42,12 @@ class SaleReportTests(unittest.TestCase):
         self.assertEqual(result["races"]["9"]["state"],"NOT_OFFERED_EXPLICIT_BOTH_SECTIONS")
         self.assertEqual(result["races"]["9"]["panel"],"RIGHT")
         self.assertEqual(result,parse_xml(xml,DAY,5,8))
+    def test_invalid_control_glyphs_replaced_not_deleted(self):
+        bad=b"<doc><word>a\x02b&#3;c&#x1f;d</word></doc>"
+        node=ET.fromstring(xml_safe(bad)).find("word")
+        self.assertEqual(node.text,"a\ufffdb\ufffdc\ufffdd")
+        self.assertNotIn("発売なし",xml_safe("発売\x03なし".encode()).decode())
+        self.assertEqual(ET.fromstring(xml_safe(b"<doc>&amp; &#65;</doc>")).text,"& A")
     def test_capture_preserves_partial_and_replay_tamper(self):
         with tempfile.TemporaryDirectory() as tmp:
             out=Path(tmp)/"enc";key="ab"*32;calls=[]
