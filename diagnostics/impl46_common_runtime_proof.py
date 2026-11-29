@@ -13,7 +13,7 @@ from diagnostics.kyoto_meeting_handoff import gather
 from diagnostics.kyoto_impl30_nextday_adaptation import make,accept
 
 REPO=os.environ["GITHUB_REPOSITORY"];KEY=os.environ["ARCHIVE_KEY"];ROOT=Path(os.environ["GITHUB_WORKSPACE"])
-DAY="20261129";PIN="0f770f02adf5f33f58dda5bde30159a2194adfb6"
+DAY="20261129";PIN="b14fe715b69a13ac506676602a6241b09d43457e"
 PROOF_ID=15305015008
 PROOF_DIGEST="5bbbc0e6cb88036f3b746cd8240c937fbf64ff833c9675fd1dff086c544a61d0"
 def sha(b):return hashlib.sha256(b).hexdigest()
@@ -332,12 +332,55 @@ def current_union():
             "same_slot_original_pairs":inventory,"historical_moisture_observations":len(c["observations"]),
             "historical_moisture_prestart_credit":0,"moisture_artifact_id":moisture_aid,"source_network_requests":0,
             "live_capture_improvement_proved":False}
+def reuse_e51():
+    aid=15332175771;rid=46315603288
+    expected="109161cf403c980384d46f2a189561cbaf03be0c47e95ce5335b67981ebee0c6"
+    approved="dc31923552d197bf7a6970cd06cc79b581633b7f"
+    run=json.loads(gh(f"actions/runs/{rid}"))
+    assert run["head_sha"]==approved and run["status"]=="completed" and run["conclusion"]=="success"
+    meta=json.loads(gh(f"actions/artifacts/{aid}"));blob=gh(f"actions/artifacts/{aid}/zip")
+    assert meta["workflow_run"]["id"]==rid and meta["digest"]=="sha256:"+expected and sha(blob)==expected
+    with zipfile.ZipFile(io.BytesIO(blob)) as z:
+        assert z.namelist()==["summary.json"]
+        prior=json.loads(z.read("summary.json"))
+    assert prior["collector"]=="0f770f02adf5f33f58dda5bde30159a2194adfb6"
+    assert prior["source_network_requests"]==0 and prior["full_data_acquisition_certified"] is False
+    assert prior["incremental"]["combined_market_counts"]=={"quinella":7,"bracket_quinella":6,"paired_same_slot_races":6}
+    assert prior["incremental"]["historical_moisture_observations"]==4 and prior["incremental"]["historical_moisture_prestart_credit"]==0
+    return {"run_id":rid,"artifact_id":aid,"archive_sha256":expected,"approved_head":approved,"scope":"REUSED_APPROVED_INTEGRATED_PROOF"}
+def postrace_reader():
+    """Only re-open actual saved pages through the changed legacy/new seed reader."""
+    from diagnostics.kyoto_nov15_encrypted_evidence import decrypt_evidence
+    from diagnostics.kyoto_impl30_postrace_replay import reopen_navigation
+    from diagnostics.kyoto_impl30_postrace_runtime import retain_role_seeds
+    rid=46250366576;aid=15306080815
+    with tempfile.TemporaryDirectory() as t:
+        root=Path(t);cipher=root/"cipher";cipher.mkdir();raw=root/"raw"
+        original_archive(cipher,rid,aid,"647accb928afa18890b86cf1933b73cf4d337f589a12dc80aab5691163fbe247","postrace")
+        decrypt_evidence(cipher,raw,key_hex=KEY,repo=REPO,run_id=rid,day=DAY)
+        with patch("socket.socket.connect",side_effect=deny),patch("socket.create_connection",side_effect=deny):
+            pages,_,missing=reopen_navigation(raw,DAY)
+            only,_,_=reopen_navigation(raw,DAY,only_results=True)
+            receipt=json.loads((raw/"receipt.json").read_text())
+            roles={};retain_role_seeds(roles,(raw/"postrace_seed.html").read_bytes(),receipt.get("seed_origin","https://jra.jp"))
+        assert not missing,missing
+        assert set(pages)=={"results_menu.html","results_meeting.html","payout_menu.html","payout_meeting.html"}|{f"r{n:02d}_result.html" for n in range(1,13)}
+        assert set(only)==set(pages)-{"payout_menu.html","payout_meeting.html"}
+        assert set(roles)=={"results","payout"}
+        for name,item in pages.items():
+            original,meta=item
+            assert sha(original)==meta["sha256"] and len(original)==meta["bytes"]
+            if name in only:assert only[name]==item
+        return {"run_id":rid,"artifact_id":aid,"legacy_original_pages":len(pages),
+            "result_pages":12,"payout_meeting_pages":1,"independently_observed_seed_roles":sorted(roles),
+            "result_only_pages":len(only),"legacy_compatibility":True,
+            "source_network_requests":0,"new_actual_coverage_credit":0,"settlement_authorized":False}
 def main():
     assert subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip()==PIN
     workflows()
-    result={"collector":PIN,"reused_proof":reuse_e50(),"incremental":current_union(),
+    result={"collector":PIN,"reused_proof":reuse_e51(),"incremental":postrace_reader(),
         "source_network_requests":0,"full_data_acquisition_certified":False}
     out=ROOT/"common-runtime-proof";out.mkdir()
     (out/"summary.json").write_text(json.dumps(result,sort_keys=True)+"\n")
-    print("E51_INCREMENTAL_UNION_PROOF",json.dumps(result,sort_keys=True))
+    print("E52_INCREMENTAL_POSTRACE_PROOF",json.dumps(result,sort_keys=True))
 if __name__=="__main__":main()
