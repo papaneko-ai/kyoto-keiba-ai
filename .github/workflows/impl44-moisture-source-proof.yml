@@ -1,0 +1,92 @@
+name: Impl44 independent moisture fragment source discovery
+on:
+  push:
+    branches: ['proof/impl44-moisture-fragment-source']
+    paths: ['.github/workflows/impl44-moisture-source-proof.yml']
+permissions:
+  contents: read
+jobs:
+  one-off-official-research:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    env:
+      KYOTO_TARGET_DAY: '20261129'
+      KYOTO_WEEKEND_HTTP_APPROVED: 'NO'
+      KYOTO_AUX_HTTP_APPROVED: 'NO'
+      KYOTO_POSTRACE_HTTP_APPROVED: 'NO'
+      KYOTO_CUSHION_HTTP_APPROVED: 'NO'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11.18'
+      - run: python -m pip install --no-deps beautifulsoup4==4.15.0 soupsieve==4.1.3 typing-extensions==4.16.0 cryptography==46.0.7 cffi==2.1.1 pycparser==3.12
+      - name: One publicly documented official fragment GET; preserve encrypted original and structure
+        env:
+          ARCHIVE_KEY: ${{ secrets.KYOTO_JRA_ARCHIVE_AES256_HEX }}
+        run: |
+          python - <<'PY'
+          import json,os,re,tempfile
+          from datetime import datetime,timezone,timedelta
+          from hashlib import sha256
+          from pathlib import Path
+          from urllib.request import Request,build_opener
+          from urllib.error import HTTPError
+          from bs4 import BeautifulSoup
+          from diagnostics.kyoto_nov15_two_original_observer import NoRedirect
+          from diagnostics.kyoto_nov15_encrypted_evidence import encrypt_evidence,decrypt_evidence
+          URL='https://www.jra.go.jp/keiba/baba/_data_moist.html'
+          REPO='papaneko-ai/kyoto-keiba-ai';day='20261129';key=os.environ.get('ARCHIVE_KEY','');rid=os.environ['GITHUB_RUN_ID']
+          now=lambda:datetime.now(timezone.utc)
+          if os.environ['GITHUB_REPOSITORY']!=REPO or not re.fullmatch('[0-9a-fA-F]{64}',key) or now().astimezone(timezone(timedelta(hours=9))).strftime('%Y%m%d')!=day:
+              raise SystemExit('MOISTURE_RESEARCH_NO_HTTP_WRONG_CONTEXT')
+          # This exact URL is a publicly documented lead, not yet a proved
+          # original. The live production sources and schedules are untouched.
+          # No retries, no redirect, no alternative host, no production data credit.
+          receipt={'schema':'kyoto_moisture_source_probe.v1','day':day,'source_url':URL,
+                   'requested_at_utc':now().isoformat(),'http_attempts':1,'state':'REQUEST_FAILED',
+                   'discovery_reference':'https://github.com/hidesuke/jra-dify-pipeline',
+                   'research_only':True,'production_credit':0,'prediction_ready':False}
+          with tempfile.TemporaryDirectory() as tmp:
+              root=Path(tmp)/'raw';root.mkdir()
+              try:
+                  req=Request(URL,headers={'Accept':'text/html','User-Agent':'Mozilla/5.0'},method='GET')
+                  with build_opener(NoRedirect()).open(req,timeout=20) as resp:
+                      if resp.geturl()!=URL or resp.status!=200 or 'html' not in resp.headers.get('Content-Type','').lower():raise ValueError('response_identity')
+                      raw=resp.read(1500001)
+                  if not 0<len(raw)<=1500000:raise ValueError('source_size')
+                  stamp=now().isoformat();(root/'g05_official_moisture_fragment.html').write_bytes(raw)
+                  receipt.update(state='ORIGINAL_SAVED',source_sha256=sha256(raw).hexdigest(),bytes=len(raw),captured_at_utc=stamp)
+                  try: decoded=raw.decode('utf-8-sig');encoding='utf-8'
+                  except UnicodeDecodeError:decoded=raw.decode('cp932');encoding='cp932'
+                  soup=BeautifulSoup(decoded,'html.parser')
+                  # No raw page output. Preserve only structure of the named
+                  # public venue section; all actual bytes remain encrypted.
+                  venues=[v for v in soup.find_all(title=True) if v.get('title')=='京都']
+                  receipt['encoding']=encoding
+                  receipt['kyoto_venue_count']=len(venues)
+                  receipt['top_level_ids']=[v.get('id') for v in soup.select('[id]')[:20]]
+                  if len(venues)==1:
+                      venue=venues[0]
+                      receipt['venue_structure']=[{'tag':u.name,'class':u.get('class',[]),'fields':[{'tag':c.name,'class':c.get('class',[]),'text':c.get_text(' ',strip=True)[:120]} for c in u.find_all(recursive=False)[:20]]} for u in venue.find_all(recursive=False)[:10]]
+                  receipt['state']='STRUCTURE_OBSERVED_NOT_CERTIFIED'
+              except Exception as exc:
+                  receipt['error_class']=type(exc).__name__
+                  if isinstance(exc,HTTPError):receipt['http_status']=exc.code
+              (root/'receipt.json').write_text(json.dumps(receipt,ensure_ascii=False,sort_keys=True)+'\n',encoding='utf8')
+              encrypt_evidence(root,Path('sealed'),key_hex=key,repo=REPO,run_id=rid)
+              restored=Path(tmp)/'restored'
+              decrypt_evidence(Path('sealed'),restored,key_hex=key,repo=REPO,run_id=rid)
+              assert (restored/'receipt.json').read_bytes()==(root/'receipt.json').read_bytes()
+              if 'source_sha256' in receipt:assert sha256((restored/'g05_official_moisture_fragment.html').read_bytes()).hexdigest()==receipt['source_sha256']
+              print('MOISTURE_STRUCTURE',json.dumps(receipt,ensure_ascii=True,sort_keys=True))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: kyoto-moisture-research-${{ github.run_id }}-20261129
+          path: sealed/
+          if-no-files-found: error
+          retention-days: 90
