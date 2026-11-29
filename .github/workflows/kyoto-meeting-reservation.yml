@@ -14,6 +14,7 @@ on:
     - cron: '0 13 * * *'
     - cron: '30 11 * * *'
     - cron: '30 22 * * *'
+    - cron: '30 23 * * *'
   workflow_dispatch:
     inputs:
       race_day:

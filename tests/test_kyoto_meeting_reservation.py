@@ -122,6 +122,15 @@ class ReservationTests(unittest.TestCase):
                 list_runs=lambda _:[],dispatch=lambda f,i:calls.append((f,i)),from_source_completion=True)
             self.assertEqual([f for f,_ in calls],[r.WORKOUT]);self.assertEqual(calls[0][1]["race_day"],"20270104")
             self.assertFalse(result[0]["acquisition_proved"])
+    def test_early_condition_binds_jst_day_and_is_independent(self):
+        req=r.scheduled_reservation("30 23 * * *",datetime(2027,1,4,23,38,tzinfo=timezone.utc))
+        self.assertEqual(req,r.reservation("20270105","condition","utc-2330"))
+        calls=[]
+        rows=r.route_opportunities(req,repo=REPO,calendar=lambda _:{"state":"KYOTO_PLANNED"},
+            list_runs=lambda _:[],dispatch=lambda f,i:calls.append((f,i)))
+        self.assertEqual([f for f,_ in calls],[r.CONDITION])
+        self.assertEqual(calls[0][1]["race_day"],"20270105")
+        self.assertFalse(rows[0]["acquisition_proved"])
     def test_dispatch_failure_is_not_success(self):
         def broken(*_):raise OSError()
         result=r.route(r.reservation("20270104","SP","recovery-1"),repo=REPO,
