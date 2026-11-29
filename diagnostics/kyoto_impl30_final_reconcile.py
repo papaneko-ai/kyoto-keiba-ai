@@ -81,7 +81,7 @@ def _official_sections(result_raw,payout_raw,day,race):
     if [x.get_text(' ',strip=True) for x in ra[0].select('h2')]!=['払戻金']:raise FinalEvidenceRejected('official_payout_heading_missing')
     return ra[0],unit
 
-def _official_refunds(node,rows,cancelled):
+def _official_refunds(node,rows,cancelled,*,only_market=None):
     # Only the race-local explicit refund definition list is admissible.
     matches=[]
     for dl in node.select('dl'):
@@ -100,6 +100,11 @@ def _official_refunds(node,rows,cancelled):
         frames={int(x) for x in re.findall(r'(\d+)枠',m[3] or '')}
     if horses!=cancelled:raise FinalEvidenceRejected('official_refund_horse_mismatch')
     all_pairs=list(combinations(rows,2))
+    q={tuple(sorted((x['horse_number'],y['horse_number']))) for x,y in all_pairs if {x['horse_number'],y['horse_number']}&horses}
+    # A missing or ambiguous FRAME refund cannot erase an explicitly verified
+    # horse-number refund. The old full-market contract stays unchanged.
+    if only_market=='quinella':return {'quinella':q}
+    if only_market not in (None,'bracket_quinella'):raise FinalEvidenceRejected('unknown_refund_market')
     initial={tuple(sorted((x['frame_number'],y['frame_number']))) for x,y in all_pairs}
     available={tuple(sorted((x['frame_number'],y['frame_number']))) for x,y in all_pairs if x['horse_number'] not in horses and y['horse_number'] not in horses}
     lost=initial-available

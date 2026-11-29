@@ -45,6 +45,24 @@ class ReplayTests(unittest.TestCase):
             self.assertEqual(rows[-1]['observation']['markets']['quinella']['payout_per_100'],{'1-2':500})
             self.assertFalse(report['settlement_authorized'])
             self.assertEqual(before,{f.name:sha256(f.read_bytes()).hexdigest() for f in first.iterdir()})
+    def test_item_independence_on_missing_bracket_and_payout_page(self):
+        from diagnostics.kyoto_impl43_postrace_items import inspect_items,chains
+        from tests.test_kyoto_impl30_final_reconcile import pages,ROSTER,DAY,START,STAMP
+        a,b=pages(b='発売なし')
+        def read(a,b):
+            return inspect_items(result_raw=a,payout_raw=b,day=DAY,race=1,registered=ROSTER,
+                result_url='https://jra.jp/JRADB/accessS.html',result_utc=STAMP,payout_utc=STAMP,start_utc=START)
+        x=read(a,b)
+        self.assertEqual(set(x['fields']),{'official_result','quinella_payout'})
+        self.assertEqual(x['fields']['quinella_payout']['value']['payout_per_100'],{'1-2':400})
+        self.assertIn('bracket_quinella_payout',x['errors'])
+        self.assertEqual(set(read(a,None)['fields']),{'official_result'})
+        self.assertEqual(set(read(a,b.replace(b'400',b'500'))['fields']),{'official_result'})
+        y=chains({1:[{'run_id':101,'items':x}]},DAY)
+        self.assertEqual(y['races']['1']['quinella_payout']['state'],'VERIFIED_OBSERVATION_CHAIN')
+        self.assertEqual(y['races']['1']['bracket_quinella_payout']['state'],'UNESTABLISHED')
+        self.assertFalse(y['settlement_authorized'])
+        self.assertEqual(y,chains({1:[{'run_id':101,'items':x}]},DAY))
     def test_missing_prior_index_is_not_certified_complete(self):
         with tempfile.TemporaryDirectory() as d:
             root=Path(d)/'current';roster,starts,_=captured(root)

@@ -86,11 +86,21 @@ def saved_navigation_recovery(root,day):
     _,proofs,missing=reopen_navigation(root,day)
     return {'schema':'kyoto_postrace_navigation_recovery.v1','day':day,'recovery_candidates':proofs,'missing_originals':missing,'new_source_http_requests':0,'automatic_code_promotion':False}
 
-def saved_observations(root,day,roster,starts):
+def saved_observations(root,day,roster,starts,*,item_observations=None):
     pages,_,missing=reopen_navigation(root,day)
     outcomes={}
     for race in range(1,13):
         name=f'r{race:02d}_result.html'
+        if item_observations is not None:
+            try:
+                from diagnostics.kyoto_impl43_postrace_items import inspect_items
+                raw,meta=pages[name]
+                payout,pm=pages.get('payout_meeting.html',(None,{}))
+                if not roster.get(race) or not starts.get(race):raise FinalEvidenceRejected('no_independent_prerace_roster')
+                item_observations[race]=inspect_items(result_raw=raw,payout_raw=payout,day=day,race=race,registered=roster[race],
+                    result_url=meta['source_url'],result_utc=meta['captured_at_utc'],payout_utc=pm.get('captured_at_utc'),start_utc=starts[race])
+            except (ValueError,KeyError,TypeError,OSError,AttributeError) as exc:
+                item_observations[race]={'fields':{},'errors':{'official_result':type(exc).__name__+':'+str(exc)[:100]}}
         try:
             if name in missing or 'payout_meeting.html' in missing:raise FinalEvidenceRejected('authenticated_original_not_observed')
             item=pages[name]
@@ -167,11 +177,13 @@ def published_history(entries,*,day,race):
 
 def replay_history(current,*,day,repo,key,current_run,roster,starts,cached_prior=None):
     """Reconstruct version sequence from authenticated bytes per race, never overwrite previous source."""
-    reports=[];complete=True;observations={i:[] for i in range(1,13)};published={i:[] for i in range(1,13)}
+    reports=[];complete=True;observations={i:[] for i in range(1,13)};published={i:[] for i in range(1,13)};item_rows={i:[] for i in range(1,13)}
     def add(rid,raw):
         nonlocal complete
         try:
-            verified=saved_observations(raw,day,roster,starts)
+            items={}
+            verified=saved_observations(raw,day,roster,starts,item_observations=items)
+            for race,v in items.items():item_rows[race].append({'run_id':rid,'items':v})
             for race,obs in verified.items():
                 if obs.get('state')=='DUAL_PAGE_EXPLICIT_FINAL':observations[race].append((rid,obs))
                 if obs.get('official_payout_publication_verified') is True:published[race].append({'run_id':rid,'observation':obs})
@@ -195,4 +207,5 @@ def replay_history(current,*,day,repo,key,current_run,roster,starts,cached_prior
                 except (ValueError,KeyError,OSError) as exc:
                     conflict=True;changes.append({'run_id':rid,'state':'REVISION_CONFLICT','reason':type(exc).__name__})
             races[str(race)]={'revisions':changes,'state':'CONFLICT' if conflict else 'SOURCE_REVISION_CHAIN' if changes else 'NO_EXPLICIT_FINAL_OBSERVATION'}
-    return {'schema':'kyoto_impl30_postrace_replay.v1','day':day,'prior_artifact_index_complete':complete,'run_evidence':reports,'races':races,'published_source_observations':{str(k):v for k,v in published.items()},'published_payout_chains':{str(k):published_history(v,day=day,race=k) for k,v in published.items()},'settlement_authorized':False}
+    from diagnostics.kyoto_impl43_postrace_items import chains
+    return {'item_chains':chains(item_rows,day),'schema':'kyoto_impl30_postrace_replay.v1','day':day,'prior_artifact_index_complete':complete,'run_evidence':reports,'races':races,'published_source_observations':{str(k):v for k,v in published.items()},'published_payout_chains':{str(k):published_history(v,day=day,race=k) for k,v in published.items()},'settlement_authorized':False}
