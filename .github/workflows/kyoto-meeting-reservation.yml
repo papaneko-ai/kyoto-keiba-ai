@@ -30,7 +30,7 @@ on:
         required: true
         description: Exact reservation identity; use utc-HHMM for matching native slot
   workflow_run:
-    workflows: ['Kyoto generic meeting source acquisition', 'Kyoto generic final market source acquisition']
+    workflows: ['Kyoto generic meeting source acquisition', 'Kyoto generic final market source acquisition', 'Kyoto official day report non-sale evidence']
     types: [completed]
     branches: [main]
 permissions:

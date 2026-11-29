@@ -50,6 +50,7 @@ jobs:
               assert 'inputs.slot_id' in target['run-name']
               assert target['permissions']=={'contents':'read','actions':'read'}
           report=load(r.SALE_REPORT)
+          assert report['name'] in router['on']['workflow_run']['workflows']
           assert set(report['on']['workflow_dispatch']['inputs'])=={'day'}
           assert report['on']['workflow_dispatch']['inputs']['day']['type']=='string'
           assert 'inputs.day' in report['run-name']
