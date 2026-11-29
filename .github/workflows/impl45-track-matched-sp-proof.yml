@@ -1,0 +1,104 @@
+name: E45 exact derived evidence replay of matched mobile track union
+on:
+  push:
+    branches: ['proof/impl45-meeting-track-originals']
+    paths: ['.github/workflows/impl45-track-matched-sp-proof.yml']
+permissions:
+  contents: read
+  actions: read
+  issues: write
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      KYOTO_WEEKEND_HTTP_APPROVED: 'NO'
+      KYOTO_AUX_HTTP_APPROVED: 'NO'
+      KYOTO_POSTRACE_HTTP_APPROVED: 'NO'
+      KYOTO_FINAL_ODDS_HTTP_APPROVED: 'NO'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: '91af63ab9bad0d0ddbea61fb569f0062bb4cff96'
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11.18'
+      - name: Bind exact archived replay outputs and verify complete prestart observations
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '91af63ab9bad0d0ddbea61fb569f0062bb4cff96'
+          mkdir -p proof
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15301222227" > derived-meta.json
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15301222227/zip" > derived.zip
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15299924304" > prior-meta.json
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15299924304/zip" > prior.zip
+          python - <<'PY'
+          import copy,json,hashlib,zipfile
+          from pathlib import Path
+          from diagnostics.kyoto_meeting_track_union import apply,SCOPE
+          from diagnostics.kyoto_day_item_repair_worklist import build
+          def load(stem,aid,run,digest,member):
+              meta=json.loads(Path(stem+'-meta.json').read_bytes())
+              raw=Path(stem+'.zip').read_bytes()
+              assert meta['id']==aid and meta['workflow_run']['id']==run and not meta['expired']
+              assert len(raw)==meta['size_in_bytes'] and meta['digest']=='sha256:'+digest
+              assert hashlib.sha256(raw).hexdigest()==digest
+              with zipfile.ZipFile(stem+'.zip') as z:
+                  names=[n for n in z.namelist() if Path(n).name==member]
+                  assert len(names)==1
+                  return json.loads(z.read(names[0]))
+          d=load('derived',15301222227,46239304294,'49e360560c2976dcbe428628d4cf5dc2a1261cca0d660c74a92ab30a12dacd35','derived_track_slots.json')
+          p=load('prior',15299924304,46236786923,'1fc682f13a72aa87c8a690d2feda80bd970b7c69050762d6d9dd3ca9b2baaed3','review.json')
+          assert d['candidate']=='2ff3236e6f8811d08626b02f2bc98e558a7e97d9'
+          assert d['counts']['rows']==81 and d['counts']['no_card']==37
+          assert d['sp_slots']==p['independent_sp_source_coverage']['verified_market_slots']
+          day='20261129'; checked=p['coverage']; before=copy.deepcopy(checked)
+          raw=d['reconstructed'];pc=d['slots'];sp=d['sp_slots']
+          args={'allowed':d['allowed'],'allowed_sp':d['allowed_sp']}
+          got,ledger=apply(day,checked,raw,pc,sp,**args)
+          assert checked==before
+          assert ledger['source_observation_counts']=={'weather':37,'turf_going':22,'dirt_going':18},ledger
+          assert ledger['added_by_field']=={'weather':0,'turf_going':5,'dirt_going':6},ledger
+          assert not ledger['unresolved'] and not ledger['errors']
+          fields=('weather','turf_going','dirt_going')
+          assert all(got['counts'][f]['verified']==12 for f in fields)
+          assert all(got['counts'][f]==checked['counts'][f] for f in checked['counts'] if f not in fields)
+          for x in ledger['added']:
+              assert x['source_binding']=='INDEPENDENT_SP_CARD_MATCHED_PC_CONTEXT'
+              assert x['source_race']!=x['race'] and x['utc']<x['target_start_utc']
+              assert x['source_scope']==SCOPE and x['race_time_value_verified'] is False
+              assert x['publication_time_independently_verified'] is False
+          assert got==apply(day,got,raw,pc,sp,**args)[0]
+          assert (got,ledger)==apply(day,checked,raw,list(reversed(pc)),list(reversed(sp)),**args)
+          report=copy.deepcopy(p);report['coverage']=copy.deepcopy(got)
+          for row in report['coverage']['races']:
+              for item in row.get('weight_not_applicable',[]):
+                  item.setdefault('evidence',copy.deepcopy(p['cancellation_review']['races'][str(row['race'])]))
+          work=build(report)
+          scoped=[x for x in work['verified_bound_cells'] if x['proof'].get('source_scope')==SCOPE]
+          assert len(scoped)==11
+          assert all(x['proof']['source_binding']=='INDEPENDENT_SP_CARD_MATCHED_PC_CONTEXT' and x['proof']['race_time_value_verified'] is False for x in scoped)
+          bad=copy.deepcopy(sp)
+          for slot in bad:
+              for row in slot['races'].values():
+                  row['named_roster_digest']='0'*64
+          assert apply(day,checked,raw,pc,bad,**args)[1]['added']==[]
+          summary={'candidate':'91af63ab9bad0d0ddbea61fb569f0062bb4cff96','day':day,'derived_artifact':15301222227,'prior_review_artifact':15299924304,'before':{f:checked['counts'][f]['verified'] for f in fields},'after':{f:got['counts'][f]['verified'] for f in fields},'observations':ledger['source_observation_counts'],'added':ledger['added_by_field'],'unresolved':ledger['unresolved'],'proofs':ledger['added'],'race_time_condition_certified':False,'new_source_http_requests':0,'idempotent':True,'permutation_invariant':True,'invalid_roster_rejected':True}
+          Path('proof/summary.json').write_text(json.dumps(summary,sort_keys=True,ensure_ascii=False)+'\n')
+          print('TRACK_MATCHED_SP_PROOF',json.dumps({k:v for k,v in summary.items() if k!='proofs'},sort_keys=True))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: impl45-matched-sp-track-proof
+          path: proof/
+          if-no-files-found: error
+          retention-days: 90
+      - name: Record exact proof result
+        if: always()
+        env:
+          RESULT: ${{ job.status }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/issues/215/comments" -f body="E45 matched SP track replay (candidate 91af63ab9bad0d0ddbea61fb569f0062bb4cff96): $RESULT. Run: https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID . Exact saved derived evidence and prior independently authenticated day ledger, no JRA HTTP."
