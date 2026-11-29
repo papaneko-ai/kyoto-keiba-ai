@@ -5,10 +5,7 @@ on:
     paths:
       - '.github/workflows/impl46-acquisition-independence.yml'
       - 'diagnostics/**'
-      - 'tests/test_kyoto_acquisition_independence.py'
-      - 'tests/test_kyoto_impl30_postrace_*.py'
-      - 'tests/test_kyoto_weekend_retry_guard.py'
-      - 'tests/test_kyoto_impl31_sp_gap_plan.py'
+      - 'tests/**'
 permissions:
   contents: read
 jobs:
