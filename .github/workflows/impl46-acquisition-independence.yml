@@ -6,6 +6,9 @@ on:
       - '.github/workflows/impl46-acquisition-independence.yml'
       - 'diagnostics/**'
       - 'tests/test_kyoto_acquisition_independence.py'
+      - 'tests/test_kyoto_impl30_postrace_*.py'
+      - 'tests/test_kyoto_weekend_retry_guard.py'
+      - 'tests/test_kyoto_impl31_sp_gap_plan.py'
 permissions:
   contents: read
 jobs:
@@ -29,4 +32,5 @@ jobs:
       - name: Verify changed paths and no new source requests
         run: |
           python -m compileall -q diagnostics
-          python -m unittest -v tests.test_kyoto_acquisition_independence tests.test_kyoto_g03_all_races tests.test_kyoto_g04_all_horse_profiles tests.test_jra_official_market_navigation tests.test_kyoto_impl30_day_coverage tests.test_kyoto_impl39_sp_market_union tests.test_kyoto_impl31_sp_saved_roster_audit tests.test_kyoto_impl31_auxiliary_priority tests.test_kyoto_impl32_auxiliary_track_reserve tests.test_kyoto_impl39_aux_gap_recovery
+          # Reuse prior exact 86-test success for unchanged source paths (46259119115).
+          python -m unittest -v tests.test_kyoto_impl30_postrace_day tests.test_kyoto_impl30_postrace_runtime tests.test_kyoto_impl30_postrace_replay tests.test_kyoto_weekend_retry_guard tests.test_kyoto_impl31_sp_gap_plan

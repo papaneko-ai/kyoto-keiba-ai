@@ -6,6 +6,7 @@ concurrency serializes execution; both schedule slots are bounded and finite.
 """
 import argparse
 import os
+from diagnostics.kyoto_acquisition_context import valid_meeting_day
 
 EARLY={"20261121":("15 0 21 11 *","15 1 21 11 *"),
        "20261122":("15 0 22 11 *","15 1 22 11 *"),
@@ -19,27 +20,23 @@ class RetryGuardRejected(ValueError):
     pass
 
 def evaluate(day,run_id,event,cron,runs,jobs_by_run):
-    if day not in PRIMARY or not str(run_id).isdigit() or not isinstance(runs,list):
-        raise RetryGuardRejected("RUN_HISTORY_UNVERIFIED_NO_HTTP")
+    if not valid_meeting_day(day) or not str(run_id).isdigit():
+        raise RetryGuardRejected("INVALID_MEETING_OR_RUN_ID")
     if event not in ("schedule","workflow_dispatch"):
         raise RetryGuardRejected("INVALID_EVENT_NO_HTTP")
-    if event=="schedule" and cron not in (*EARLY[day],PRIMARY[day],BACKUP[day]):
-        raise RetryGuardRejected("UNEXPECTED_CRON_NO_HTTP")
-    if len(runs)>100:
-        raise RetryGuardRejected("SAME_DAY_HISTORY_NEEDS_PAGINATION_NO_HTTP")
-    # Two earlier observation slots plus primary and backup each day. Previous run count, job
-    # conclusion, or attempted GET is not a reason to waste the backup slot:
-    # success can mean safe-stop with no official originals or incomplete odds.
-    # Same-day GitHub concurrency is the actual overlapping-network guard.
-    previous=[r for r in runs if str(r.get("id"))!=str(run_id)]
-    if event=="schedule" and cron in EARLY[day]:
+    # This is a retry classifier, not the authority to start HTTP. Existing
+    # workflow authorization, transport refusal and concurrency still apply.
+    # Historical slot labels are useful for reporting, not an allowlist.
+    previous=[r for r in runs if isinstance(r,dict) and str(r.get("id"))!=str(run_id)] if isinstance(runs,list) else []
+    if event=="schedule" and cron in EARLY.get(day,()):
         return "EARLY_OBSERVATION_ALLOWED_INDEPENDENT_OF_PRIOR_RUN"
-    if event=="schedule" and cron==BACKUP[day]:
+    if event=="schedule" and cron==BACKUP.get(day):
         return ("BACKUP_ALLOWED_AFTER_PRIOR_RUN" if previous
                 else "BACKUP_ALLOWED_MISSING_PRIMARY")
-    if event=="schedule" and cron==PRIMARY[day]:
+    if event=="schedule" and cron==PRIMARY.get(day):
         return "PRIMARY_ALLOWED_INDEPENDENT_OF_PRIOR_RUN"
-    # An explicitly authorized manual dispatch may restore a missed chance.
+    if event=="schedule":
+        return "SCHEDULED_OPPORTUNITY_ALLOWED_INDEPENDENT_OF_LEGACY_SLOT_MAP"
     return "MANUAL_AUTHORIZED_RETRY_ALLOWED"
 
 def verify_github(day,run_id,event,cron,repo,token):
@@ -47,7 +44,7 @@ def verify_github(day,run_id,event,cron,repo,token):
 
     The workflow itself has four predeclared scheduled entries per day,
     and its day-based concurrency serializes their network activity.
-    The exact actual event/cron is checked locally without HTTP.
+    The actual event is checked locally; historical cron labels are descriptive.
     """
     return evaluate(day,run_id,event,cron,[],{})
 

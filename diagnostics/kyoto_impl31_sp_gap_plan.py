@@ -7,6 +7,7 @@ import re,time
 from concurrent.futures import ThreadPoolExecutor
 from diagnostics.kyoto_impl31_handoff_budget import _invoke, _index
 from diagnostics.kyoto_impl25_c12_all_runs_handoff import WEEKENDS
+from diagnostics.kyoto_acquisition_context import valid_meeting_day
 
 DAYS=("20261128","20261129")
 RACES=list(range(1,13))
@@ -18,7 +19,7 @@ def utc(s):
     return t
 
 def plan_from_pc(pc,day,rid,now,previous=None):
-    if day not in DAYS or now.strftime("%Y%m%d")!=day or now.utcoffset()!=timedelta(0):
+    if not valid_meeting_day(day) or now.utcoffset()!=timedelta(0):
         return None
     slot=pc.get("day_coverage_slot",{})
     if (pc.get("ciphertext_authenticated") is not True or pc.get("source_original_sha_utc_checked") is not True
@@ -133,17 +134,22 @@ def feedback(plan,raw_receipt,post,day,rid):
         "causal_effect_proved":False,"official_market_success_claimed":False}
 
 def get_plan(day,repo,rid,*,deadline,clock=time.monotonic,wall=lambda:datetime.now(timezone.utc),invoke=_invoke):
-    if day not in DAYS or not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+",repo) or not str(rid).isdigit():return None
-    if wall().strftime("%Y%m%d")!=day:return None
+    if not valid_meeting_day(day) or not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+",repo) or not str(rid).isdigit():return None
     end=min(deadline,clock()+12.0)
     try:
         # Both current PC evidence and the run index are read-only. No second
         # JRA request is made; the entire lookup uses the SP existing budget.
+        # Optional previous-run indexing must not erase current PC evidence.
         with ThreadPoolExecutor(max_workers=2) as pool:
             one=pool.submit(invoke,("lane",day,repo,int(rid),"PC"),end)
-            two=pool.submit(invoke,("index",day,repo,0,"main"),end)
-            pc=one.result();index=two.result()
-        name,filename,_=WEEKENDS[day]
+            two=pool.submit(invoke,("index",day,repo,0,"main"),end) if day in WEEKENDS else None
+            pc=one.result()
+            try:index=two.result() if two is not None else None
+            except Exception:index=None
+        historical=WEEKENDS.get(day)
+        if historical is None:
+            return plan_from_pc(pc,day,rid,wall())
+        name,filename,_=historical
         runs,complete,_=_index(index,day,repo,name,filename)
         previous=None
         current=[r for r in runs if str(r["id"])==str(rid)]

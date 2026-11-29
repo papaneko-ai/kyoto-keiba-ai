@@ -47,20 +47,19 @@ class OpportunityFirstRetryTests(unittest.TestCase):
     self.assertEqual(self.check([prior()],cron=PRIMARY[DAY]),"PRIMARY_ALLOWED_INDEPENDENT_OF_PRIOR_RUN")
  def test_day22_retry_does_not_depend_on_day21(self):
     self.assertEqual(self.check([prior()],day="20261122"),"BACKUP_ALLOWED_AFTER_PRIOR_RUN")
- def test_unapproved_cron_is_rejected(self):
-    with self.assertRaisesRegex(RetryGuardRejected,"UNEXPECTED_CRON"):
-        self.check(cron="17 1 21 11 *")
- def test_unsupported_day_rejected(self):
-    with self.assertRaisesRegex(RetryGuardRejected,"RUN_HISTORY_UNVERIFIED"):
-        self.check(day="20261120",cron="")
- def test_invalid_event_rejected(self):
+ def test_new_cron_is_not_vetoed_by_legacy_slot_table(self):
+    self.assertIn("ALLOWED",self.check(cron="17 1 21 11 *"))
+ def test_future_dates_do_not_require_manual_allowlist(self):
+    for day in ("20270104","20270105","20300212"):
+        self.assertIn("ALLOWED",self.check(day=day,cron="17 1 * * *"))
+        self.assertEqual(self.check(day=day,event="workflow_dispatch",cron=""),"MANUAL_AUTHORIZED_RETRY_ALLOWED")
+ def test_invalid_date_and_event_still_rejected(self):
+    with self.assertRaisesRegex(RetryGuardRejected,"INVALID_MEETING"):
+        self.check(day="20270230",cron="")
     with self.assertRaisesRegex(RetryGuardRejected,"INVALID_EVENT"):
         self.check(event="push")
- def test_nonlist_history_rejected(self):
-    with self.assertRaisesRegex(RetryGuardRejected,"RUN_HISTORY_UNVERIFIED"):
-        evaluate(DAY,101,"schedule",BACKUP[DAY],None,{})
- def test_unbounded_history_rejected(self):
-    with self.assertRaisesRegex(RetryGuardRejected,"SAME_DAY_HISTORY_NEEDS_PAGINATION"):
-        self.check([prior(ident=i) for i in range(101)])
+ def test_missing_or_large_history_is_not_a_veto(self):
+    for history in (None,{},[None,{}],[prior(ident=i) for i in range(101)]):
+        self.assertIn("ALLOWED",evaluate(DAY,101,"schedule",BACKUP[DAY],history,{}))
 if __name__=="__main__":
  unittest.main()

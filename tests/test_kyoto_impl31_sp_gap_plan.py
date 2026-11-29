@@ -128,3 +128,28 @@ class GapPlan(unittest.TestCase):
             # No prior lookup or artifact absence can prevent baseline SP work.
             self.assertIsNone(get_plan(DAY,repo,43,deadline=340,clock=lambda:100,wall=lambda:later,invoke=lambda t,e:{"error_class":"TIMEOUT"}))
 if __name__=="__main__":unittest.main()
+
+class OptionalHistoryIndependence(unittest.TestCase):
+    def test_future_meeting_uses_current_verified_pc_without_legacy_index(self):
+        import json
+        from diagnostics.kyoto_impl31_sp_gap_plan import get_plan
+        day="20270104"
+        source=json.loads(json.dumps(pc()).replace("20261129",day).replace("2026-11-29","2027-01-04"))
+        now=datetime(2027,1,4,1,0,tzinfo=timezone.utc)
+        calls=[]
+        def invoke(task,end):
+            calls.append(task)
+            if task[0]!="lane":raise AssertionError("legacy index not available")
+            return source
+        out=get_plan(day,"papaneko-ai/kyoto-keiba-ai",42,deadline=340,clock=lambda:100,wall=lambda:now,invoke=invoke)
+        self.assertEqual(out["race_order"][:2],[4,3])
+        self.assertEqual(sorted(out["race_order"]),list(range(1,13)))
+        self.assertEqual(len(calls),1)
+    def test_broken_optional_history_keeps_current_pc_plan(self):
+        from diagnostics.kyoto_impl31_sp_gap_plan import get_plan
+        def invoke(task,end):
+            if task[0]=="index":raise OSError("history unavailable")
+            return pc()
+        out=get_plan(DAY,"papaneko-ai/kyoto-keiba-ai",42,deadline=340,clock=lambda:100,wall=lambda:NOW,invoke=invoke)
+        self.assertEqual(out["mode"],"GAP_FIRST")
+        self.assertEqual(out["race_order"][:2],[4,3])
