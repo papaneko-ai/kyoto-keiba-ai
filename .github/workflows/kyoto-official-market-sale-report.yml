@@ -1,4 +1,5 @@
 name: Kyoto official day report non-sale evidence
+run-name: ${{ inputs.day && format('kyoto-market-sale-report:{0}', inputs.day) || 'kyoto-market-sale-report:legacy-scheduled' }}
 on:
   pull_request:
     branches: [main]
@@ -56,8 +57,8 @@ jobs:
           DAY="$MANUAL_DAY"
           if [ "${{ github.event_name }}" = schedule ]; then
             DAY="$(TZ=Asia/Tokyo date -d yesterday +%Y%m%d)"
+            case "$DAY" in 20261129) ;; *) echo 'Historical schedule has no target for this day'; exit 1;; esac
           fi
-          case "$DAY" in 20261129) ;; *) echo 'No approved Kyoto report target for this day'; exit 1;; esac
           python -m diagnostics.kyoto_official_market_sale_report --day "$DAY" --out sealed-report --summary sale-report.json
       - uses: actions/upload-artifact@v4
         if: always()

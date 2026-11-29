@@ -131,6 +131,22 @@ class ReservationTests(unittest.TestCase):
         self.assertEqual([f for f,_ in calls],[r.CONDITION])
         self.assertEqual(calls[0][1]["race_day"],"20270105")
         self.assertFalse(rows[0]["acquisition_proved"])
+    def test_next_day_report_reuses_evening_slot_and_is_independent(self):
+        calls=[];calendar_calls=[]
+        def calendar(day):
+            calendar_calls.append(day)
+            return {"state":"KYOTO_PLANNED" if day=="20261231" else "OTHER_VENUE_ONLY"}
+        rows=r.route_opportunities(r.reservation("20270101","handoff","utc-1200"),repo=REPO,
+            calendar=calendar,list_runs=lambda _:[],dispatch=lambda f,i:calls.append((f,i)))
+        self.assertEqual(calendar_calls,["20270101","20261231"])
+        self.assertEqual(calls,[(r.SALE_REPORT,{"day":"20261231"})])
+        self.assertEqual(rows[0]["state"],"NO_KYOTO_PLANNED")
+        self.assertFalse(rows[1]["acquisition_proved"])
+        self.assertEqual(rows[1]["expected_run_title"],"kyoto-market-sale-report:20261231")
+        calls.clear()
+        rows=r.route_opportunities(r.reservation("20270101","handoff","utc-1200"),repo=REPO,
+            calendar=lambda _:{"state":"OTHER_VENUE_ONLY"},list_runs=lambda _:[],dispatch=lambda f,i:calls.append((f,i)))
+        self.assertEqual(calls,[])
     def test_dispatch_failure_is_not_success(self):
         def broken(*_):raise OSError()
         result=r.route(r.reservation("20270104","SP","recovery-1"),repo=REPO,
