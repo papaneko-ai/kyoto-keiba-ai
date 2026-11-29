@@ -28,7 +28,7 @@ def collect_after_observer(*,original_root,day,opener,pacer=None):
     pacing=pacer if pacer is not None else RequestPacer(min_gap_seconds=2.0)
     def fetch(url):
         nonlocal count,reused,last_utc
-        if (url==race12_url and observer.get("racecard_number")==12
+        if (url==race12_url and type(observer.get("racecard_number")) is int and 1<=observer["racecard_number"]<=12
             and observer.get("racecard_original_fetched") is True and race12_file.is_file()):
             raw=race12_file.read_bytes()
             if sha256(raw).hexdigest()!=observer.get("racecard_sha256"):
@@ -60,7 +60,8 @@ def collect_after_observer(*,original_root,day,opener,pacer=None):
                 f.rename(dest)
             staging.rmdir()
     result["network_requests_started"]=count
-    result["race12_original_reused"]=reused
+    result["race12_original_reused"]=reused and observer.get("racecard_number")==12
+    result["observer_racecard_original_reused"]=reused
     result["prediction_ready"]=False
     (root/"g03_receipt.json").write_text(json.dumps(result,ensure_ascii=False,sort_keys=True,indent=2)+"\n",encoding="utf8")
     return result

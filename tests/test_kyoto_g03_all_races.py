@@ -78,13 +78,15 @@ class G03AllRaces(unittest.TestCase):
         self.assertFalse(links(original,PARENT,DAY))
     def test_label_contradicting_token_rejected(self):
         raw='<a href="/JRADB/accessD.html?CNAME=pw01dde0108202605010120261121/AA">京都2R</a>'.encode("cp932")
-        with self.assertRaisesRegex(G03Error,"contradictory_race_label"):
-            links(raw,PARENT,DAY)
+        rejected={}
+        self.assertEqual(links(raw,PARENT,DAY,rejections=rejected),{})
+        self.assertEqual(rejected["1"],"CONTRADICTORY_RACE_LABEL")
     def test_no_guessed_missing_link(self):
         self.assertEqual(sorted(links(meeting(range(1,12)),PARENT,DAY)),list(range(1,12)))
     def test_duplicate_observed_anchor_rejected(self):
-        with self.assertRaisesRegex(G03Error,"ambiguous"):
-            links(meeting(ambiguous=4),PARENT,DAY)
+        rejected={}
+        self.assertEqual(set(links(meeting(ambiguous=4),PARENT,DAY,rejections=rejected)),set(range(1,13))-{4})
+        self.assertEqual(rejected["4"],"AMBIGUOUS_RACE_LINK")
     def test_unauthorized_host_does_not_supply_links(self):
         rogue='<a href="https://example.org/JRADB/accessD.html?CNAME=pw00test0120261121%2FAA">京都 1R</a>'.encode("cp932")
         self.assertFalse(links(rogue,PARENT,DAY))

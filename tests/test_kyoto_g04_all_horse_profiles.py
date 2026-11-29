@@ -88,6 +88,16 @@ class AllHorseProfile(unittest.TestCase):
         self.assertTrue((self.root/"g04_profile_r01_h01.html").is_file())
         self.assertEqual(result["profiles"][0]["failure_reason"],"response_after_race_start")
 
+    def test_research_profile_after_start_is_saved_without_prestart_credit(self):
+        r=capture(root=self.root,day=DAY,fetch=self.fetch,
+            clock=lambda:"2026-11-21T15:00:00Z",allowed=True,allow_partial=True)
+        self.assertEqual(len(self.calls),36)
+        self.assertEqual(r["profile_verified_count"],0)
+        self.assertEqual(r["research_only_original_count"],36)
+        self.assertTrue(all(x["source_original_saved"] and x["source_observation_phase"]=="POSTSTART_RESEARCH" for x in r["profiles"]))
+        self.assertEqual(len(list(self.root.glob("g04_profile_r*_h*.html"))),36)
+        self.assertEqual(len(list(self.root.glob("g04_profile_r*_h*_parsed.json"))),0)
+
     def test_preflight_forged_g03_roster_prevents_all_network(self):
         r=json.loads((self.root/"g03_receipt.json").read_text())
         r["races"]["1"]["runners"][0]["name"]="偽造"

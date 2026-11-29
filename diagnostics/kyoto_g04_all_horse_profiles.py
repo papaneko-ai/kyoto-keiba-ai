@@ -88,12 +88,14 @@ def capture(*,root,day,fetch,clock,allowed=False,allow_partial=False,
         from diagnostics.kyoto_g03_independent_partial import verify_partial
         proof=verify_partial(root,expected_day=day)
         selected=proof["observed_race_numbers"]
+        prestart_selected=proof["verified_race_numbers"]
         if not selected:raise G04Rejected("no_independently_verified_races")
     else:
         try:proof=verify_g03(root,expected_day=day)
         except G03ProofRejected as exc:raise G04Rejected("g03_not_independently_verified") from exc
         if proof["races_verified"]!=12:raise G04Rejected("not_all_12_races")
         selected=list(range(1,13))
+        prestart_selected=selected
     receipt=json.loads((root/"g03_receipt.json").read_text(encoding="utf8"))
     entries=receipt["races"]
     pending=[]
@@ -200,6 +202,7 @@ def capture(*,root,day,fetch,clock,allowed=False,allow_partial=False,
             item["source_observation_phase"]="POSTSTART_RESEARCH" if after>=cutoff else "PRESTART_OBSERVATION"
             if after>=cutoff:
                 item["state"]="POSTSTART_ORIGINAL_SAVED_RESEARCH_ONLY"
+                item["failure_reason"]="response_after_race_start"
                 results.append(item)
                 continue
             if parsed is None:
@@ -243,7 +246,9 @@ def capture(*,root,day,fetch,clock,allowed=False,allow_partial=False,
     missing=[{"race":p["race"],"horse_number":p["horse_number"],"reason":p.get("failure_reason")}
              for p in results if not p["profile_verified"]]
     report={"schema":"kyoto_g04_all_horses.v1","day":day,
-            "verified_g03_races":len(selected),"selected_races":selected,
+            "verified_g03_races":len(prestart_selected),"selected_races":selected,
+            "observed_g03_races":len(selected),
+            "research_only_original_count":sum(p["state"]=="POSTSTART_ORIGINAL_SAVED_RESEARCH_ONLY" for p in results),
             "partial_g03_source":len(selected)!=12,"expected_horses":len(pending)+len(rejected),
             "profile_verified_count":sum(bool(p["profile_verified"]) for p in results),
             "invalid_profile_navigation_count":len(rejected),

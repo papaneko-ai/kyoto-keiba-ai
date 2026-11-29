@@ -3,12 +3,15 @@ import tempfile,unittest
 from pathlib import Path
 from unittest.mock import patch
 from diagnostics.kyoto_acquisition_context import valid_meeting_day,official_hosts
+from diagnostics.kyoto_weekend_capture import validate_day
 from diagnostics.kyoto_g03_all_races import links,acquire_all
 
 class AcquisitionIndependence(unittest.TestCase):
     def test_dates_are_identity_inputs(self):
         for day in ("20261128","20261129","20270104","20270105","20300212"):
             self.assertTrue(valid_meeting_day(day))
+            validate_day(day,live=False)
+            validate_day(day,live=True)
         for day in ("20270229","20261131","invalid","202701040",None):
             self.assertFalse(valid_meeting_day(day))
         self.assertEqual(official_hosts("PC"),("jra.jp","www.jra.go.jp"))
