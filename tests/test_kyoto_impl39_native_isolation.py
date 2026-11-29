@@ -144,6 +144,31 @@ class Isolation(unittest.TestCase):
         risk_env="          export KYOTO_FIXED_RISK_REGISTER=\"$GITHUB_WORKSPACE/fixed-risk-source/docs/diagnostics/KYOTO_REVERSE_FMEA_GAP_REGISTER_20261116.json\"\n"
         self.assertEqual(expected.count(cushion_env),1)
         expected=expected.replace(cushion_env,cushion_env+risk_env)
+        # The day-specific official-report replay is an approved isolated
+        # addition. All old collection pins and other text remain protected.
+        old_day="(github.event_name == 'push' && '20261128')"
+        new_day="(github.event_name == 'push' && (github.ref == 'refs/heads/main' && '20261129' || '20261128'))"
+        self.assertEqual(expected.count(old_day),1)
+        expected=expected.replace(old_day,new_day)
+        old_trigger="  workflow_run:\n    workflows: ['Kyoto Nov28-29 postrace result and payout evidence']"
+        new_trigger="  workflow_run:\n    workflows: ['Kyoto Nov28-29 postrace result and payout evidence', 'Kyoto official day report non-sale evidence']"
+        self.assertEqual(expected.count(old_trigger),1)
+        expected=expected.replace(old_trigger,new_trigger)
+        old_date="startsWith(github.event.workflow_run.created_at, '2026-11-28') || startsWith(github.event.workflow_run.created_at, '2026-11-29')"
+        new_date="(startsWith(github.event.workflow_run.created_at, '2026-11-28') || startsWith(github.event.workflow_run.created_at, '2026-11-29')) || (github.event.workflow_run.name == 'Kyoto official day report non-sale evidence' && startsWith(github.event.workflow_run.created_at, '2026-11-30'))"
+        self.assertEqual(expected.count(old_date),2)
+        expected=expected.replace(old_date,new_date)
+        old_target="(github.event_name == 'workflow_run' && startsWith(github.event.workflow_run.created_at, '2026-11-29') && '20261129')"
+        new_target="(github.event_name == 'workflow_run' && (startsWith(github.event.workflow_run.created_at, '2026-11-29') || startsWith(github.event.workflow_run.created_at, '2026-11-30')) && '20261129')"
+        self.assertEqual(expected.count(old_target),1)
+        expected=expected.replace(old_target,new_target)
+        marker="      - 'diagnostics/kyoto_day_item_repair_worklist.py'\n"
+        self.assertEqual(expected.count(marker),2)
+        expected=expected.replace(marker,marker+"      - 'diagnostics/kyoto_market_applicability.py'\n      - 'diagnostics/kyoto_official_market_sale_report.py'\n      - 'tests/test_kyoto_market_applicability.py'\n")
+        self.assertEqual(expected.count("python -m unittest -v tests.test_kyoto_weekend_closure_review tests.test_kyoto_repair_control tests.test_kyoto_fixed_risk_worklist"),1)
+        expected=expected.replace("python -m unittest -v tests.test_kyoto_weekend_closure_review tests.test_kyoto_repair_control tests.test_kyoto_fixed_risk_worklist","python -m unittest -v tests.test_kyoto_weekend_closure_review tests.test_kyoto_repair_control tests.test_kyoto_fixed_risk_worklist tests.test_kyoto_market_applicability")
+        self.assertEqual(expected.count("      - name: Save independent metadata before original replay"),1)
+        expected=expected.replace("      - name: Save independent metadata before original replay","      - name: Prepare independent official PDF replay without blocking other sources\n        continue-on-error: true\n        run: python -m pip install --no-deps pymupdf==1.26.5\n      - name: Save independent metadata before original replay")
         self.assertEqual((ROOT/path).read_text(),expected)
     def test_native_probe(self):
         d=doc("native-scheduler-diagnostic")
