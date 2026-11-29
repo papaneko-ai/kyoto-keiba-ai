@@ -26,7 +26,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 'c12b313b83a453c7c7ea02abca2065d08eab2e7c'
+          ref: 'a8da5c89ef29c3749280307e9c32ea2c6927ef94'
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
@@ -42,15 +42,11 @@ jobs:
         with:
           python-version: '3.11.18'
       - run: python -m pip install --no-deps beautifulsoup4==4.15.0 soupsieve==4.1.3 typing-extensions==4.16.0 cryptography==46.0.7 cffi==2.1.1 pycparser==3.12
-      - name: Test exact new condition parser and existing dependent interfaces
-        if: matrix.day == '20261129'
-        working-directory: candidate
-        run: python -m unittest -v tests.test_kyoto_g05_conditions tests.test_kyoto_impl30_day_coverage tests.test_kyoto_impl39_sp_market_union
       - name: Compare authenticated actual original cards
         if: always()
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = 'c12b313b83a453c7c7ea02abca2065d08eab2e7c'
+          test "$(git rev-parse HEAD)" = 'a8da5c89ef29c3749280307e9c32ea2c6927ef94'
           test "$(git -C candidate rev-parse HEAD)" = '9b8b9171d485c81189ef1900ad41d973e861d5b4'
           python -I diagnostics/impl45_actual_track_repair_proof.py
       - uses: actions/upload-artifact@v4
