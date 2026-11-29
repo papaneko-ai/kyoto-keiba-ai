@@ -1,0 +1,65 @@
+name: Kyoto official programme reservation and automatic research handoff
+on:
+  schedule:
+    - cron: '15 0 * * *'
+    - cron: '15 1 * * *'
+    - cron: '10 2 * * *'
+    - cron: '55 2 * * *'
+    - cron: '30 3 * * *'
+    - cron: '30 4 * * *'
+    - cron: '30 5 * * *'
+    - cron: '30 6 * * *'
+    - cron: '0 10 * * *'
+    - cron: '0 12 * * *'
+    - cron: '0 13 * * *'
+  workflow_dispatch:
+    inputs:
+      race_day:
+        type: string
+        required: true
+        description: Intended meeting identity YYYYMMDD from external reservation
+      phase:
+        type: choice
+        required: true
+        options: [daytime, PC, SP, auxiliary, postrace, handoff]
+      slot_id:
+        type: string
+        required: true
+        description: Exact reservation identity; use utc-HHMM for matching native slot
+  workflow_run:
+    workflows: ['Kyoto generic meeting source acquisition']
+    types: [completed]
+    branches: [main]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: kyoto-meeting-reservation-router
+  cancel-in-progress: false
+  queue: max
+jobs:
+  route:
+    if: ${{ github.repository == 'papaneko-ai/kyoto-keiba-ai' && github.ref == 'refs/heads/main' }}
+    permissions:
+      contents: read
+      actions: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m diagnostics.kyoto_meeting_reservation
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: kyoto-meeting-reservation-${{ github.run_id }}
+          path: reservation-receipt/
+          retention-days: 90
+          if-no-files-found: error

@@ -1,0 +1,226 @@
+"""Official programme-based reservation router; collection and certification stay separate.
+
+Native schedules and the existing external timer use the same request format.
+A calendar is planning evidence only. Never infer a successful capture from a
+dispatch receipt, or a missing meeting from a transport/parser failure.
+"""
+from __future__ import annotations
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+import unicodedata
+from datetime import datetime, timedelta, timezone
+from html.parser import HTMLParser
+from pathlib import Path
+from urllib.error import HTTPError
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+from zoneinfo import ZoneInfo
+
+JST = ZoneInfo("Asia/Tokyo")
+SOURCE = "kyoto-meeting-source.yml"
+HANDOFF = "kyoto-meeting-handoff.yml"
+PHASES = {"daytime", "PC", "SP", "auxiliary", "postrace", "handoff"}
+# These are acquisition opportunities inherited from the Nov29 operating
+# schedule, not a date allowlist or a cutoff for any source/research command.
+SLOTS = {
+    "15 0 * * *": "daytime", "15 1 * * *": "daytime",
+    "10 2 * * *": "daytime", "55 2 * * *": "daytime",
+    "30 3 * * *": "auxiliary", "30 4 * * *": "auxiliary",
+    "30 5 * * *": "auxiliary", "30 6 * * *": "auxiliary",
+    "0 10 * * *": "postrace", "0 12 * * *": "handoff",
+    "0 13 * * *": "postrace",
+}
+VENUES = "札幌|函館|福島|新潟|中山|東京|中京|京都|阪神|小倉"
+RUN_TITLE = re.compile(r"kyoto-meeting:([0-9]{8}):(daytime|PC|SP|auxiliary|postrace)(?::([A-Za-z0-9_-]{1,64}))?")
+BLOCKS = {"h1","h2","h3","h4","h5","h6","caption","th","td","div","p","li","section","br"}
+
+def meeting_day(value):
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9]{8}", value):
+        raise ValueError("invalid meeting identity")
+    datetime.strptime(value, "%Y%m%d")
+    return value
+
+def reservation(day, phase, slot):
+    meeting_day(day)
+    if phase not in PHASES or not isinstance(slot,str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}",slot):
+        raise ValueError("invalid reservation identity")
+    return {"race_day":day,"phase":phase,"slot_id":slot}
+
+def scheduled_reservation(cron, observed_utc):
+    if observed_utc.tzinfo is None or cron not in SLOTS:
+        raise ValueError("invalid scheduled event")
+    m,h,*_=cron.split()
+    now=observed_utc.astimezone(timezone.utc)
+    # Infer the most recent nominal slot, not an exact-minute gate. Native
+    # GitHub events do not supply a guaranteed scheduled instant. External
+    # timer callers provide the intended race_day explicitly.
+    nominal=now.replace(hour=int(h), minute=int(m),second=0,microsecond=0)
+    if nominal>now:
+        nominal-=timedelta(days=1)
+    day=nominal.astimezone(JST).strftime("%Y%m%d")
+    return reservation(day,SLOTS[cron],f"utc-{int(h):02d}{int(m):02d}")
+
+def calendar_url(day):
+    d=datetime.strptime(meeting_day(day),"%Y%m%d")
+    return f"https://www.jra.go.jp/keiba/calendar{d.year}/{d.year}/{d.month:02d}/{d.month:02d}{d.day:02d}.html"
+
+class ProgrammeText(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.parts=[];self.hidden=0
+    def handle_starttag(self,tag,attrs):
+        if tag in ("script","style"): self.hidden+=1
+        if tag in BLOCKS and not self.hidden: self.parts.append("\n")
+    def handle_endtag(self,tag):
+        if tag in ("script","style"): self.hidden=max(0,self.hidden-1)
+        if tag in BLOCKS and not self.hidden: self.parts.append("\n")
+    def handle_data(self,data):
+        if not self.hidden:self.parts.append(data)
+    def lines(self):
+        return [" ".join(s.split()) for s in unicodedata.normalize("NFKC","".join(self.parts)).splitlines() if s.strip()]
+
+def parse_programme(raw, day, *, charset=None):
+    d=datetime.strptime(meeting_day(day),"%Y%m%d")
+    if not isinstance(raw,bytes):raise TypeError("programme bytes required")
+    decoded=None
+    for encoding in dict.fromkeys([charset,"utf-8-sig","cp932","euc_jp"]):
+        if not encoding:continue
+        try:
+            candidate=raw.decode(encoding)
+        except (UnicodeError,LookupError):continue
+        if "競馬番組" in candidate:
+            decoded=candidate;break
+    if decoded is None:return {"state":"UNKNOWN_PROGRAMME_FORMAT","venues":[]}
+    parser=ProgrammeText();parser.feed(decoded);lines=parser.lines()
+    date=re.compile(rf"{d.year}年\s*{d.month}月\s*{d.day}日(?:\s*\([^)]*\))?\s*競馬番組")
+    venue=re.compile(rf"[0-9]+\s*回\s*({VENUES})\s*[0-9]+\s*日")
+    if not any(date.fullmatch(x) for x in lines):
+        return {"state":"UNKNOWN_MEETING_IDENTITY","venues":[]}
+    venues=sorted({m.group(1) for line in lines if (m:=venue.fullmatch(line))})
+    if not venues:return {"state":"UNKNOWN_PROGRAMME_STRUCTURE","venues":[]}
+    return {"state":"KYOTO_PLANNED" if "京都" in venues else "OTHER_VENUE_ONLY","venues":venues}
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self,*args,**kwargs):return None
+
+def observe_calendar(day, *, opener=None):
+    url=calendar_url(day)
+    result={"url":url,"race_day":day,"observed_at_utc":datetime.now(timezone.utc).isoformat(),
+            "state":"UNKNOWN_TRANSPORT","venues":[],"planned_not_live_verified":True}
+    try:
+        # One public programme request per routing opportunity; no retry on
+        # access refusal, throttling, redirect, or non-success response.
+        opener=opener or build_opener(NoRedirect())
+        with opener.open(Request(url,headers={"User-Agent":"KyotoResearchCalendar/1.0","Accept":"text/html"}),timeout=20) as response:
+            if response.geturl()!=url:
+                raise ValueError("unexpected official programme URL")
+            raw=response.read(2_000_001)
+            if len(raw)>2_000_000:raise ValueError("programme response exceeds read budget")
+            result.update(sha256=hashlib.sha256(raw).hexdigest(),bytes=len(raw))
+            result.update(parse_programme(raw,day,charset=response.headers.get_content_charset()))
+    except HTTPError as exc:
+        result.update(state="UNKNOWN_HTTP",http_status=exc.code)
+        if exc.headers and exc.headers.get("Retry-After"):
+            result["retry_after"]=exc.headers["Retry-After"]
+    except Exception as exc:
+        result["error_class"]=type(exc).__name__
+    return result
+
+def trusted_source_handoff(event, repo):
+    run=event.get("workflow_run",{})
+    if (run.get("head_repository",{}).get("full_name")!=repo or run.get("head_branch")!="main"
+        or run.get("event")!="workflow_dispatch" or run.get("status")!="completed"
+        or str(run.get("path","")).split("@",1)[0]!=".github/workflows/"+SOURCE):
+        return None
+    title=run.get("display_title") or run.get("name") or ""
+    m=RUN_TITLE.fullmatch(title)
+    rid=run.get("id")
+    if not m or m.group(2)!="postrace" or type(rid) is not int or rid<=0:
+        return None
+    return reservation(m.group(1),"handoff",f"source-{rid}")
+
+def request_target(request):
+    day,phase,slot=(request[k] for k in ("race_day","phase","slot_id"))
+    reservation(day,phase,slot)
+    if phase=="handoff":
+        return HANDOFF,{"race_day":day,"slot_id":slot},f"kyoto-handoff:{day}:{slot}"
+    return SOURCE,{"race_day":day,"phase":phase,"slot_id":slot},f"kyoto-meeting:{day}:{phase}:{slot}"
+
+def active_match(rows,title,repo,workflow):
+    active={"queued","in_progress","waiting","pending","requested"}
+    return [r["id"] for r in rows if type(r.get("id")) is int
+            and r.get("head_repository",{}).get("full_name")==repo
+            and r.get("head_branch")=="main" and r.get("event")=="workflow_dispatch"
+            and str(r.get("path","")).split("@",1)[0]==".github/workflows/"+workflow
+            and (r.get("display_title") or r.get("name"))==title and r.get("status") in active]
+
+def route(request, *, repo, calendar, list_runs, dispatch, from_source_completion=False):
+    workflow,inputs,title=request_target(request)
+    receipt={"schema":"kyoto_meeting_reservation.v1","request":request,
+             "workflow":workflow,"expected_run_title":title,"acquisition_proved":False,
+             "dispatch_attempted":False,"issues":[]}
+    if not from_source_completion:
+        # Automatic routing uses the programme; manually dispatching either
+        # collector directly or replaying old originals is always independent.
+        try:observed=calendar(request["race_day"])
+        except Exception as exc:observed={"state":"UNKNOWN_CALENDAR_ERROR","error_class":type(exc).__name__}
+        receipt["calendar"]=observed
+        if observed.get("state")!="KYOTO_PLANNED":
+            receipt["state"]="NO_KYOTO_PLANNED" if observed.get("state")=="OTHER_VENUE_ONLY" else "CALENDAR_UNRESOLVED"
+            return receipt
+    else:
+        receipt["calendar"]={"state":"NOT_REQUIRED_FOR_ARCHIVE_REPLAY"}
+    try:
+        matching=active_match(list_runs(workflow),title,repo,workflow)
+        if matching:
+            receipt.update(state="EXACT_SLOT_ALREADY_ACTIVE",active_run_ids=matching)
+            return receipt
+    except Exception as exc:
+        # Metadata lookup failure never vetoes an otherwise due dispatch.
+        receipt["issues"].append({"stage":"ACTIVE_SLOT_LOOKUP","error_class":type(exc).__name__})
+    receipt["dispatch_attempted"]=True
+    try:
+        dispatch(workflow,inputs)
+        receipt["state"]="DISPATCH_ACCEPTED_NOT_RUN_PROOF"
+    except Exception as exc:
+        receipt.update(state="DISPATCH_FAILED",error_class=type(exc).__name__)
+    return receipt
+
+def gh_api(path, *, payload=None):
+    args=["gh","api",path]
+    if payload is not None:args.extend(["--method","POST","--input","-"])
+    result=subprocess.run(args,input=json.dumps(payload) if payload is not None else None,
+                          text=True,capture_output=True,check=True,timeout=30)
+    return json.loads(result.stdout) if result.stdout.strip() else None
+
+def main():
+    repo=os.environ["GITHUB_REPOSITORY"]
+    event_name=os.environ["GITHUB_EVENT_NAME"]
+    event=json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf8"))
+    out=Path("reservation-receipt");out.mkdir(exist_ok=True)
+    if event_name=="schedule":
+        request=scheduled_reservation(event["schedule"],datetime.now(timezone.utc))
+    elif event_name=="workflow_dispatch":
+        i=event["inputs"];request=reservation(i["race_day"],i["phase"],i["slot_id"])
+    elif event_name=="workflow_run":
+        request=trusted_source_handoff(event,repo)
+    else:raise ValueError("unexpected routing event")
+    if request is None:
+        receipt={"state":"NO_POSTRACE_HANDOFF_EVENT","acquisition_proved":False,"dispatch_attempted":False}
+    else:
+        receipt=route(request,repo=repo,calendar=observe_calendar,
+            list_runs=lambda f:gh_api(f"repos/{repo}/actions/workflows/{f}/runs?branch=main&per_page=100")["workflow_runs"],
+            dispatch=lambda f,i:gh_api(f"repos/{repo}/actions/workflows/{f}/dispatches",payload={"ref":"main","inputs":i}),
+            from_source_completion=event_name=="workflow_run")
+    receipt["router_run_id"]=os.environ.get("GITHUB_RUN_ID")
+    receipt["router_event"]=event_name
+    (out/"receipt.json").write_text(json.dumps(receipt,ensure_ascii=False,sort_keys=True,indent=2)+"\n",encoding="utf8")
+    print(json.dumps(receipt,ensure_ascii=False,sort_keys=True))
+    # A failed dispatch or unresolved calendar has a retained failure receipt,
+    # not an acquisition success. Independent later/manual lanes are unaffected.
+    return 1 if receipt["state"] in ("DISPATCH_FAILED","CALENDAR_UNRESOLVED") else 0
+
+if __name__=="__main__":sys.exit(main())

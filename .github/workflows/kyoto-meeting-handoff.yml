@@ -1,8 +1,12 @@
 name: Kyoto generic meeting research handoff
-run-name: kyoto-handoff:${{ inputs.race_day }}
+run-name: ${{ inputs.slot_id && format('kyoto-handoff:{0}:{1}', inputs.race_day, inputs.slot_id) || format('kyoto-handoff:{0}', inputs.race_day) }}
 on:
   workflow_dispatch:
     inputs:
+      slot_id:
+        description: Optional exact reservation identity, not a permission or completion gate
+        type: string
+        required: false
       race_day:
         description: Meeting to replay from saved archives YYYYMMDD
         type: string
