@@ -22,6 +22,7 @@ jobs:
         day: ['20261128','20261129']
     env:
       TARGET_DAY: ${{ matrix.day }}
+      KYOTO_TARGET_DAY: ${{ matrix.day }}
       GH_TOKEN: ${{ github.token }}
       ARCHIVE_KEY: ${{ secrets.KYOTO_JRA_ARCHIVE_AES256_HEX }}
       KYOTO_WEEKEND_HTTP_APPROVED: 'NO'

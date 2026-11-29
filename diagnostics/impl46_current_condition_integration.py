@@ -7,13 +7,17 @@ import copy, hashlib, io, json, os, subprocess, tempfile, zipfile
 from pathlib import Path
 from unittest.mock import patch
 from concurrent.futures import ThreadPoolExecutor
+# The encrypted archive reader binds its day at module import.
+# Validate the runner's exact intended day before importing it.
+DAY=os.environ["TARGET_DAY"]
+if DAY not in ("20261128","20261129") or os.environ.get("KYOTO_TARGET_DAY")!=DAY:
+    raise ValueError("archive_replay_day_environment_mismatch")
 from kyoto_semantic_weight_replay import get_archive
 from kyoto_impl30_collector_selection import CURRENT_CONDITION_READER_RECEIPTS
 from kyoto_weekend_closure_review import coverage_gaps
 from kyoto_meeting_track_union import apply
 from diagnostics.kyoto_impl30_day_coverage import extract_slot,combine
 from diagnostics.kyoto_g05_conditions import _race_fields
-DAY=os.environ["TARGET_DAY"]
 ROOT=Path(os.environ["GITHUB_WORKSPACE"])
 REPO=os.environ["GITHUB_REPOSITORY"]
 RECEIPT=CURRENT_CONDITION_READER_RECEIPTS[DAY]
@@ -74,8 +78,19 @@ def main():
     assert p["summary"]["prior_fields_retained"] is True
     targets=[s for s in p["sources"] if any(c["verified_prestart"] for c in s["cards"])]
     assert targets
+    def guarded(source):
+        try:
+            return {"source_run":source["run_id"],"result":one(source)}
+        except Exception as exc:
+            return {"source_run":source["run_id"],"artifact_id":source["artifact_id"],"error_class":type(exc).__name__,"failure_line":__import__("traceback").extract_tb(exc.__traceback__)[-1].lineno}
     with patch("socket.socket.connect",side_effect=deny),patch("socket.create_connection",side_effect=deny),ThreadPoolExecutor(max_workers=4) as pool:
-        results=list(pool.map(one,targets))
+        attempts=list(pool.map(guarded,targets))
+    errors=[x for x in attempts if "error_class" in x]
+    out=ROOT/"impl46-reader-proof";out.mkdir(exist_ok=True)
+    (out/"archive_attempts.json").write_text(json.dumps({"day":DAY,"attempted":len(attempts),"errors":errors},sort_keys=True)+"\n")
+    print("E46_ARCHIVE_ATTEMPTS",json.dumps({"day":DAY,"attempted":len(attempts),"errors":errors},sort_keys=True))
+    assert not errors,errors
+    results=[x["result"] for x in attempts]
     slots=[s for s,_ in results]
     observations=sum(n for _,n in results)
     assert observations==RECEIPT["verified_prestart_observations"]
