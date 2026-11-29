@@ -213,6 +213,10 @@ class Isolation(unittest.TestCase):
         expected=expected.replace(cushion_checkout,cushion_checkout+moisture_checkout)
         self.assertEqual(expected.count(cushion_env),1)
         expected=expected.replace(cushion_env,cushion_env+'          export KYOTO_MOISTURE_READER="$GITHUB_WORKSPACE/trusted-moisture-reader"\n')
+        semantic_filter="      - 'diagnostics/kyoto_moisture_day_union.py'\n"
+        self.assertEqual(expected.count(semantic_filter),2)
+        expected=expected.replace(semantic_filter,semantic_filter+"      - 'diagnostics/kyoto_semantic_data.py'\n      - 'diagnostics/kyoto_semantic_weight_replay.py'\n      - 'tests/test_kyoto_semantic_data.py'\n")
+        expected=expected.replace("tests.test_kyoto_moisture_day_union\n","tests.test_kyoto_moisture_day_union tests.test_kyoto_semantic_data\n")
         self.assertEqual((ROOT/path).read_text(),expected)
     def test_native_probe(self):
         d=doc("native-scheduler-diagnostic")

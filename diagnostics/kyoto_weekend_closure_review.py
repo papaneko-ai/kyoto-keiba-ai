@@ -14,6 +14,8 @@ if __package__:
     from .kyoto_day_item_repair_worklist import build as item_repair_worklist
     from .kyoto_market_applicability import replay_reports,apply as apply_market_applicability
     from .kyoto_sp_weight_union import apply_sp_weights
+    from .kyoto_semantic_data import apply_first_starts, summarize as semantic_summary
+    from .kyoto_semantic_weight_replay import review as review_weight_meaning
     from .kyoto_moisture_day_union import review as review_moisture, apply as apply_moisture
 else:
     from kyoto_repair_control import recover_collection
@@ -23,6 +25,8 @@ else:
     from kyoto_day_item_repair_worklist import build as item_repair_worklist
     from kyoto_market_applicability import replay_reports,apply as apply_market_applicability
     from kyoto_sp_weight_union import apply_sp_weights
+    from kyoto_semantic_data import apply_first_starts, summarize as semantic_summary
+    from kyoto_semantic_weight_replay import review as review_weight_meaning
     from kyoto_moisture_day_union import review as review_moisture, apply as apply_moisture
 
 REPO="papaneko-ai/kyoto-keiba-ai"
@@ -816,6 +820,15 @@ def review(day,now,out,*,use_checkpoint=False):
                 report["coverage"]=merged
                 (out/"moisture_day_ledger.json").write_bytes(canon(moisture)+b"\n")
             except Exception as exc:report["independent_moisture_day_replay_error"]=type(exc).__name__
+        # Domain semantics are an independent overlay, never an acquisition gate.
+        try:
+            observed=review_weight_meaning(day,metadata,report["coverage"],coverage,roster,key)
+            conflicts={(x["race"],str(x["horse"])) for x in report.get("sp_weight_union",{}).get("conflicts",[]) if x["family"]=="body_weight_change_kg"}
+            revised,ledger=apply_first_starts(report["coverage"],observed["proofs"],day,allowed|set(sp_allowed),coverage,conflicts)
+            ledger["replay_errors"]=observed["errors"]
+            report["coverage"]=revised
+            report["semantic_weight_replay"]=ledger
+        except Exception as exc:report["semantic_weight_replay_error"]=type(exc).__name__
     except Exception as exc:
         report["coverage_replay_error"]=type(exc).__name__
         if daytime_checkpoint is not None:
@@ -831,6 +844,11 @@ def review(day,now,out,*,use_checkpoint=False):
         report["fixed_risks"]=worklist(report,register.read_bytes())
         (out/"fixed_risk_worklist.json").write_bytes(canon(report["fixed_risks"])+b"\n")
     except Exception as exc:report["fixed_risk_worklist_error"]=type(exc).__name__
+    try:
+        semantics=semantic_summary(report["coverage"])
+        report["semantic_data"]=semantics
+        (out/"semantic_data_ledger.json").write_bytes(canon({"summary":semantics,"weight_replay":report.get("semantic_weight_replay",{})})+b"\n")
+    except Exception as exc:report["semantic_data_error"]=type(exc).__name__
     # Generate only from the independently evaluated day union, not receipt
     # flags or the number of completed diagnostic jobs.
     try:
@@ -888,6 +906,10 @@ def review(day,now,out,*,use_checkpoint=False):
             families=sorted({m["family"] for m in r["missing"]})
             if families or r.get("unknown_horse_families"):summary.append(f"- R{r['race']:02d}: {r['state']}: {', '.join(families)}")
     else:summary.append("- 原本再検証未完: "+report.get("coverage_replay_error","UNKNOWN"))
+    if "semantic_data" in report:
+        summary.append("- 意味別充足（固定観測分母・実値・根拠付き非適用・未解決を分離）: "+str(report["semantic_data"]["families"].get("body_weight_change_kg",{})))
+        summary.append("- 意味状態の共通台帳: semantic_data_ledger.json。数値認定は増やさない。")
+    if "semantic_weight_replay_error" in report:summary.append("- 意味状態照合未完: "+report["semantic_weight_replay_error"])
     if "sp_weight_union" in report:
         v=report["sp_weight_union"]
         summary.append(f"- SP当日馬体重の項目別補完: {v['added_by_field']} / 矛盾={len(v['conflicts'])} / 新規通信0")
