@@ -13,7 +13,12 @@ from diagnostics.kyoto_g04_all_horse_profiles import _utc,MAX_PROFILE,MAX_HORSES
 from diagnostics.kyoto_nov15_encrypted_evidence import decrypt_evidence
 from diagnostics.kyoto_impl25_c12_all_runs_handoff import WEEKENDS,_date,run_name_matches
 
-def candidates(root,day,run_id):
+def candidates(root,day,run_id,*,include_partial=False):
+    """Return authenticated original candidates, optionally including parse failures.
+
+    Partial originals are for independent field replay, not automatic reuse
+    as verified full profiles. The default live resume contract is unchanged.
+    """
     root=Path(root)
     verified=set(verify_partial(root,expected_day=day)["verified_race_numbers"])
     g03=json.loads((root/"g03_receipt.json").read_text(encoding="utf8"))
@@ -30,10 +35,13 @@ def candidates(root,day,run_id):
             race,n=row["race"],row["horse_number"]
             if type(race) is not int or type(n) is not int or not 1<=race<=12 or not 1<=n<=18:continue
             k=(race,n)
-            if k in seen:raise ValueError("duplicate_prior_profile_identity")
+            if k in seen:
+                # Ambiguous identity: isolate this horse, not the whole slot.
+                found.pop(k,None)
+                continue
             seen.add(k)
             h=roster.get(k)
-            if not h or row.get("profile_verified") is not True:continue
+            if not h or (not include_partial and row.get("profile_verified") is not True):continue
             url=trusted_url(h["profile_navigation"],parent_host="www.jra.go.jp" if day in ("20261128","20261129") and g03["races"][str(race)].get("source_url","").startswith("https://www.jra.go.jp/") else "jra.jp")
             if row.get("horse_name")!=h["name"] or row.get("source_url")!=url:continue
             name=f"g04_profile_r{race:02d}_h{n:02d}.html"
@@ -46,7 +54,7 @@ def candidates(root,day,run_id):
             if stamp.strftime("%Y%m%d")!=day or stamp>=_utc(row["race_cutoff_utc"]):continue
             found[k]={"day":day,"name":h["name"],"url":url,"raw":raw,"sha256":row["source_sha256"],
                       "captured_at_utc":row["captured_at_utc"],"run_id":str(run_id)}
-        except (KeyError,TypeError,OSError) as exc:
+        except (KeyError,TypeError,ValueError,AttributeError,OSError):
             continue
     return found
 

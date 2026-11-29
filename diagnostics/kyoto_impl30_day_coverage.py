@@ -17,6 +17,7 @@ from diagnostics.jra_prior_form_offline import parse_horse_history
 from diagnostics.kyoto_g05_conditions import _race_fields,_body_weights
 from diagnostics.kyoto_g06_nested_bundle import verify_bundle
 from diagnostics.kyoto_g06_item_level_recovery import recover_saved_markets
+from bs4 import BeautifulSoup
 
 MARKETS=("quinella","bracket_quinella")
 TRACK=("weather","turf_going","dirt_going")
@@ -73,7 +74,7 @@ def extract_slot(root,day,run_id):
         # Track evidence survives an unrelated racecard failure. No roster
         # or race coverage is inferred from the course-level page.
         return {"day":day,"run_id":str(run_id),"races":{},"independent_track":track}
-    try:profiles=candidates(root,day,run_id)
+    try:profiles=candidates(root,day,run_id,include_partial=True)
     except (ValueError,TypeError,KeyError,OSError):profiles={}
     output={}
     for race in verified:
@@ -108,17 +109,34 @@ def extract_slot(root,day,run_id):
             try:
                 when=_utc(item["captured_at_utc"]);cutoff=_utc(start)
                 if when>=cutoff:continue
+                if when.strftime("%Y%m%d")!=day:continue
+                # Bind the actual profile heading independently of the history
+                # table. A failed history table is not a failed horse identity.
+                soup=BeautifulSoup(item["raw"].decode("cp932",errors="replace"),"html.parser")
+                identities=set()
+                for heading in soup.select("span.txt"):
+                    role=heading.select_one("span.opt")
+                    if role is None or role.get_text(" ",strip=True)!="競走馬情報":continue
+                    isolated=BeautifulSoup(str(heading),"html.parser")
+                    for child in isolated.select("span.opt,span.name_en"):child.decompose()
+                    identities.add(isolated.get_text(" ",strip=True))
+                if identities!={h["name"]}:continue
+            except (ValueError,TypeError,KeyError,AttributeError,OSError):continue
+            fields=row["horses"][str(n)]
+            # Each field has its own evidence and may survive the other's
+            # parser failure. Full profile/history certification remains separate.
+            try:
+                meta=_metadata(item["raw"],h["name"])
+                fields["profile"]=proof(item["sha256"],item["captured_at_utc"],meta)
+            except (ValueError,TypeError,KeyError,AttributeError,OSError):pass
+            try:
                 parsed=parse_horse_history(item["raw"],source_url=item["url"],fetched_at_utc=when,
                     prediction_cutoff_utc=cutoff,target_date=date.fromisoformat(f"{day[:4]}-{day[4:6]}-{day[6:]}"),
                     expected_horse_name=h["name"],allow_verified_no_history=True)
-                if parsed["invalid_rows"]:continue
-                meta=_metadata(item["raw"],h["name"])
-                row["horses"][str(n)]["profile"]=proof(item["sha256"],item["captured_at_utc"],meta)
-                # This is successful structured history parsing, not attestation
-                # of every possible feature or independent permanent horse ID.
-                row["horses"][str(n)]["prior_form"]=proof(item["sha256"],item["captured_at_utc"],{
-                    k:parsed[k] for k in ("prior_rows","nonfinish_rows","administrative_events","excluded_rows","history_status")})
-            except (ValueError,TypeError,KeyError,OSError):continue
+                if not parsed["invalid_rows"]:
+                    fields["prior_form"]=proof(item["sha256"],item["captured_at_utc"],{
+                        k:parsed[k] for k in ("prior_rows","nonfinish_rows","administrative_events","excluded_rows","history_status")})
+            except (ValueError,TypeError,KeyError,AttributeError,OSError):pass
     bundle=root/"g06_source_bundle.tar.gz"
     if bundle.is_file() and not bundle.is_symlink():
         try:

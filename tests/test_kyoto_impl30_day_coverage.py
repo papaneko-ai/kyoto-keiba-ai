@@ -43,6 +43,44 @@ class ActualOriginalTests(unittest.TestCase):
         self.assertEqual(tampered["totals"]["profile"],35)
         self.assertIn("horse_3:profile:MISSING",tampered["races"]["1"]["missing"])
 
+    def test_profile_and_history_fields_survive_independent_parser_failures(self):
+        from diagnostics.jra_prior_form_offline import HEADERS
+        broken='<table><tr><th class="date">年月日</th><th class="place">場</th><th class="dist">距離</th></tr></table>'
+        classes={0:"date",1:"place",3:"dist"}
+        headers="".join(f'<th class="{classes.get(i,"")}">{v}</th>' for i,v in enumerate(HEADERS))
+        values=("2026年10月1日","京都","テスト","芝1600","良","8","2","1","騎手","54","450","1:35.0","","馬")
+        history="<table><tr>"+headers+"</tr><tr>"+"".join(f"<td>{v}</td>" for v in values)+"</tr></table>"
+        def fetch(url):
+            token=parse_qs(urlsplit(url).query)["CNAME"][0]
+            raw=self.fetch(url)
+            if "pw110101" in token:return raw.replace(b"</html>",broken.encode("cp932")+b"</html>")
+            if "pw110102" in token:return raw.replace("調教師名".encode("cp932"),"不明".encode("cp932")).replace(b"</html>",history.encode("cp932")+b"</html>")
+            if "pw110103" in token:return fixture.profile("別の馬")
+            return raw
+        r=capture(root=self.root,day=DAY,fetch=fetch,clock=lambda:STAMP,allowed=True)
+        self.assertEqual(r["profile_verified_count"],33)
+        self.assertEqual(len(list(self.root.glob("g04_profile_r*_h*.html"))),36)
+        got=combine(DAY,[extract_slot(self.root,DAY,101)])
+        h=got["races"]["1"]["horses"]
+        self.assertEqual(h["1"]["profile"]["state"],"SOURCE_VERIFIED")
+        self.assertEqual(h["1"]["prior_form"]["state"],"MISSING")
+        self.assertEqual(h["2"]["profile"]["state"],"MISSING")
+        self.assertEqual(h["2"]["prior_form"]["state"],"SOURCE_VERIFIED")
+        self.assertEqual(h["3"]["profile"]["state"],"MISSING")
+        self.assertEqual(h["3"]["prior_form"]["state"],"MISSING")
+        self.assertEqual(got["totals"]["profile"],34)
+        self.assertEqual(got["totals"]["prior_form"],34)
+        self.assertFalse(got["prediction_ready"])
+        # Duplicate one horse's receipt; the other 35 originals remain eligible.
+        p=self.root/"g04_receipt.json"
+        d=json.loads(p.read_text());d["profiles"].append(copy.deepcopy(d["profiles"][0]))
+        p.write_text(json.dumps(d))
+        again=combine(DAY,[extract_slot(self.root,DAY,101)])
+        self.assertEqual(again["totals"]["profile"],33)
+        self.assertEqual(again["totals"]["prior_form"],34)
+        self.assertEqual(again["totals"]["racecards"],12)
+        self.assertFalse(again["full_data_acquisition_certified"])
+
     def test_roster_conflict_and_two_slot_markets_never_certify_pair(self):
         slot=extract_slot(self.root,DAY,101)
         other=copy.deepcopy(slot);other["run_id"]="102"
