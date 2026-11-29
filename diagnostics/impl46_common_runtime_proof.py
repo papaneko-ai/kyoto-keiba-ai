@@ -13,7 +13,7 @@ from diagnostics.kyoto_meeting_handoff import gather
 from diagnostics.kyoto_impl30_nextday_adaptation import make,accept
 
 REPO=os.environ["GITHUB_REPOSITORY"];KEY=os.environ["ARCHIVE_KEY"];ROOT=Path(os.environ["GITHUB_WORKSPACE"])
-DAY="20261129";PIN="016ae933d35d7ac95ac809a85609d04970652433"
+DAY="20261129";PIN="ac4141e20da8ff127399d811c2d04a9618a69c12"
 PROOF_ID=15305015008
 PROOF_DIGEST="5bbbc0e6cb88036f3b746cd8240c937fbf64ff833c9675fd1dff086c544a61d0"
 def sha(b):return hashlib.sha256(b).hexdigest()
@@ -631,12 +631,118 @@ def market_family_priority():
         "actual_sp_archive":15292758159,"market_order_by_race":orders,"both_families_retained_in_order":True,
         "actual_sp_destructive_race":int(n),"valid_siblings_retained":True,"other_races_unchanged":True,"restored_equal":True,
         "source_network_requests":0,"new_actual_coverage_credit":0,"live_capture_improvement_proved":False}
+def reuse_e57():
+    aid=15333672123;rid=46320357954
+    expected="fe4ae66978d8d8e5e1792d95d38e4537f1f401807448c94be5a45f7e11a4986b"
+    approved="f7dcec851f91ceb7e6e826746f197fae0b8063dc"
+    run=json.loads(gh(f"actions/runs/{rid}"))
+    assert run["head_sha"]==approved and run["status"]=="completed" and run["conclusion"]=="success"
+    meta=json.loads(gh(f"actions/artifacts/{aid}"));blob=gh(f"actions/artifacts/{aid}/zip")
+    assert meta["workflow_run"]["id"]==rid and meta["digest"]=="sha256:"+expected and sha(blob)==expected
+    with zipfile.ZipFile(io.BytesIO(blob)) as z:
+        assert z.namelist()==["summary.json"]
+        prior=json.loads(z.read("summary.json"))
+    assert prior["collector"]=="016ae933d35d7ac95ac809a85609d04970652433" and prior["source_network_requests"]==0
+    assert prior["incremental"]["market_order_by_race"]=={"9":["bracket_quinella","quinella"]}
+    assert prior["incremental"]["valid_siblings_retained"] is True and prior["full_data_acquisition_certified"] is False
+    return {"run_id":rid,"artifact_id":aid,"archive_sha256":expected,"approved_head":approved,"scope":"REUSED_APPROVED_INTEGRATED_PROOF"}
+
+def archive_reuse():
+    import shutil
+    from diagnostics.kyoto_nov15_encrypted_evidence import decrypt_evidence,encrypt_evidence
+    from diagnostics.kyoto_impl30_profile_resume import recover,candidates
+    from diagnostics.kyoto_g04_all_horse_profiles import _utc
+    from diagnostics.kyoto_weekend_postflight import check_originals
+    from diagnostics.kyoto_weekend_day21_artifact_triage import assess_lane
+    from diagnostics.kyoto_impl31_sp_saved_roster_audit import assess_checked
+    from diagnostics.kyoto_meeting_source_index import legacy_observer,legacy_auxiliary
+    candidate_run=46320699142
+    run=json.loads(gh(f"actions/runs/{candidate_run}"))
+    assert run["head_sha"]==PIN and run["status"]=="completed" and run["conclusion"]=="success"
+    pc=46205662799;aux=46220809699;sp=46218138450
+    refs={
+      pc:(15288175085,"43b70abc77543b28eeecfb67758b314db92dd123930e744783647afb6997954f","pc"),
+      aux:(15293907230,"12eb4c2a700b4721d7bc19c333490b49d0c15003bdc8884208eed618f93e0282","auxiliary")}
+    with tempfile.TemporaryDirectory() as td:
+        root=Path(td);runs={};listings={};expected={};per_source={}
+        for rid,(aid,digest,lane) in refs.items():
+            cipher=root/str(rid);cipher.mkdir()
+            original_archive(cipher,rid,aid,digest,lane)
+            runs[rid]=json.loads(gh(f"actions/runs/{rid}"))
+            name=f"kyoto-{lane}-{rid}-{DAY}"
+            inventory=json.loads(gh(f"actions/runs/{rid}/artifacts?name={name}&per_page=100"))
+            assert inventory["total_count"]==len(inventory["artifacts"]) and any(x["id"]==aid and x["name"]==name for x in inventory["artifacts"])
+            listings[rid]=inventory
+            raw=root/("raw-"+str(rid))
+            decrypt_evidence(cipher,raw,key_hex=KEY,repo=REPO,run_id=str(rid),day=DAY)
+            items=candidates(raw,DAY,rid)
+            per_source[lane]=len(items)
+            for k,item in items.items():
+                old=expected.get(k)
+                if old is None or (_utc(item["captured_at_utc"]),int(item["run_id"]))>(_utc(old["captured_at_utc"]),int(old["run_id"])):
+                    expected[k]=item
+        def api(path):
+            if "/actions/workflows/" in path:
+                f=path.split("/actions/workflows/",1)[1].split("/",1)[0]
+                matches=[r for r in runs.values() if r["path"].split("@",1)[0]==".github/workflows/"+f]
+                return {"total_count":len(matches),"workflow_runs":matches}
+            rid=int(path.split("/actions/runs/",1)[1].split("/",1)[0])
+            assert "name=kyoto-"+refs[rid][2] in path
+            return listings[rid]
+        def download(rid,name,cipher):
+            assert name==f"kyoto-{refs[rid][2]}-{rid}-{DAY}"
+            for p in (root/str(rid)).iterdir():shutil.copyfile(p,cipher/p.name)
+        with patch("socket.socket.connect",side_effect=deny),patch("socket.create_connection",side_effect=deny):
+            got,report=recover(DAY,REPO,KEY,"0",deadline=time.monotonic()+120,api=api,download=download)
+        assert got==expected and per_source["pc"]>0,(per_source,report)
+        assert {x["lane"] for x in report["opened_sources"]}=={"pc","auxiliary"},report
+        assert not report["errors"],report
+        assert recover(DAY,REPO,KEY,"0",deadline=time.monotonic()+120,api=api,download=download)[0]==got
+        sp_cipher=root/"sp-cipher";sp_cipher.mkdir()
+        original_archive(sp_cipher,sp,15292758159,"49de026887b88b582665f80f8b2c3c0729a7a343ace78c8a8831d4d1471dac0b","sp")
+        raw=root/"sp";decrypt_evidence(sp_cipher,raw,key_hex=KEY,repo=REPO,run_id=str(sp),day=DAY)
+        normal=check_originals(raw,day=DAY,channel="SP")
+        roster=assess_checked(raw,DAY,normal)
+        names=[x["filename"] for x in normal["source_rows"] if x["filename"].startswith("official_sp_discovery_")]
+        assert len(names)>=2
+        # Destructive test of an actual original only on an ephemeral copy.
+        # Select a discovery page whose absence leaves independent anchors.
+        chosen=None
+        for name in names:
+            path=raw/name;data=path.read_bytes()
+            path.write_bytes(data+b"simulated_discovery_corruption")
+            fresh=check_originals(raw,day=DAY,channel="SP")
+            checked=assess_checked(raw,DAY,fresh)
+            count=checked["structural_roster_races"]+checked["split_layout_races"]
+            if count>0:
+                chosen=name;break
+            path.write_bytes(data)
+        assert chosen and fresh["source_verified"] is False and fresh["sp_discovery_rejected"]
+        assert chosen not in {x["filename"] for x in fresh["source_rows"]}
+        old=check_originals(raw,day=DAY,channel="SP",legacy_racewise=True)
+        assert old["state"]=="SP_PROVENANCE_REJECTED"
+        (raw/"source_verification.json").write_text(json.dumps(old))
+        synthetic=root/"legacy-copy"
+        encrypt_evidence(raw,synthetic,key_hex=KEY,repo=REPO,run_id=os.environ["GITHUB_RUN_ID"],day=DAY)
+        with patch("socket.socket.connect",side_effect=deny),patch("socket.create_connection",side_effect=deny):
+            replay=assess_lane(synthetic,day=DAY,channel="SP",key=KEY,repo=REPO,run_id=os.environ["GITHUB_RUN_ID"])
+        assert replay["sp_postflight_replay_upgrade"]=="EXACT_LEGACY_RECOMPUTED"
+        assert replay["sp_saved_roster_audit"]==checked and replay["official_live_market_accepted"] is False
+        assert replay["sp_racewise_partial_integrity"] is True
+    return {"candidate_run_id":candidate_run,"candidate_tests":84,
+        "actual_profile_archives":{"pc":refs[pc][0],"auxiliary":refs[aux][0]},
+        "profile_candidates_by_lane":per_source,"union_profile_candidates":len(got),
+        "exact_artifact_name_api_verified":True,"deterministic_recovery":True,
+        "actual_sp_archive":15292758159,"simulated_discovery_corruption":chosen,
+        "legacy_report_exact_recomputed":True,"independent_sp_roster_observations_preserved":count,
+        "source_network_requests":0,"new_actual_coverage_credit":0,"live_capture_improvement_proved":False}
+
 def main():
     assert subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip()==PIN
     workflows()
-    result={"collector":PIN,"reused_proof":reuse_e56(),"incremental":market_family_priority(),
+    result={"collector":PIN,"reused_proof":reuse_e57(),"incremental":archive_reuse(),
         "source_network_requests":0,"full_data_acquisition_certified":False}
     out=ROOT/"common-runtime-proof";out.mkdir()
     (out/"summary.json").write_text(json.dumps(result,sort_keys=True)+"\n")
-    print("E57_MARKET_FAMILY_PRIORITY_PROOF",json.dumps(result,sort_keys=True))
+    print("E58_ARCHIVE_REUSE_PROOF",json.dumps(result,sort_keys=True))
 if __name__=="__main__":main()
