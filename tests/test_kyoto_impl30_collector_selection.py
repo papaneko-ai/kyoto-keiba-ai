@@ -63,7 +63,7 @@ class TestSelection(unittest.TestCase):
             self.assertEqual(out.read_text().splitlines(),["collector_sha="+d["override"],"selection_reason=PREFLIGHT_UNAVAILABLE_EXACT_DEPLOYED_RECEIPT"])
     def test_emergency_receipt_preserves_legacy_independent_reader_and_exact_pins(self):
         from pathlib import Path
-        from diagnostics.kyoto_impl30_collector_selection import IMPL39_DEPLOYED_RECEIPT, IMPL43_ODDS_DEPLOYED_RECEIPT, IMPL43_G05_DEPLOYED_RECEIPT, POSTRACE_SP_INPUT_RECEIPT
+        from diagnostics.kyoto_impl30_collector_selection import IMPL39_DEPLOYED_RECEIPT, IMPL43_ODDS_DEPLOYED_RECEIPT, IMPL43_G05_DEPLOYED_RECEIPT, IMPL43_PHASE_DEPLOYED_RECEIPT, POSTRACE_SP_INPUT_RECEIPT
         prior=IMPL39_DEPLOYED_RECEIPT
         current=IMPL43_ODDS_DEPLOYED_RECEIPT
         self.assertEqual(prior["override"],"fed005c89fcfa940c479538ee983f211598a6640")
@@ -76,14 +76,19 @@ class TestSelection(unittest.TestCase):
         self.assertEqual(IMPL43_G05_DEPLOYED_RECEIPT["override"],"562c7b3bfc7ccba6fefb8c25f0821149b8314c6c")
         self.assertEqual(IMPL43_G05_DEPLOYED_RECEIPT["preflight_run"],46213786901)
         self.assertEqual(IMPL43_G05_DEPLOYED_RECEIPT["original_replay_run"],46214315313)
-        self.assertEqual(DEPLOYED_RECEIPT["parent_override"],IMPL43_G05_DEPLOYED_RECEIPT["override"])
-        self.assertEqual(DEPLOYED_RECEIPT["override"],"4393a29b40fc405645b60813ea310200208f9f93")
-        self.assertEqual(DEPLOYED_RECEIPT["preflight_run"],46215365436)
-        self.assertEqual(DEPLOYED_RECEIPT["original_replay_run"],46215397514)
+        self.assertEqual(IMPL43_PHASE_DEPLOYED_RECEIPT["parent_override"],IMPL43_G05_DEPLOYED_RECEIPT["override"])
+        self.assertEqual(IMPL43_PHASE_DEPLOYED_RECEIPT["override"],"4393a29b40fc405645b60813ea310200208f9f93")
+        self.assertEqual(IMPL43_PHASE_DEPLOYED_RECEIPT["preflight_run"],46215365436)
+        self.assertEqual(IMPL43_PHASE_DEPLOYED_RECEIPT["original_replay_run"],46215397514)
+        self.assertEqual(DEPLOYED_RECEIPT["parent_override"],IMPL43_PHASE_DEPLOYED_RECEIPT["override"])
+        self.assertEqual(DEPLOYED_RECEIPT["override"],"d3272bdbc9043ceb52c1f0a654ba60f996e3ebf3")
+        self.assertEqual(DEPLOYED_RECEIPT["preflight_run"],46215897620)
+        self.assertEqual(DEPLOYED_RECEIPT["original_replay_run"],46215972379)
         root=Path(__file__).resolve().parents[1]/".github/workflows"
         for name in ("auxiliary-refresh","result-handoff"):
             content=(root/("kyoto-20261128-29-"+name+".yml")).read_text()
             self.assertIn(DEPLOYED_RECEIPT["override"],content)
+            self.assertNotIn(IMPL43_PHASE_DEPLOYED_RECEIPT["override"],content)
             self.assertNotIn(IMPL43_G05_DEPLOYED_RECEIPT["override"],content)
             self.assertNotIn(current["override"],content)
             self.assertNotIn(prior["override"],content)
