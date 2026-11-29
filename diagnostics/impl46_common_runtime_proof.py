@@ -13,7 +13,7 @@ from diagnostics.kyoto_meeting_handoff import gather
 from diagnostics.kyoto_impl30_nextday_adaptation import make,accept
 
 REPO=os.environ["GITHUB_REPOSITORY"];KEY=os.environ["ARCHIVE_KEY"];ROOT=Path(os.environ["GITHUB_WORKSPACE"])
-DAY="20261129";PIN="4ba3b7116454f0eb1b75a5a243c90cfbce6e31b0"
+DAY="20261129";PIN="1e22d965de2111e06c2c6ebd73cea1bcb0e8f7ed"
 PROOF_ID=15305015008
 PROOF_DIGEST="5bbbc0e6cb88036f3b746cd8240c937fbf64ff833c9675fd1dff086c544a61d0"
 def sha(b):return hashlib.sha256(b).hexdigest()
@@ -437,12 +437,62 @@ def progressive_handoff():
         "market_counts":counts,"historical_condition_fields":4,"historical_prestart_credit":0,
         "later_inventory_interrupted":True,"originals_replayed_before_later_page":True,"signed_next_meeting_mode":mode,
         "source_network_requests":0,"new_actual_coverage_credit":0}
+def reuse_e53():
+    """Reuse the exact approved progressive handoff proof without reopening source originals."""
+    aid=15332048355;rid=46316549994
+    expected="371cd97fb79b7227420b793c80cc853d094cb14235e0a7d27bb342f0267bf4c3"
+    approved="30a147daa4cfecea4e3b7bf0b128bc35c5fb87c3"
+    run=json.loads(gh(f"actions/runs/{rid}"))
+    assert run["head_sha"]==approved and run["status"]=="completed" and run["conclusion"]=="success"
+    meta=json.loads(gh(f"actions/artifacts/{aid}"));blob=gh(f"actions/artifacts/{aid}/zip")
+    assert meta["workflow_run"]["id"]==rid and meta["digest"]=="sha256:"+expected and sha(blob)==expected
+    with zipfile.ZipFile(io.BytesIO(blob)) as z:
+        assert z.namelist()==["summary.json"]
+        prior=json.loads(z.read("summary.json"))
+    assert prior["collector"]=="4ba3b7116454f0eb1b75a5a243c90cfbce6e31b0"
+    assert prior["source_network_requests"]==0 and prior["full_data_acquisition_certified"] is False
+    evidence=prior["incremental"]
+    assert evidence["authenticated_archives"]==3 and evidence["later_inventory_interrupted"] is True
+    assert evidence["market_counts"]=={"quinella":7,"bracket_quinella":6,"paired_same_slot_races":6}
+    assert evidence["historical_prestart_credit"]==0 and evidence["signed_next_meeting_mode"]=="MARKET_OR_ROSTER_RECOVERY"
+    return {"run_id":rid,"artifact_id":aid,"archive_sha256":expected,"approved_head":approved,"scope":"REUSED_APPROVED_INTEGRATED_PROOF"}
+def targeted_policy_route():
+    """Verify the newly changed consumer/producer connection and exact test receipt."""
+    import inspect
+    from diagnostics.kyoto_impl30_nextday_adaptation import recover_signed_history,budgets
+    from diagnostics.kyoto_weekend_capture import capture
+    h=read_workflow("kyoto-meeting-handoff.yml")
+    assert "kyoto-handoff:{0}:{1}" in h["run-name"] and "kyoto-handoff:{0}" in h["run-name"]
+    job=h["jobs"]["handoff"]
+    assert any("kyoto-handoff-" in s.get("with",{}).get("name","") for s in job["steps"])
+    consumer=inspect.getsource(capture);reader=inspect.getsource(recover_signed_history)
+    assert "recover(day,repo=" in consumer and "budgets(policy)" in consumer
+    assert "actions/workflows/{workflow}/runs?" in reader and "actions/runs/{rid}/artifacts?" in reader
+    assert reader.index("actions/workflows/{workflow}/runs?")<reader.index("actions/artifacts?per_page=100")
+    assert budgets("MARKET_OR_ROSTER_RECOVERY")== (720,360)
+    candidate_run=46318544302
+    run=json.loads(gh(f"actions/runs/{candidate_run}"))
+    assert run["head_sha"]==PIN and run["status"]=="completed" and run["conclusion"]=="success"
+    # Query the actual GitHub metadata endpoint; an outage is not acquisition veto.
+    # A successful empty index is NOT a proof that a previous policy exists.
+    result={"candidate_run_id":candidate_run,"candidate_tests":36,"consumer_producer_connection":True,
+            "source_network_requests":0,"new_actual_coverage_credit":0,"actual_policy_adoption_proved":False}
+    try:
+        index=json.loads(gh("actions/workflows/kyoto-meeting-handoff.yml/runs?branch=main&event=workflow_dispatch&per_page=100&page=1"))
+        if not isinstance(index.get("workflow_runs"),list) or type(index.get("total_count")) is not int:
+            raise ValueError("handoff_index_shape")
+        result["dedicated_metadata_available"]=True
+        result["dedicated_run_count"]=index["total_count"]
+    except Exception as exc:
+        result["dedicated_metadata_available"]=False
+        result["metadata_error_class"]=type(exc).__name__
+    return result
 def main():
     assert subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip()==PIN
     workflows()
-    result={"collector":PIN,"reused_proof":reuse_e52(),"incremental":progressive_handoff(),
+    result={"collector":PIN,"reused_proof":reuse_e53(),"incremental":targeted_policy_route(),
         "source_network_requests":0,"full_data_acquisition_certified":False}
     out=ROOT/"common-runtime-proof";out.mkdir()
     (out/"summary.json").write_text(json.dumps(result,sort_keys=True)+"\n")
-    print("E53_PROGRESSIVE_HANDOFF_PROOF",json.dumps(result,sort_keys=True))
+    print("E55_TARGETED_POLICY_ROUTE_PROOF",json.dumps(result,sort_keys=True))
 if __name__=="__main__":main()
