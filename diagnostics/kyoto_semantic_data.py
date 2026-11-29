@@ -40,6 +40,63 @@ def utc(v):
     t=datetime.fromisoformat(v.replace("Z","+00:00"))
     if t.utcoffset()!=timedelta(0):raise ValueError("not_utc")
     return t
+def commit_verified_cell(coverage,row,family,proof,*,horse=None):
+    """Atomically add one already domain-validated value, never a sibling.
+
+    Source identity, time and domain meaning are established by the caller.
+    This common boundary does not authenticate originals or promote a model.
+    A rejected transaction preserves the original state and all healthy cells.
+    """
+    try:
+        def matches(v):
+            return isinstance(v,dict) and v.get("family")==family and str(v.get("horse",""))==(str(horse) if horse is not None else "")
+        if not matches(proof) or not sha(proof.get("sha256")) or not sha(proof.get("value_digest")):
+            return "PROOF_IDENTITY"
+        rid=str(proof.get("run_id",""))
+        if not rid.isascii() or not rid.isdigit() or int(rid)<=0:return "PROOF_IDENTITY"
+        utc(proof["utc"])
+        gaps=row["missing"];bound=row.get("bound_evidence",[])
+        if not isinstance(gaps,list) or not isinstance(bound,list):return "CELL_INVENTORY_INVALID"
+        existing=[v for v in bound if matches(v)]
+        selected=[v for v in gaps if matches(v)]
+        if any(matches(v) for section in ("weight_not_applicable","market_not_applicable","semantic_not_applicable") for v in row.get(section,[])):
+            return "APPLICABILITY_ALREADY_ESTABLISHED"
+        if existing:
+            return "ALREADY_PRESENT" if len(existing)==1 and not selected and existing[0]==proof else "CELL_CONFLICT"
+        if len(selected)!=1:return "NOT_EXACT_MISSING_CELL"
+        count=coverage["counts"][family]
+        if type(count["verified"]) is not int or type(count["expected"]) is not int or not 0<=count["verified"]<count["expected"]:
+            return "CELL_COUNT_INVALID"
+        new=copy.deepcopy(proof)
+        row.setdefault("bound_evidence",[]).append(new)
+        gaps.remove(selected[0]);count["verified"]+=1
+        return "ADDED"
+    except (TypeError,ValueError,KeyError,AttributeError,OverflowError):
+        return "CELL_CONTRACT_INVALID"
+
+def commit_market_exemption(coverage,row,family,reason,evidence):
+    """Independently commit one already verified non-sale applicability fact."""
+    try:
+        if reason!="OFFICIAL_NONSALE_EXPLICIT_BOTH_SECTIONS" or family not in RULES[reason] or not isinstance(evidence,list) or not evidence:
+            return "PROOF_IDENTITY"
+        def matches(v):return isinstance(v,dict) and v.get("family")==family and "horse" not in v
+        gaps=row["missing"];bound=row.get("bound_evidence",[])
+        exemptions=row.get("market_not_applicable",[])
+        if not all(isinstance(x,list) for x in (gaps,bound,exemptions)):return "CELL_INVENTORY_INVALID"
+        selected=[v for v in gaps if matches(v)]
+        existing=[v for v in exemptions if matches(v)]
+        if any(matches(v) for v in bound):return "CELL_CONFLICT"
+        claim={"family":family,"reason":reason,"evidence":copy.deepcopy(evidence)}
+        if existing:return "ALREADY_PRESENT" if len(existing)==1 and existing[0]==claim and not selected else "CELL_CONFLICT"
+        if len(selected)!=1:return "NOT_EXACT_MISSING_CELL"
+        count=coverage["counts"][family]
+        if type(count["verified"]) is not int or type(count["expected"]) is not int or not 0<=count["verified"]<count["expected"]:return "CELL_COUNT_INVALID"
+        row.setdefault("market_not_applicable",[]).append(claim)
+        gaps.remove(selected[0]);count["expected"]-=1
+        return "ADDED"
+    except (TypeError,ValueError,KeyError,AttributeError,OverflowError):
+        return "CELL_CONTRACT_INVALID"
+
 def weight_semantics(text):
     """Interpret only a dedicated, independently identified current weight cell."""
     if not isinstance(text,str):raise ValueError("weight_text")
@@ -79,7 +136,15 @@ def apply_first_starts(coverage,proofs,day,allowed,raw_coverage,conflicts=()):
     """
     result=copy.deepcopy(coverage);allowed=set(map(str,allowed));conflicts=set(conflicts)
     rows={r["race"]:r for r in result["races"]};accepted=[];rejected=[]
-    for p in sorted(proofs,key=lambda v:(v["race"],int(v["horse"]))):
+    # Invalid evidence in one horse must not prevent other first-start facts.
+    valid_proofs=[]
+    for p in proofs:
+        try:
+            if type(p["race"]) is not int or not str(p["horse"]).isdigit():raise ValueError("proof_identity")
+            valid_proofs.append(p)
+        except (TypeError,KeyError,ValueError,AttributeError):
+            rejected.append({"reason":"invalid_first_start_proof_identity"})
+    for p in sorted(valid_proofs,key=lambda v:(v["race"],int(v["horse"]),digest(v))):
         try:
             n=p["race"];h=str(p["horse"]);row=rows[n];base=raw_coverage["races"][str(n)]
             if not isinstance(n,int) or base["state"]!="ROSTER_VERIFIED" or h not in base["horses"]:raise ValueError("roster")
