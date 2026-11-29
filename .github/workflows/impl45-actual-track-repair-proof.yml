@@ -64,4 +64,5 @@ jobs:
         if: always()
         env:
           RESULT: ${{ job.status }}
-        run: gh api "repos/$GITHUB_REPOSITORY/issues/141/comments" -f body="E45 actual structured track repair proof $KYOTO_TARGET_DAY: $RESULT. Candidate 9b8b9171d485c81189ef1900ad41d973e861d5b4. Run https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID . No new JRA HTTP or production changes."
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/issues/141/comments" -f body="E45 actual structured track repair proof $KYOTO_TARGET_DAY: $RESULT. Candidate 9b8b9171d485c81189ef1900ad41d973e861d5b4. Run https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID . No new JRA HTTP or production changes."
