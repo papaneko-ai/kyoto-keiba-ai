@@ -26,7 +26,8 @@ def observed_market_links(root, *, race_spec, verified_start_utc):
                 raise ValueError("receipt_identity_mismatch")
             if receipt.get("state") in ("REJECT_FINAL_ODDS","CUTOFF_PASSED_NO_HTTP","OFFICIAL_NOT_PUBLISHED"):
                 raise ValueError("unsafe_sale_state")
-            steps={x["step"]:x for x in receipt["request_receipts"]}
+            from diagnostics.kyoto_g06_item_level_recovery import index_request_steps
+            steps,conflicts,invalid=index_request_steps(receipt)
             nav_steps=sorted((k for k in steps if k.startswith("odds_navigation_")),
                 key=lambda k:int(k.rsplit("_",1)[-1]))
             chosen=nav_steps[-1] if nav_steps else "odds_menu"
@@ -55,7 +56,8 @@ def observed_market_links(root, *, race_spec, verified_start_utc):
                 "menu_sha256":step["sha256"],
                 "markets":{m:{"cname_sha256":v["cname_sha256"],
                               "official_post_url":v["official_post_url"]}
-                           for m,v in links["markets"].items()}}
+                           for m,v in links["markets"].items()},
+                "conflicting_request_steps":conflicts,"invalid_request_steps":invalid}
         except (KeyError,IndexError,ValueError,TypeError,AttributeError,OSError,MarketNavigationError) as exc:
             result[channel]={"observed":False,"reason":str(exc)[:160]}
     return result
