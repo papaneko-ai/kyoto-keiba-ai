@@ -231,6 +231,20 @@ POSTRACE_INDEPENDENT_READER_RECEIPT={
     "verification_scope":"Exact combined offline reader preflight; earlier result/refund/runtime source and tests unchanged; prior authenticated refund proof reused for unchanged reader; no live completeness assertion",
 }
 
+# Auxiliary-only delta: release an unnecessary profile reserve only when both
+# prior profile and history are bound to authenticated prestart originals.
+# Do not change PC/SP, result handoff, or independent reader pins.
+AUXILIARY_MARKET_BUDGET_RECEIPT={
+    "day":"20261129",
+    "source":"109625542d7ea22887fa65d41fbbff3c22838a76",
+    "parent_source":"bf0504b524291915627ab0998218ce2f5a9e2188",
+    "preflight_run":46223805727,
+    "preflight_job":141224203532,
+    "artifact_id":15294718700,
+    "artifact_sha256":"bd51b49907e601554fe6d3285dbb611ac4ff7a169e8f79a6c73ba374068f778c",
+    "verification_scope":"Exact offline profile/history proof reservation positive and negative cases; no source success or risk closure",
+}
+
 def choose_deployed(day,baseline,override,verified,*,repo):
     selected,reason=choose(day,baseline,override,verified)
     receipt=DEPLOYED_RECEIPT

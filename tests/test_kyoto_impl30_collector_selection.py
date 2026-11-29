@@ -1,5 +1,5 @@
 import io,json,unittest
-from diagnostics.kyoto_impl30_collector_selection import choose,verify_preflight,PREFLIGHT,choose_deployed,DEPLOYED_RECEIPT
+from diagnostics.kyoto_impl30_collector_selection import choose,verify_preflight,PREFLIGHT,choose_deployed,DEPLOYED_RECEIPT,AUXILIARY_MARKET_BUDGET_RECEIPT
 A="a"*40;B="b"*40;REPO="papaneko-ai/kyoto-keiba-ai"
 class TestSelection(unittest.TestCase):
     def test_saturday_ignores_override(self):
@@ -97,9 +97,17 @@ class TestSelection(unittest.TestCase):
         self.assertEqual(DEPLOYED_RECEIPT["preflight_run"],46219048367)
         self.assertEqual(DEPLOYED_RECEIPT["reused_original_replay_run"],46215972379)
         root=Path(__file__).resolve().parents[1]/".github/workflows"
+        aux=AUXILIARY_MARKET_BUDGET_RECEIPT
+        self.assertEqual(aux["parent_source"],DEPLOYED_RECEIPT["override"])
+        self.assertEqual(aux["source"],"109625542d7ea22887fa65d41fbbff3c22838a76")
+        self.assertEqual(aux["preflight_run"],46223805727)
+        self.assertEqual(aux["artifact_id"],15294718700)
         for name in ("auxiliary-refresh","result-handoff"):
             content=(root/("kyoto-20261128-29-"+name+".yml")).read_text()
-            self.assertIn(DEPLOYED_RECEIPT["override"],content)
+            expected=aux["source"] if name=="auxiliary-refresh" else DEPLOYED_RECEIPT["override"]
+            unexpected=DEPLOYED_RECEIPT["override"] if name=="auxiliary-refresh" else aux["source"]
+            self.assertIn(expected,content)
+            self.assertNotIn(unexpected,content)
             self.assertNotIn(IMPL43_POSITIVE_DEPLOYED_RECEIPT["override"],content)
             self.assertNotIn(IMPL43_NO_CASCADE_DEPLOYED_RECEIPT["override"],content)
             self.assertNotIn(IMPL43_FIELD_INDEPENDENCE_DEPLOYED_RECEIPT["override"],content)
