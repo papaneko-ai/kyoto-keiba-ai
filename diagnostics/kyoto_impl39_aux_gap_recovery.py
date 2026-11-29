@@ -352,9 +352,15 @@ def repair(root,*,day,prior,transport,clock):
             finally:
                 if stage.is_dir():
                     try:bundle_g06(stage,root/"g06_source_bundle.tar.gz")
-                    except BundleError as exc:
-                        if str(exc)!="batch_receipt_missing":raise
-                        bundle_interrupted_g06(stage,root/"g06_source_bundle.tar.gz")
+                    except (BundleError,OSError,ValueError,TypeError,KeyError) as exc:
+                        # A market packing fault must not prevent profile acquisition.
+                        # Never remove the unsealed source or label it certified.
+                        out["market_bundle_error_class"]=type(exc).__name__
+                        out["market_bundle_error"]=str(exc)[:120]
+                        if isinstance(exc,BundleError) and str(exc)=="batch_receipt_missing":
+                            try:bundle_interrupted_g06(stage,root/"g06_source_bundle.tar.gz")
+                            except (BundleError,OSError,ValueError,TypeError,KeyError) as fallback:
+                                out["market_bundle_recovery_error_class"]=type(fallback).__name__
         if current["races"] and not transport.state["refused"]:
             out["profiles_attempted"]=True
             summary=capture(root=root,day=day,fetch=transport.profile,clock=clock,allowed=True,
