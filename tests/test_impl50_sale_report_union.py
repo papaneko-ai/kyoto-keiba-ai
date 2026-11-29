@@ -45,6 +45,7 @@ class TestUnion(unittest.TestCase):
         self.assertEqual(r["races"]["8"]["bracket_quinella"]["state"],"NOT_ESTABLISHED")
         coverage={"day":DAY,"races":{},"totals":{"official_result":0,"official_payout":0}}
         a=attach(coverage,{},r);self.assertEqual(a["not_offered_races"],[9])
+        self.assertEqual(a["races"]["9"]["bracket_quinella"]["proofs"][0]["archive_sha256"],r["sources"][0]["archive_sha256"])
         self.assertFalse(a["denominator_changed"]);self.assertFalse(a["prestart_odds_credit"])
         self.assertEqual(coverage["totals"],{"official_result":0,"official_payout":0})
         conflict=attach(coverage,{"final_markets":{"9":{"bracket_quinella":{"some":"data"}}}},r)
