@@ -1,0 +1,76 @@
+name: Impl43 replay saved official historical PDF without source HTTP
+on:
+  push:
+    branches: ['proof/impl43-official-sale-pdf-xml-replay']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ARCHIVE_KEY: ${{ secrets.KYOTO_JRA_ARCHIVE_AES256_HEX }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11.18'
+      - run: python -m pip install --no-deps beautifulsoup4==4.15.0 soupsieve==4.1.3 typing-extensions==4.16.0 cryptography==46.0.7 cffi==2.1.1 pycparser==3.12
+      - name: Prepare exact PDF extraction runtime
+        run: |
+          if ! command -v pdftotext; then
+            sudo timeout 75s apt-get update -qq
+            sudo timeout 75s apt-get install -y --no-install-recommends poppler-utils
+          fi
+          pdftotext -v
+      - name: Reuse exact encrypted original from previous run
+        run: |
+          python - <<'PY'
+          import os,io,json,zipfile,subprocess,hashlib
+          from pathlib import Path
+          from unittest.mock import patch
+          from diagnostics.kyoto_official_market_sale_report import reopen,parse_pdf,sha,canon,pdf_xml,panels
+          repo='papaneko-ai/kyoto-keiba-ai';aid=15295506032;rid=46224511214;day='20260104'
+          expected='sha256:f04c38d4df45cefd1f864ef42bd4a15bc49315545c51157edbbfe90e8293ec39'
+          m=json.loads(subprocess.check_output(['gh','api',f'repos/{repo}/actions/artifacts/{aid}'],timeout=20))
+          assert m['id']==aid and m['workflow_run']['id']==rid and m['expired'] is False and m['digest']==expected
+          raw=subprocess.check_output(['gh','api',f'repos/{repo}/actions/artifacts/{aid}/zip'],timeout=25)
+          assert len(raw)==m['size_in_bytes'] and 'sha256:'+hashlib.sha256(raw).hexdigest()==expected
+          with zipfile.ZipFile(io.BytesIO(raw)) as z:
+              files=[i for i in z.infolist() if not i.is_dir()]
+              assert len(files)==2 and {Path(i.filename).name for i in files}=={'manifest.json','originals.aesgcm'}
+              dest=Path('sealed-sample');dest.mkdir()
+              for i in files:
+                  assert 0<i.file_size<25000000
+                  (dest/Path(i.filename).name).write_bytes(z.read(i))
+          originals,meta=reopen('sealed-sample',os.environ['ARCHIVE_KEY'],rid,day)
+          assert meta['state']=='HISTORICAL_LAYOUT_PROOF_ONLY'
+          def denied(*a,**kw):raise AssertionError('source_network_forbidden')
+          with patch('socket.socket.connect',side_effect=denied),patch('socket.create_connection',side_effect=denied):
+              pdf=originals['report.pdf'];result=parse_pdf(pdf,day,1,1)
+              assert result==parse_pdf(pdf,day,1,1)
+              if len(result["identified_races"])!=12 or result["races"]["6"]["state"]!="NOT_OFFERED_EXPLICIT_BOTH_SECTIONS":
+                  # Public report structure only; retain all original bytes encrypted.
+                  for page,side,rows in panels(pdf_xml(pdf)):
+                      if page not in (1,3):continue
+                      relevant=[x for x in rows if any(k in x["text"] for k in ("競走","売得金","払戻金","給付金","枠連","発売なし"))]
+                      print("PANEL_STRUCTURE",page,side,json.dumps(relevant[:16],ensure_ascii=True))
+          summary={'sample_only':True,'source_run_id':rid,'source_artifact_id':aid,'source_artifact_digest':expected,'day':day,'sha256':sha(pdf),'bytes':len(pdf),'source_http_attempts':0,**result,'denominator_changed':False,'prestart_odds_credit':False}
+          Path('sample-proof.json').write_bytes(canon(summary)+b'\n')
+          print('E43_HISTORICAL_PDF_LAYOUT_REPLAY',json.dumps(summary,sort_keys=True))
+          assert result['races']['6']['state']=='NOT_OFFERED_EXPLICIT_BOTH_SECTIONS'
+          assert result['races']['5']['state']=='OFFERED_POSITIVE_TURNOVER'
+          assert result['races']['7']['state']=='OFFERED_POSITIVE_TURNOVER'
+          assert len(result['identified_races'])==12
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: official-historical-layout-replay
+          path: sample-proof.json
+          if-no-files-found: warn
+          retention-days: 90
