@@ -7,6 +7,7 @@ Missing or inconsistent evidence preserves baseline; no acquisition veto.
 """
 import argparse,hashlib,hmac,json,os,re,subprocess,tempfile,time
 from pathlib import Path
+from diagnostics.kyoto_acquisition_context import valid_meeting_day
 from diagnostics.kyoto_impl25_c12_all_runs_handoff import run_name_matches
 
 SOURCE_DAY="20261128"
@@ -107,6 +108,12 @@ def _key(key):
         raise ValueError("bad_archive_key")
     return hmac.digest(bytes.fromhex(key),b"kyoto-nextday-policy-v1","sha256")
 
+def policy_days(report):
+    source=report.get("day");target=report.get("next_day")
+    if not valid_meeting_day(source) or not valid_meeting_day(target) or source>=target:
+        raise ValueError("invalid_policy_meeting_context")
+    return source,target
+
 def derive(report):
     """Only a complete Saturday run index plus original-bound coverage can adapt.
 
@@ -114,8 +121,11 @@ def derive(report):
     longer fallback window. All configurations preserve the PC 17-min archive
     boundary and never change the start-time, identity or request-rate gates.
     """
-    if report.get("day")!=SOURCE_DAY or report.get("next_day")!=TARGET_DAY:
-        raise ValueError("wrong_source_day")
+    source_day,target_day=policy_days(report)
+    source_iso=source_day[:4]+"-"+source_day[4:6]+"-"+source_day[6:]
+    # Keep old signed report bytes/reasons reproducible. Other meetings use
+    # the same algorithm; their dates are report data, not capability gates.
+    label="SATURDAY" if (source_day,target_day)==(SOURCE_DAY,TARGET_DAY) else "PREVIOUS_MEETING"
     # A confirmed execution failure is evidence for a bounded recovery
     # strategy even when no original was acquired. It is NOT source coverage.
     # Nov21's P0 incident had precisely this shape.
@@ -126,7 +136,7 @@ def derive(report):
         run=item.get("run",{}) if isinstance(item,dict) else {}
         rid=run.get("id")
         if (type(rid) is not int or rid<=0 or rid in seen or
-            run.get("event")!="schedule" or run.get("created_at","")[:10]!="2026-11-28" or
+            run.get("event")!="schedule" or run.get("created_at","")[:10]!=source_iso or
             run.get("status")!="completed" or item.get("state")!="ALL_LANES_CLASSIFIED"):
             continue
         seen.add(rid)
@@ -144,12 +154,12 @@ def derive(report):
         if (type(rid) is int and rid>0 and rid not in seen and lane in ("PC","SP")
             and stage in {"PRE_HTTP_GUARD","PC_CAPTURE","SP_CAPTURE","OFFLINE_REGRESSION","ENCRYPTION_OR_STOP","ARTIFACT"}
             and row.get("event")=="workflow_dispatch" and row.get("head_branch")=="main"
-            and row.get("created_at","")[:10]=="2026-11-28"):
+            and row.get("created_at","")[:10]==source_iso):
             f={"run_id":rid,"lane":lane,"stage":stage}
             if f not in known_failures:known_failures.append(f)
     def incomplete(reason):
         if known_failures:
-            return {"mode":"MARKET_OR_ROSTER_RECOVERY","reason":"SATURDAY_EXECUTION_FAILURE_WITH_INCOMPLETE_SOURCE_EVIDENCE",
+            return {"mode":"MARKET_OR_ROSTER_RECOVERY","reason":label+"_EXECUTION_FAILURE_WITH_INCOMPLETE_SOURCE_EVIDENCE",
                     "known_failures":sorted(known_failures,key=lambda r:(r["run_id"],r["lane"])),
                     "source_coverage_proved":False}
         return {"mode":"BASELINE","reason":reason}
@@ -164,7 +174,7 @@ def derive(report):
     if ((report.get("all_run_metadata_screened") is not True and not manual_verified) or
         report.get("github_run_listing_complete") is not True or
         c.get("schema")!="kyoto_impl30_day_source_coverage.v1" or
-        c.get("day")!=SOURCE_DAY or c.get("race_denominator")!=12 or
+        c.get("day")!=source_day or c.get("race_denominator")!=12 or
         type(c.get("authenticated_pc_slots")) is not int or c["authenticated_pc_slots"]<1):
         return incomplete("SOURCE_INDEX_INCOMPLETE")
     races=c.get("races",{})
@@ -185,9 +195,9 @@ def derive(report):
     if any(type(t.get(k)) is not int or t[k]!=v for k,v in observed.items()):
         return incomplete("COVERAGE_COUNTS_DISAGREE")
     if roster<12 or paired<12:
-        mode="MARKET_OR_ROSTER_RECOVERY";reason="SATURDAY_MARKET_OR_ROSTER_GAP"
+        mode="MARKET_OR_ROSTER_RECOVERY";reason=label+"_MARKET_OR_ROSTER_GAP"
     elif horses and (profiles<horses or history<horses):
-        mode="PROFILE_RECOVERY";reason="SATURDAY_PROFILE_OR_HISTORY_GAP"
+        mode="PROFILE_RECOVERY";reason=label+"_PROFILE_OR_HISTORY_GAP"
     else:
         mode="BASELINE";reason="NO_SUPPORTED_ADAPTATION_NEEDED"
     return {"mode":mode,"reason":reason,"counts":observed}
@@ -195,8 +205,9 @@ def derive(report):
 def make(report,*,repo,run_id,collector_sha,key):
     if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+",repo) or not str(run_id).isdigit() or not re.fullmatch(r"[a-f0-9]{40}",collector_sha):
         raise ValueError("invalid_policy_identity")
+    source_day,target_day=policy_days(report)
     decision=derive(report)
-    body={"schema":SCHEMA,"repo":repo,"source_day":SOURCE_DAY,"target_day":TARGET_DAY,
+    body={"schema":SCHEMA,"repo":repo,"source_day":source_day,"target_day":target_day,
           "source_run_id":str(run_id),"collector_sha":collector_sha,
           "source_report_sha256":digest(report),"decision":decision}
     return {"body":body,"hmac_sha256":hmac.new(_key(key),canonical(body),hashlib.sha256).hexdigest()}
@@ -209,6 +220,67 @@ def accept(doc,report,*,repo,run_id,collector_sha,key):
     if doc!=expected:raise ValueError("policy_context_or_recomputation_mismatch")
     return body["decision"]["mode"]
 
+def recover_signed_history(day,*,repo,collector_sha,key,api,download,deadline,monotonic=time.monotonic):
+    """Read existing signed handoffs, including gaps between meeting days.
+
+    Dates in artifact names are discovery hints, never authentication.
+    Exact source/target, report bytes, HMAC, run identity and a trusted
+    producer revision are rechecked before applying a known bounded mode.
+    Incomplete artifact listing or one bad candidate cannot cancel capture.
+    """
+    candidates={};seen=set();page=1
+    while monotonic()<deadline:
+        try:
+            index=api(f"repos/{repo}/actions/artifacts?per_page=100&page={page}")
+            rows=index["artifacts"]
+            if not isinstance(rows,list):break
+        except Exception:break
+        for a in rows:
+            if not isinstance(a,dict) or a.get("expired") is not False:continue
+            m=re.fullmatch(r"kyoto-handoff-([1-9][0-9]*)-([0-9]{8})",str(a.get("name","")))
+            if not m:continue
+            rid,source=int(m[1]),m[2]
+            if not valid_meeting_day(source) or source>=day:continue
+            wid=a.get("workflow_run")
+            if not isinstance(wid,dict) or wid.get("id")!=rid:continue
+            k=(source,rid)
+            if k in candidates and candidates[k]!=a.get("id"):seen.add(k)
+            candidates[k]=a.get("id")
+        if len(rows)<100 or page*100>=index.get("total_count",page*100):break
+        # Bounded by the shared actual wall-clock deadline, not a day whitelist.
+        page+=1
+    for source,rid in sorted(candidates,reverse=True):
+        if monotonic()>=deadline:break
+        if (source,rid) in seen:continue
+        try:
+            run=api(f"repos/{repo}/actions/runs/{rid}")
+            if (run.get("id")!=rid or run.get("head_repository",{}).get("full_name")!=repo
+                or run.get("head_branch")!="main" or run.get("status")!="completed"
+                or run.get("event") not in ("schedule","workflow_dispatch")
+                or not str(run.get("path","")).split("@",1)[0].startswith(".github/workflows/")):continue
+            # Actions success is not the source success criterion. A completed
+            # failed run can still have a genuinely authenticated handoff.
+            name=f"kyoto-handoff-{rid}-{source}"
+            with tempfile.TemporaryDirectory(prefix="kyoto_meeting_policy_") as tmp:
+                download(rid,name,tmp)
+                def read(n):
+                    p=Path(tmp)/n
+                    if p.is_symlink() or not p.is_file() or not 0<p.stat().st_size<=5_000_000:
+                        raise ValueError("invalid_policy_artifact_file")
+                    return json.loads(p.read_text(encoding="utf8"))
+                report=read("report.json");doc=read("nextday_policy.json")
+                if policy_days(report)!=(source,day):continue
+                signer=doc.get("body",{}).get("collector_sha")
+                if not isinstance(signer,str) or not re.fullmatch(r"[a-f0-9]{40}",signer):continue
+                # The signer is the currently trusted collector or the exact
+                # authenticated main workflow revision, never a fetched code
+                # instruction. The old pinned pair is handled by legacy replay.
+                if signer not in (collector_sha,run.get("head_sha")):continue
+                mode=accept(doc,report,repo=repo,run_id=rid,collector_sha=signer,key=key)
+                return mode,"AUTHENTICATED_MEETING_HANDOFF_"+str(rid)
+        except Exception:continue
+    return "BASELINE","NO_AUTHENTICATED_TARGET_HANDOFF"
+
 def recover(day,*,repo,collector_sha,key,monotonic=time.monotonic):
     """Both read-only paths share the original 18 second deadline.
 
@@ -216,7 +288,7 @@ def recover(day,*,repo,collector_sha,key,monotonic=time.monotonic):
     path starts concurrently, so a primary timeout cannot consume its window.
     """
     from concurrent.futures import ThreadPoolExecutor
-    if day!=TARGET_DAY:return "BASELINE","NOT_TARGET_SUNDAY"
+    if not valid_meeting_day(day):return "BASELINE","INVALID_TARGET_MEETING"
     end=monotonic()+18
     def timeout(cap):
         left=end-monotonic()
@@ -230,6 +302,14 @@ def recover(day,*,repo,collector_sha,key,monotonic=time.monotonic):
     except Exception as exc:return "BASELINE","FALLBACK_"+type(exc).__name__
     def api(endpoint):
         return json.loads(subprocess.check_output(["gh","api",endpoint],text=True,stderr=subprocess.DEVNULL,timeout=timeout(5)))
+    if day!=TARGET_DAY:
+        # Historical Nov28/29 fixed workflow is a compatibility reader, not
+        # the only meeting on which adaptation can run.
+        def download(rid,name,tmp):
+            subprocess.run(["gh","run","download",str(rid),"--repo",repo,"--name",name,"--dir",tmp],
+                stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=True,timeout=timeout(10))
+        return recover_signed_history(day,repo=repo,collector_sha=collector_sha,key=key,
+            api=api,download=download,deadline=end,monotonic=monotonic)
     def primary():
         index=api(f"repos/{repo}/actions/workflows/{WORKFLOW}/runs?created=2026-11-28&per_page=100")
         runs=index["workflow_runs"]

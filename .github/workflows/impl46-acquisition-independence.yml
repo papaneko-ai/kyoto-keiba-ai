@@ -29,5 +29,5 @@ jobs:
       - name: Verify changed paths and no new source requests
         run: |
           python -m compileall -q diagnostics
-          # Market tests completed on 830ec6a; only changed result recovery now.
-          python -m unittest -v tests.test_kyoto_impl30_postrace_runtime tests.test_kyoto_impl30_postrace_day tests.test_kyoto_impl30_postrace_replay
+          # Prior exact source tests are retained; run changed adaptation paths.
+          python -m unittest -v tests.test_kyoto_impl30_nextday_adaptation

@@ -116,7 +116,8 @@ class NextDay(unittest.TestCase):
         import inspect
         from diagnostics.kyoto_weekend_capture import capture
         src=inspect.getsource(capture)
-        self.assertIn('if live and day=="20261129":',src)
+        self.assertIn('if live:',src)
+        self.assertNotIn('if live and day=="20261129":',src)
         self.assertIn("market_seconds,sp_seconds=budgets(policy)",src)
         self.assertIn("g06_sealing_reserve_deadline=pc_capture_start_monotonic+market_seconds",src)
         self.assertIn("deadline=time.monotonic()+sp_seconds",src)
@@ -141,5 +142,56 @@ class NextDay(unittest.TestCase):
                 capture(TARGET_DAY,"SP",str(Path(temp)/"source"),live=True,opener=object())
                 live_capture.assert_called_once()
                 self.assertEqual(live_capture.call_args.kwargs["deadline_monotonic"],1000+want)
+
+class MeetingIndependentAdaptation(unittest.TestCase):
+    @staticmethod
+    def report(source,target,**kw):
+        r=saturday(**kw);r["day"]=source;r["next_day"]=target
+        r["day_source_coverage"]["day"]=source
+        return r
+
+    def test_sign_and_recompute_any_ordered_meeting_context(self):
+        for source,target in (("20261129","20270104"),("20270104","20270105"),("20270105","20270214")):
+            for kw,want in (({"paired":1},"MARKET_OR_ROSTER_RECOVERY"),({"profiles":3},"PROFILE_RECOVERY"),({},"BASELINE")):
+                r=self.report(source,target,**kw);doc=sign(r)
+                self.assertEqual(doc["body"]["source_day"],source)
+                self.assertEqual(doc["body"]["target_day"],target)
+                self.assertEqual(accept(doc,r,repo=REPO,run_id=101,collector_sha=SHA,key=KEY),want)
+                self.assertEqual(sign(copy.deepcopy(r)),doc)
+                changed=copy.deepcopy(r);changed["next_day"]="20271231"
+                with self.assertRaises(ValueError):accept(doc,changed,repo=REPO,run_id=101,collector_sha=SHA,key=KEY)
+        for source,target in (("20270230","20270301"),("20270104","20270104"),("20270105","20270104")):
+            with self.assertRaises(ValueError):sign(self.report(source,target))
+
+    def test_generic_runtime_recovers_verified_policy_across_calendar_gap(self):
+        target="20270104";source="20261129";report=self.report(source,target,paired=2)
+        doc=sign(report)
+        def api(args,**kw):
+            ep=args[-1]
+            if "/actions/artifacts?" in ep:
+                return json.dumps({"total_count":3,"artifacts":[
+                    {"id":1,"name":"kyoto-handoff-104-20261230","expired":False,"workflow_run":{"id":104}},
+                    {"id":2,"name":"kyoto-handoff-103-20261220","expired":False,"workflow_run":{"id":103}},
+                    {"id":3,"name":"kyoto-handoff-101-"+source,"expired":False,"workflow_run":{"id":101}}]})
+            rid=int(ep.rsplit("/",1)[1])
+            return json.dumps({"id":rid,"head_repository":{"full_name":REPO if rid!=104 else "unrelated/repo"},
+                "head_branch":"main","status":"completed","conclusion":"failure" if rid==101 else "success",
+                "event":"workflow_dispatch","head_sha":SHA,"path":".github/workflows/meeting-handoff.yml"})
+        downloaded=[]
+        def download(args,**kw):
+            rid=int(args[3]);downloaded.append(rid)
+            if rid==103:raise OSError("missing optional artifact")
+            root=Path(args[-1]);(root/"report.json").write_text(json.dumps(report));(root/"nextday_policy.json").write_text(json.dumps(doc))
+        with patch("diagnostics.kyoto_impl30_nextday_adaptation.subprocess.check_output",side_effect=api),patch("diagnostics.kyoto_impl30_nextday_adaptation.subprocess.run",side_effect=download):
+            self.assertEqual(recover(target,repo=REPO,collector_sha=SHA,key=KEY),("MARKET_OR_ROSTER_RECOVERY","AUTHENTICATED_MEETING_HANDOFF_101"))
+            self.assertEqual(downloaded,[103,101])
+            # A signed report for a different target must not be applied.
+            self.assertEqual(recover("20270105",repo=REPO,collector_sha=SHA,key=KEY)[0],"BASELINE")
+            doc["body"]["decision"]["mode"]="PROFILE_RECOVERY"
+            self.assertEqual(recover(target,repo=REPO,collector_sha=SHA,key=KEY)[0],"BASELINE")
+
+    def test_unavailable_history_does_not_block_new_meeting(self):
+        with patch("diagnostics.kyoto_impl30_nextday_adaptation.subprocess.check_output",side_effect=OSError):
+            self.assertEqual(recover("20270105",repo=REPO,collector_sha=SHA,key=KEY),("BASELINE","NO_AUTHENTICATED_TARGET_HANDOFF"))
 
 if __name__=="__main__":unittest.main()
