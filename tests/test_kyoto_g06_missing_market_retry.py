@@ -80,8 +80,20 @@ class RecoveryHttpTests(unittest.TestCase):
             with self.assertRaisesRegex(SourceChainError,"cutoff"):
                 recover_one(root=td,channel="PC",market="bracket_quinella",race_spec=SPEC,
                   active_runners=RUNNERS,verified_start_utc=START,
-                  opener=object(),now_utc="2026-11-07T06:40:00Z")
+                  opener=object(),now_utc=START)
             self.assertEqual(self.calls,[])
+    def test_source_retry_inside_prediction_freeze_retains_original(self):
+        with tempfile.TemporaryDirectory() as td:
+            setup(td,"PC",["quinella"])
+            def late(*a,**kw):
+                return {**self.response(*a,**kw),"captured_at_utc":"2026-11-07T06:40:00Z"}
+            with patch("diagnostics.kyoto_g06_missing_market_retry.http_fetch",side_effect=late):
+                result=recover_one(root=td,channel="PC",market="bracket_quinella",race_spec=SPEC,
+                    active_runners=RUNNERS,verified_start_utc=START,opener=object(),now_utc="2026-11-07T06:40:00Z")
+            self.assertEqual(result["state"],"MARKET_RAW_CAPTURED_REQUIRES_INDEPENDENT_GATE")
+            self.assertEqual(len(self.calls),1)
+            self.assertFalse(result["prediction_ready"])
+            self.assertTrue(recover_saved_markets(td,race_spec=SPEC,active_runners=RUNNERS,verified_start_utc=START)["both_markets_verified"])
     def test_missing_live_authorization_without_injected_client_zero_http(self):
         with tempfile.TemporaryDirectory() as td:
             setup(td,"PC",["quinella"])
