@@ -20,7 +20,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: '725d93643cbf394df82e1bf5b44c9c8da42f29d8'
+          ref: 'ce6a2ef7eb15b7f39451a55cf8d193ed79525f7c'
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
@@ -29,7 +29,7 @@ jobs:
       - name: Verify final-only route, transport isolation and cancellation fixtures
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = '725d93643cbf394df82e1bf5b44c9c8da42f29d8'
+          test "$(git rev-parse HEAD)" = 'ce6a2ef7eb15b7f39451a55cf8d193ed79525f7c'
           python -m unittest -v tests.test_kyoto_final_odds_route
       - name: Independently reopen actual result source and discover observed route only
         run: |
@@ -72,7 +72,7 @@ jobs:
                   report['races'][str(race)]=row
           report['observed_routes']=sum(x['state']=='OBSERVED_ROUTE' for x in report['races'].values())
           report['direct_routes']=sum(x.get('direct_race_action') is True for x in report['races'].values())
-          report['source_revision']='725d93643cbf394df82e1bf5b44c9c8da42f29d8'
+          report['source_revision']='ce6a2ef7eb15b7f39451a55cf8d193ed79525f7c'
           Path('final-route-proof.json').write_text(json.dumps(report,sort_keys=True))
           print('FINAL_ODDS_ROUTE_PROOF',json.dumps(report,sort_keys=True))
           PY
