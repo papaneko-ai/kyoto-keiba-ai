@@ -1,7 +1,7 @@
 """One-shot bounded JRA official odds retrieval, no guessed CNAME, no retries.
 
 Experimental diagnostic only. Intentionally cannot auto-run before publication,
-after the independently confirmed freeze cutoff, or against unofficial hosts.
+at or after the independently confirmed race start, or against unofficial hosts.
 Every HTTP response has a separate timestamp, byte count, and SHA-256.
 """
 from __future__ import annotations
@@ -422,6 +422,9 @@ def capture(out,*,channel,verified_start_utc,active_runners,now_utc=None,opener=
     result={"schema_version":"jra_one_shot_market_capture.v1","race_id":spec.race_id,
         "channel":channel,"started_at_utc":now.isoformat(),
         "verified_start_utc":start.isoformat(),"state":"STARTED",
+        "source_acquisition_cutoff_utc":start.isoformat(),
+        "prediction_snapshot_cutoff_utc":(start-timedelta(minutes=10)).isoformat(),
+        "prediction_snapshot_time_certified":False,
         "request_receipts":[],"pre_race_prices_accepted":False,
         "prediction_ready":False,"training_ready":False}
     if channel not in ("PC","SP"):raise SourceChainError("invalid_channel")
@@ -429,7 +432,7 @@ def capture(out,*,channel,verified_start_utc,active_runners,now_utc=None,opener=
         result["state"]="WAIT_FOR_OFFICIAL_SALES"
         persist_receipt_once(folder,"receipt.json",result)
         return result
-    if now>=start-timedelta(minutes=10):
+    if now>=start:
         result["state"]="CUTOFF_PASSED_NO_HTTP"
         persist_receipt_once(folder,"receipt.json",result)
         return result
@@ -467,7 +470,7 @@ def capture(out,*,channel,verified_start_utc,active_runners,now_utc=None,opener=
                 "message":"JRA公式出馬表リンク切れを検知。公式リンクを検証付きで再探索しています。"}
             from diagnostics.jra_official_link_repair import repair_pc_racecard
             def verified_fetch(url):
-                if datetime.now(timezone.utc)>=start-timedelta(minutes=10):
+                if datetime.now(timezone.utc)>=start:
                     raise SourceChainError("cutoff_reached_during_link_repair")
                 return http_fetch(opener,"PC",url,pacer=pacer)
             def retain_repair(name,page):
@@ -550,7 +553,7 @@ def capture(out,*,channel,verified_start_utc,active_runners,now_utc=None,opener=
                 if next_token in seen_tokens:
                     raise SourceChainError("market_navigation_cycle")
                 seen_tokens.add(next_token)
-                if datetime.now(timezone.utc)>=start-timedelta(minutes=10):
+                if datetime.now(timezone.utc)>=start:
                     raise SourceChainError("cutoff_reached_during_navigation")
                 menu=http_fetch(opener,channel,menu_url,cname=next_token,referer=menu_url,pacer=pacer)
                 persist_original_once(folder,f"official_odds_navigation_{navigation_step+1}.html",menu["raw"],menu)
@@ -571,7 +574,7 @@ def capture(out,*,channel,verified_start_utc,active_runners,now_utc=None,opener=
             record=markets["markets"][market]
             link=record["cname"]
             url=record["official_post_url"]
-            if datetime.now(timezone.utc)>=start-timedelta(minutes=10):
+            if datetime.now(timezone.utc)>=start:
                 raise SourceChainError("cutoff_reached_during_acquisition")
             try:
                 page=http_fetch(opener,channel,url,cname=link,referer=menu_url,pacer=pacer)
