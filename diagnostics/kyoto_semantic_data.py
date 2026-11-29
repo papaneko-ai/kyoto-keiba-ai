@@ -140,7 +140,7 @@ def apply_first_starts(coverage,proofs,day,allowed,raw_coverage,conflicts=()):
     valid_proofs=[]
     for p in proofs:
         try:
-            if type(p["race"]) is not int or not str(p["horse"]).isdigit():raise ValueError("proof_identity")
+            if type(p["race"]) is not int or not str(p["horse"]).isascii() or not str(p["horse"]).isdigit():raise ValueError("proof_identity")
             valid_proofs.append(p)
         except (TypeError,KeyError,ValueError,AttributeError):
             rejected.append({"reason":"invalid_first_start_proof_identity"})
