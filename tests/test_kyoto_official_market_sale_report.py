@@ -82,3 +82,13 @@ class SaleReportTests(unittest.TestCase):
             f=out/"originals.aesgcm";f.write_bytes(f.read_bytes()+b"x")
             with self.assertRaises(ValueError):reopen(out,key,1,DAY)
 if __name__=="__main__":unittest.main()
+
+
+class OfficialMeetingCalendarBoundary(unittest.TestCase):
+    def test_no_scheduled_kyoto_report_for_december_5_6(self):
+        from pathlib import Path
+        wf=(Path(__file__).resolve().parents[1]/".github/workflows/kyoto-official-market-sale-report.yml").read_text()
+        self.assertIn("15 1,5 30 11 *",wf)
+        self.assertNotIn("15 1,5 6,7 12 *",wf)
+        self.assertIn('case "$DAY" in 20261129)',wf)
+        self.assertNotIn("20261129|20261205|20261206",wf)

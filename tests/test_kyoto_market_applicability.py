@@ -40,6 +40,15 @@ class MarketApplicabilityTests(unittest.TestCase):
         for row in ({"markets":{"bracket_quinella":{"state":"SOURCE_VERIFIED"}}},{"postrace":{"state":"DUAL_PAGE_OFFICIAL_PUBLISHED_PAYOUT"}}):
             got,ledger=apply(c,{"races":{"9":row}},p,DAY)
             self.assertEqual(ledger["conflict_races"],[9]);self.assertEqual(got["counts"],c["counts"])
+    def test_independent_positive_bracket_payout_vetoes_false_non_sale(self):
+        c,raw,p=fixture()
+        items={"schema":"kyoto_postrace_item_chains.v1","day":DAY,"races":{"9":{"bracket_quinella_payout":{"observations":[{"state":"OFFICIAL_PUBLISHED","value":{"payout_per_100":{"1-2":300}}}]}}}}
+        got,ledger=apply(c,raw,p,DAY,postrace_items=items)
+        self.assertEqual(got["counts"],c["counts"])
+        self.assertEqual(ledger["conflict_races"],[9])
+        self.assertFalse(ledger["denominator_changed"])
+        items["day"]="20261128"
+        self.assertEqual(apply(c,raw,p,DAY,postrace_items=items)[1]["non_sale_races"],[9])
     def test_not_due_does_not_query(self):
         def denied(*a,**kw):raise AssertionError("unexpected_network")
         result=replay_reports(DAY,datetime(2026,11,29,5,tzinfo=timezone.utc),"unused",get=denied,download=denied)

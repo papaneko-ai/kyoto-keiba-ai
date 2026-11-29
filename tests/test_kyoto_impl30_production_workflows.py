@@ -170,7 +170,11 @@ class ProductionWorkflowContract(unittest.TestCase):
         rec=AUXILIARY_MARKET_BUDGET_RECEIPT
         self.assertEqual(rec["parent_source"],self.jobs["select-collector"]["env"]["SUNDAY_OVERRIDE_SHA"])
         self.assertEqual(rec["source"],"109625542d7ea22887fa65d41fbbff3c22838a76")
-        expected_aux_pin="${{ inputs.race_day == '20261129' && '"+rec["source"]+"' || 'c289c5ec4e6ad322a7e08acf173da3352ed23dba' }}"
+        from diagnostics.kyoto_impl30_collector_selection import AUXILIARY_MARKET_ITEM_RECOVERY_RECEIPT as item
+        self.assertEqual(item["previous_source"],rec["source"])
+        self.assertEqual(item["preflight_run"],46229291502)
+        self.assertEqual(item["day"],"20261129")
+        expected_aux_pin="${{ inputs.race_day == '20261129' && '"+item["source"]+"' || 'c289c5ec4e6ad322a7e08acf173da3352ed23dba' }}"
         self.assertEqual(job["steps"][0]["with"]["ref"],expected_aux_pin)
         self.assertNotEqual(expected_aux_pin,pin)
         self.assertIn('test "$(git rev-parse HEAD)" = "'+expected_aux_pin+'"',raw)

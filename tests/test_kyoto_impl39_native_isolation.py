@@ -3,7 +3,7 @@ import copy, subprocess, unittest
 from datetime import datetime,timedelta,timezone
 from pathlib import Path
 import yaml
-from diagnostics.kyoto_impl30_collector_selection import DEPLOYED_RECEIPT,POSTRACE_RECEIPT,POSTRACE_RUNTIME_RECEIPT,POSTRACE_REFUND_RECEIPT,POSTRACE_SP_INPUT_RECEIPT,POSTRACE_INDEPENDENT_READER_RECEIPT,AUXILIARY_MARKET_BUDGET_RECEIPT,SP_CURRENT_WEIGHT_READER_RECEIPT
+from diagnostics.kyoto_impl30_collector_selection import DEPLOYED_RECEIPT,POSTRACE_RECEIPT,POSTRACE_RUNTIME_RECEIPT,POSTRACE_REFUND_RECEIPT,POSTRACE_SP_INPUT_RECEIPT,POSTRACE_INDEPENDENT_READER_RECEIPT,AUXILIARY_MARKET_BUDGET_RECEIPT,SP_CURRENT_WEIGHT_READER_RECEIPT,POSTRACE_ITEM_READER_RECEIPT,AUXILIARY_MARKET_ITEM_RECOVERY_RECEIPT
 POSTRACE_PIN=POSTRACE_REFUND_RECEIPT['source']
 POSTRACE_PRODUCER_PIN=POSTRACE_SP_INPUT_RECEIPT['source']
 WORKOUT_PIN="0b66d5941b191af84a3d2f6d3682e00d21b525ad"
@@ -76,7 +76,11 @@ class Isolation(unittest.TestCase):
                     self.assertEqual(rec["day"],"20261129")
                     self.assertEqual(rec["preflight_run"],46223805727)
                     self.assertNotEqual(rec["source"],SUNDAY_PIN)
-                    aux_ref=DAY_REF.replace(SUNDAY_PIN,rec["source"])
+                    item=AUXILIARY_MARKET_ITEM_RECOVERY_RECEIPT
+                    self.assertEqual(item["previous_source"],rec["source"])
+                    self.assertEqual(item["preflight_run"],46229291502)
+                    self.assertEqual(item["day"],"20261129")
+                    aux_ref=DAY_REF.replace(SUNDAY_PIN,item["source"])
                     j["steps"][0]["with"]["ref"]=aux_ref
                     for s in j["steps"]:
                         if 'test "$(git rev-parse HEAD)"' in s.get("run",""):
@@ -181,6 +185,12 @@ class Isolation(unittest.TestCase):
         self.assertEqual(weight["original_replay_run"],46228065299)
         self.assertEqual(expected.count(rec["source"]),2)
         expected=expected.replace(rec["source"],weight["source"])
+        post=POSTRACE_ITEM_READER_RECEIPT
+        self.assertEqual(post["previous_reader_source"],weight["source"])
+        self.assertEqual(post["preflight_run"],46229165420)
+        self.assertEqual(post["original_replay_run"],46229366408)
+        self.assertEqual(expected.count(weight["source"]),2)
+        expected=expected.replace(weight["source"],post["source"])
         self.assertEqual((ROOT/path).read_text(),expected)
     def test_native_probe(self):
         d=doc("native-scheduler-diagnostic")

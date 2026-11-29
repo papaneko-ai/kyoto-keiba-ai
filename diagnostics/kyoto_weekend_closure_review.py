@@ -677,6 +677,11 @@ def replay_postrace_isolated(day,metadata,coverage,roster,starts,key,*,download=
                     recovered_prior_failed_runs=sorted(int(n) for n in failures&verified),
                     history_evidence=[{"run_id":x.get("run_id"),"recomputed_races":x.get("recomputed_races"),
                         "explicit_final_matches":x.get("explicit_final_matches"),"error_class":x.get("error_class")} for x in evidence if isinstance(x,dict)])
+                # The new reader returns independently rechecked result and
+                # individual payout observations even without a full-market chain.
+                items=history.get("item_chains")
+                if isinstance(items,dict) and items.get("schema")=="kyoto_postrace_item_chains.v1" and items.get("day")==day and set(items.get("races",{}))==set(RACES) and items.get("settlement_authorized") is False:
+                    status["item_chains"]=items
                 if not complete:
                     # Preserve observed revision status from the pinned
                     # reader, but the existing final-history condition must
@@ -792,7 +797,8 @@ def review(day,now,out,*,use_checkpoint=False):
         try:
             sale_replay=replay_reports(day,now,key)
             report["official_market_sale_replay"]=sale_replay
-            adjusted,applicability=apply_market_applicability(report["coverage"],coverage,sale_replay,day)
+            adjusted,applicability=apply_market_applicability(report["coverage"],coverage,sale_replay,day,
+                postrace_items=report.get("postrace_isolated_replay",{}).get("item_chains"))
             report["coverage"]=adjusted
             report["market_applicability"]=applicability
         except Exception as exc:report["market_applicability_error"]=type(exc).__name__
@@ -839,6 +845,9 @@ def review(day,now,out,*,use_checkpoint=False):
     if "independent_sp_market_replay_error" in report:summary.append("- SP市場照合未完: "+report["independent_sp_market_replay_error"])
     if "postrace_isolated_replay" in report:
         p=report["postrace_isolated_replay"]
+        items=p.get("item_chains")
+        if items is not None:
+            summary.append("- 夜間項目別原本照合（確定認定とは別）: "+str({f:{state:sum(r.get(f,{}).get("state")==state for r in items["races"].values()) for state in ("VERIFIED_OBSERVATION_CHAIN","LATER_EVIDENCE_UNRESOLVED","CONFLICT","UNESTABLISHED")} for f in ("official_result","quinella_payout","bracket_quinella_payout")}))
         summary.append(f"- 結果・払戻の独立復旧: {p['state']} / 履歴完全性={p['history_index_complete']} / archive試行={p.get('attempts',[])} / 昼間証拠を維持")
     if daytime_checkpoint is not None:summary.append("- 昼間の独立取得証拠をdaytime_coverage_checkpoint.jsonとSHA256へ保存済み。夜間完全取得の認定ではない。")
     if "coverage_replay_error" in report:summary.append("- 原本再検証未完: "+report["coverage_replay_error"])

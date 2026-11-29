@@ -1,0 +1,41 @@
+{
+  "schema": "kyoto_official_meeting_calendar_checkpoint.v1",
+  "verified_on": "2026-11-29",
+  "source": "JRA official program",
+  "target_venue": "京都",
+  "observations": [
+    {
+      "day": "20261205",
+      "venues": [
+        "中山",
+        "阪神",
+        "中京"
+      ],
+      "kyoto": false,
+      "url": "https://www.jra.go.jp/keiba/calendar2026/2026/12/1205.html"
+    },
+    {
+      "day": "20261206",
+      "venues": [
+        "中山",
+        "阪神",
+        "中京"
+      ],
+      "kyoto": false,
+      "url": "https://www.jra.go.jp/keiba/calendar2026/2026/12/1206.html"
+    },
+    {
+      "day": "20270104",
+      "venues": [
+        "中山",
+        "京都"
+      ],
+      "kyoto": true,
+      "state": "PLANNED_NOT_LIVE_AUTHORIZED",
+      "url": "https://www.jra.go.jp/news/202611/111701.html"
+    }
+  ],
+  "december_other_venue_live_authorized": false,
+  "calendar_source_bytes_frozen": false,
+  "notes": "No Kyoto meeting is not an acquisition failure. Do not mix another venue into Kyoto records. Verify current official programme before scheduling."
+}

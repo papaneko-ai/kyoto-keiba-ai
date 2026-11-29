@@ -29,7 +29,12 @@ class ClosureTests(unittest.TestCase):
   self.assertEqual(weight_reader["original_replay_run"],46228065299)
   self.assertEqual(weight_reader["day"],DAY)
   self.assertNotEqual(weight_reader["source"],producer["source"])
-  pin="${{ env.TARGET_DAY == '20261129' && '"+weight_reader["source"]+"' || '"+rec["previous_reader_source"]+"' }}"
+  from diagnostics.kyoto_impl30_collector_selection import POSTRACE_ITEM_READER_RECEIPT as item_reader
+  self.assertEqual(item_reader["previous_reader_source"],weight_reader["source"])
+  self.assertEqual(item_reader["original_replay_run"],46229366408)
+  self.assertEqual(item_reader["preflight_run"],46229165420)
+  self.assertNotEqual(item_reader["source"],producer["source"])
+  pin="${{ env.TARGET_DAY == '20261129' && '"+item_reader["source"]+"' || '"+rec["previous_reader_source"]+"' }}"
   self.assertIn("ref: "+pin+"\n          path: trusted-reader",text)
   self.assertIn('test "$(git rev-parse HEAD)" = "'+pin+'"',text)
   self.assertEqual(rec["previous_reader_source"],previous["source"])
@@ -40,6 +45,7 @@ class ClosureTests(unittest.TestCase):
   self.assertIn("ref: '"+producer["source"]+"'",producer_text)
   self.assertNotIn(rec["source"],producer_text)
   self.assertNotIn(weight_reader["source"],producer_text)
+  self.assertNotIn(item_reader["source"],producer_text)
  def test_exact_native_slots_not_inferred_from_dispatch_count(self):
   rs=[run()]+[run(i,"workflow_dispatch","workflow_dispatch") for i in (2,3,4)]
   v=slots(DAY,FILE,index(DAY,FILE,{"total_count":4,"workflow_runs":rs}),NOW)
