@@ -16,7 +16,8 @@ def _utc(s):
     except (ValueError,TypeError,AttributeError):
         return False
 
-def assess_lane(root,*,day,channel,key,repo,run_id,sp_context=None):
+def assess_lane(root,*,day,channel,key,repo,run_id,sp_context=None,planning_only=False):
+    if planning_only and channel!="PC":raise ValueError("planning_requires_pc_original")
     root=Path(root)
     result={"channel":channel,"day":day,"state":"NO_ARTIFACT",
             "ciphertext_authenticated":False,
@@ -53,7 +54,7 @@ def assess_lane(root,*,day,channel,key,repo,run_id,sp_context=None):
     try:
         with tempfile.TemporaryDirectory(prefix="kyoto_day21_ephemeral_") as tmp:
             source=Path(tmp)/"raw"
-            decrypt_evidence(root,source,key_hex=key,repo=repo,run_id=run_id)
+            decrypt_evidence(root,source,key_hex=key,repo=repo,run_id=run_id,day=day)
             result["ciphertext_authenticated"]=True
             receipt=json.loads((source/"receipt.json").read_text(encoding="utf8"))
             if receipt.get("day")!=day:
@@ -84,7 +85,7 @@ def assess_lane(root,*,day,channel,key,repo,run_id,sp_context=None):
                     not _utc(row.get("captured_at_utc"))):
                     result["state"]="SOURCE_SHA_UTC_MISMATCH"
                     return result
-            if channel=="SP" and day in ("20261128","20261129"):
+            if channel=="SP" and (day in ("20261128","20261129") or "sp_race_integrity" in post):
                 from diagnostics.kyoto_weekend_postflight import check_originals
                 fresh=check_originals(source,day=day,channel=channel)
                 if "sp_race_integrity" in fresh:
@@ -96,7 +97,7 @@ def assess_lane(root,*,day,channel,key,repo,run_id,sp_context=None):
                     try:
                         from diagnostics.kyoto_impl31_sp_saved_roster_audit import assess_checked
                         result["sp_saved_roster_audit"]=assess_checked(source,day,fresh)
-                        if day=="20261129" and isinstance(sp_context,dict):
+                        if isinstance(sp_context,dict):
                             from diagnostics.kyoto_impl39_sp_market_union import assess
                             result["sp_market_slot"]=assess(source,day,run_id,fresh,result["sp_saved_roster_audit"],sp_context)
                     except (OSError,ValueError,KeyError,TypeError,AttributeError):
@@ -108,6 +109,11 @@ def assess_lane(root,*,day,channel,key,repo,run_id,sp_context=None):
                         except (ValueError,KeyError,TypeError,AttributeError):
                             result["sp_gap_feedback_error"]="INVALID_PLAN_OR_EVIDENCE"
             result["source_original_sha_utc_checked"]=True
+            if planning_only:
+                from diagnostics.kyoto_impl30_day_coverage import extract_slot
+                result["market_planning_slot"]=extract_slot(source,day,run_id,market_planning_only=True)
+                result["state"]="MARKET_PLANNING_ORIGINALS_RECHECKED_ONLY"
+                return result
             if day=="20261129":
                 try:
                     from diagnostics.kyoto_impl31_improvement_evaluation import receipt as validate_policy
@@ -119,7 +125,7 @@ def assess_lane(root,*,day,channel,key,repo,run_id,sp_context=None):
             if channel=="PC":
                 # Use decrypted source bytes directly; no summary flag is
                 # promoted to a day-wide source proof.
-                if day in ("20261128","20261129"):
+                if day in ("20261128","20261129") or (source/"g03_receipt.json").is_file():
                     try:
                         from diagnostics.kyoto_impl30_day_coverage import extract_slot
                         result["day_coverage_slot"]=extract_slot(source,day,run_id)

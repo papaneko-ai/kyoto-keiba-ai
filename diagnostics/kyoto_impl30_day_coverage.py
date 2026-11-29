@@ -62,11 +62,11 @@ def independent_track(root,day):
                 for k in TRACK+TRACK_EXTRA if replay.get(k) is not None}
     except (OSError,ValueError,KeyError,TypeError,AttributeError):return {}
 
-def extract_slot(root,day,run_id):
+def extract_slot(root,day,run_id,*,market_planning_only=False):
     """Called inside authenticated decryption scope, no extra downloads/HTTP."""
     if not valid_meeting_day(day) or not str(run_id).isdigit():raise ValueError("slot_identity")
     root=Path(root)
-    track=independent_track(root,day)
+    track={} if market_planning_only else independent_track(root,day)
     try:
         verified=verify_partial(root,expected_day=day)["verified_race_numbers"]
         g03=json.loads((root/"g03_receipt.json").read_text(encoding="utf8"))
@@ -82,8 +82,10 @@ def extract_slot(root,day,run_id):
     except (OSError,ValueError,KeyError,TypeError,AttributeError) as exc:
         records={}
         market_input_error=type(exc).__name__
-    try:profiles=candidates(root,day,run_id,include_partial=True)
-    except (ValueError,TypeError,KeyError,OSError):profiles={}
+    profiles={}
+    if not market_planning_only:
+        try:profiles=candidates(root,day,run_id,include_partial=True)
+        except (ValueError,TypeError,KeyError,OSError):profiles={}
     output={}
     for race in verified:
         original=g03["races"][str(race)]
@@ -99,6 +101,9 @@ def extract_slot(root,day,run_id):
         row={"roster_digest":identity,"named_roster_digest":digest(named),"start_utc":start,"racecard":src,
              "horses":{str(h["number"]):{} for h in roster},"track":{},"markets":{}}
         output[str(race)]=row
+        # Live SP ordering requires race identity, start and market proofs only.
+        # Do not spend the acquisition window replaying profiles and conditions.
+        if market_planning_only:continue
         try:
             for field,value in _race_fields(raw).items():
                 if field in TRACK and value is not None:
@@ -171,7 +176,7 @@ def extract_slot(root,day,run_id):
                         row["paired_same_slot"]=verified["both_markets_verified"]
                     except (ValueError,TypeError,KeyError,OSError):continue
         except (ValueError,TypeError,KeyError,OSError,tarfile.TarError):pass
-    return {"day":day,"run_id":str(run_id),"races":output,**({"independent_track":track} if track else {}),**({"market_input_error":market_input_error} if market_input_error else {})}
+    return {"day":day,"run_id":str(run_id),"races":output,**({"market_planning_only":True} if market_planning_only else {}),**({"independent_track":track} if track else {}),**({"market_input_error":market_input_error} if market_input_error else {})}
 
 def _valid_source_proof(p,day,cutoff):
     """Accept source-bound proof, never caller-supplied completion flags."""

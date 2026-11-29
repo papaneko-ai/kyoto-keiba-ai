@@ -21,7 +21,7 @@ def utc(s):
 def plan_from_pc(pc,day,rid,now,previous=None):
     if not valid_meeting_day(day) or now.utcoffset()!=timedelta(0):
         return None
-    slot=pc.get("day_coverage_slot",{})
+    slot=pc.get("market_planning_slot",pc.get("day_coverage_slot",{}))
     if (pc.get("ciphertext_authenticated") is not True or pc.get("source_original_sha_utc_checked") is not True
         or slot.get("day")!=day or slot.get("run_id")!=str(rid) or not isinstance(slot.get("races"),dict)):
         return None
@@ -141,7 +141,7 @@ def get_plan(day,repo,rid,*,deadline,clock=time.monotonic,wall=lambda:datetime.n
         # JRA request is made; the entire lookup uses the SP existing budget.
         # Optional previous-run indexing must not erase current PC evidence.
         with ThreadPoolExecutor(max_workers=2) as pool:
-            one=pool.submit(invoke,("lane",day,repo,int(rid),"PC"),end)
+            one=pool.submit(invoke,("plan-pc",day,repo,int(rid),"PC"),end)
             two=pool.submit(invoke,("index",day,repo,0,"main"),end) if day in WEEKENDS else None
             pc=one.result()
             try:index=two.result() if two is not None else None

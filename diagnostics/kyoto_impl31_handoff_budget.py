@@ -39,10 +39,10 @@ def _worker(kind, day, repo, rid, lane, sp_context=None):
         return {'jobs': j['jobs'], 'artifacts': a['artifacts'],'metadata_recovery':{'jobs':jt,'artifacts':at}}
     with tempfile.TemporaryDirectory(prefix='kyoto_bounded_handoff_') as tmp:
         root = Path(tmp); cipher = root/'cipher'; cipher.mkdir()
-        if kind == 'lane':
+        if kind in ('lane','plan-pc'):
             from diagnostics.kyoto_weekend_day21_artifact_triage import assess_lane
             _download(rid, f'kyoto-{lane.lower()}-{rid}-{day}', cipher, repo)
-            return assess_lane(cipher, day=day, channel=lane, key=os.environ.get('ARCHIVE_KEY',''), repo=repo, run_id=str(rid),sp_context=sp_context)
+            return assess_lane(cipher, day=day, channel=lane, key=os.environ.get('ARCHIVE_KEY',''), repo=repo, run_id=str(rid),sp_context=sp_context,planning_only=kind=='plan-pc')
         if kind == 'aux':
             from diagnostics.kyoto_nov15_encrypted_evidence import decrypt_evidence
             from diagnostics.kyoto_impl30_day_coverage import extract_slot

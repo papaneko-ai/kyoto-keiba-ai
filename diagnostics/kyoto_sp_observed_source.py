@@ -167,10 +167,11 @@ def _capture_sp_observed_markets(root, opener, racecard, referer,
             try:
                 links=find_market_links(
                     menu,expected_race_day=day,
-                    expected_race_number=number,expected_host=source_host,allow_partial=day=="20261129")
+                    expected_race_number=number,expected_host=source_host,allow_partial=True)
                 if links["source_final_odds_detected"]:
                     receipt["sp_market_state"]="FINAL_ODDS"
                     return
+                receipt["sp_market_link_states"]=links["market_link_states"]
                 break
             except MarketNavigationError:
                 if idx==2:
@@ -203,8 +204,7 @@ def _capture_sp_observed_markets(root, opener, racecard, referer,
                                 referer=f"https://{source_host}/JRADB/accessO.html",
                                 pacer=pacer)
             except Exception as exc:
-                if day not in ("20261128","20261129"):
-                    raise
+                # Transport classification is independent of the meeting date.
                 from urllib.error import HTTPError, URLError
                 transient=(isinstance(exc,HTTPError) and exc.code in (404,408,500,502,503,504)) or isinstance(exc,(TimeoutError,ConnectionError)) or (isinstance(exc,URLError) and not isinstance(exc,HTTPError) and isinstance(exc.reason,(TimeoutError,ConnectionError)))
                 receipt[f"sp_{market}_error_class"]=type(exc).__name__

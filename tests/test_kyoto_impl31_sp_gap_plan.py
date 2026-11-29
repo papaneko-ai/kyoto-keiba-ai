@@ -139,7 +139,7 @@ class OptionalHistoryIndependence(unittest.TestCase):
         calls=[]
         def invoke(task,end):
             calls.append(task)
-            if task[0]!="lane":raise AssertionError("legacy index not available")
+            if task[0]!="plan-pc":raise AssertionError("legacy index not available")
             return source
         out=get_plan(day,"papaneko-ai/kyoto-keiba-ai",42,deadline=340,clock=lambda:100,wall=lambda:now,invoke=invoke)
         self.assertEqual(out["race_order"][:2],[4,3])
