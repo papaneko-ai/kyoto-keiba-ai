@@ -144,9 +144,8 @@ def extract(task):
             result["bundle_state"]=select_bundle(raw,work)
             g03=load_json(raw/"g03_receipt.json")
             try:
-                with patch("socket.socket.connect",side_effect=deny),patch("socket.create_connection",side_effect=deny):
-                    valid=set(verify_partial(raw,expected_day=DAY)["verified_race_numbers"])
-                    rejects={};records=records_from_g03(raw,day=DAY,skip_invalid_races=True,rejections=rejects)
+                valid=set(verify_partial(raw,expected_day=DAY)["verified_race_numbers"])
+                rejects={};records=records_from_g03(raw,day=DAY,skip_invalid_races=True,rejections=rejects)
                 result["card_adapter_rejections"]={n:v.get("reason_code") for n,v in rejects.items()}
             except Exception as e:
                 valid=set();records={};result["card_adapter_error_class"]=type(e).__name__
@@ -164,9 +163,8 @@ def extract(task):
                 folder=work/f"r{n:02d}"
                 old,new,old_reject,new_reject={}, {}, [], []
                 if item is not None and n in valid:
-                    with patch("socket.socket.connect",side_effect=deny),patch("socket.create_connection",side_effect=deny):
-                        old,old_reject=saved_selection(recover_saved_markets,folder,item)
-                        new,new_reject=saved_selection(candidate.recover_saved_markets,folder,item)
+                    old,old_reject=saved_selection(recover_saved_markets,folder,item)
+                    new,new_reject=saved_selection(candidate.recover_saved_markets,folder,item)
                 for m in M:
                     observations=[]
                     for sub in ("pc","sp","pc_recovery","sp_recovery"):
@@ -202,9 +200,9 @@ def main():
                 a=run.get("artifacts",{}).get(lane,{})
                 if a.get("state")=="PRESENT" and len(a.get("ids",[]))==1:tasks.append((str(run["id"]),lane,a["ids"][0]))
     assert len(tasks)==len(set(tasks)) and 0<len(tasks)<=40
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        # Patching sockets in threads is process-global. The gh archive
-        # downloads are subprocesses, and only original replay uses Python sockets.
+    # A single process-global socket guard covers all worker threads. GitHub
+    # archive downloads use the explicit gh subprocess, never source HTTP.
+    with patch("socket.socket.connect",side_effect=deny),patch("socket.create_connection",side_effect=deny),ThreadPoolExecutor(max_workers=4) as pool:
         sources=list(pool.map(extract,tasks))
     rows=[]
     for row in work["repair_rows"]:
@@ -214,14 +212,19 @@ def main():
                 for v in src["markets"]:
                     if v["race"]==n and (v["family"]==f or f=="paired_market_same_slot"):
                         related.append({"run_id":src["run_id"],"lane":src["lane"],**v})
-            replayed=any(x.get("candidate_verified") is True and x.get("old_verified") is False for x in related)
+            if f=="paired_market_same_slot":
+                grouped={}
+                for x in related:
+                    k=(x["run_id"],x["lane"]);grouped.setdefault(k,[]).append(x)
+                replayed=any({x["family"] for x in group if x.get("candidate_verified")}==set(M) and {x["family"] for x in group if x.get("old_verified")}!=set(M) for group in grouped.values())
+            else:replayed=any(x.get("candidate_verified") is True and x.get("old_verified") is False for x in related)
             late=any(o.get("old_cutoff_blocks_new_cutoff_allows") for x in related for o in x.get("observations",[]))
             state="NEW_ARCHIVED_MARKET_REPLAY" if replayed else "RECORDED_T_MINUS_10_STOP" if late else "ORIGINAL_OR_REPLAY_GAP"
         elif "moisture" in f:
             state="PRESTART_ORIGINAL_NOT_ESTABLISHED"
         else:
             state="OTHER_EXISTING_REPAIR_ROUTE"
-        rows.append({"cell_id":row["cell_id"],"race":n,"family":f,"state":state,"source_attempts":related})
+        rows.append({"cell_id":row["cell_id"],"race":n,"family":f,**({"horse":row["horse"]} if "horse" in row else {}),"state":state,"source_attempts":related,"prior_repair_routes":row.get("routes",[])})
     counts=collections.Counter(x["state"] for x in rows)
     pc=[s for s in sources if s["lane"]!="sp"]
     original_card_count=sum(v["card_present"] for s in pc for v in s["cards"])
@@ -236,7 +239,7 @@ def main():
              "classification":dict(sorted(counts.items())),"new_archive_observations":recovered,"lost_prior_observations":lost,
              "new_source_http_requests":0,"new_acquisition_certified":False,"full_acquisition_certified":False}
     out=ROOT/"failure-proof";out.mkdir(exist_ok=True)
-    (out/"source_diagnosis.json").write_bytes(canon({"summary":summary,"sources":sources,"repair_rows":rows}))
+    (out/"source_diagnosis.json").write_bytes(canon({"summary":summary,"sources":sources,"repair_rows":rows,"unknown_denominator_rows":work["unknown_denominator_rows"],"not_due_rows":work["not_due_rows"],"prior_route_evidence":work["route_evidence"]}))
     (out/"summary.json").write_bytes(canon(summary))
     print("ACTUAL_FAILURE_REPLAY",json.dumps(summary,sort_keys=True))
     # Provide bounded structure evidence to developer without any source values beyond
