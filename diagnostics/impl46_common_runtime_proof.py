@@ -12,7 +12,7 @@ from diagnostics.kyoto_meeting_handoff import gather
 from diagnostics.kyoto_impl30_nextday_adaptation import make,accept
 
 REPO=os.environ["GITHUB_REPOSITORY"];KEY=os.environ["ARCHIVE_KEY"];ROOT=Path(os.environ["GITHUB_WORKSPACE"])
-DAY="20261129";PIN="4d53092efb78c59f7d10450611311a73e8515146"
+DAY="20261129";PIN="1736f91b0e46f1f09756cbb077cf41596db0fc76"
 PROOF_ID=15305015008
 PROOF_DIGEST="5bbbc0e6cb88036f3b746cd8240c937fbf64ff833c9675fd1dff086c544a61d0"
 def sha(b):return hashlib.sha256(b).hexdigest()
@@ -21,7 +21,8 @@ def deny(*a,**kw):raise RuntimeError("source_network_forbidden")
 def read_workflow(name):return yaml.load((ROOT/".github/workflows"/name).read_text(),Loader=yaml.BaseLoader)
 def workflows():
     live=read_workflow("kyoto-meeting-source.yml");h=read_workflow("kyoto-meeting-handoff.yml")
-    for doc in (live,h):
+    condition=read_workflow("kyoto-meeting-condition-source.yml")
+    for doc in (live,h,condition):
         assert set(doc["on"])=={"workflow_dispatch"}
         assert doc["on"]["workflow_dispatch"]["inputs"]["race_day"]["type"]=="string"
         assert doc["permissions"]=={"contents":"read","actions":"read"}
@@ -32,6 +33,9 @@ def workflows():
             assert job["env"]["KYOTO_TARGET_DAY"]=="${{ inputs.race_day }}"
             assert any(s.get("with",{}).get("ref")=="${{ env.COLLECTOR_SHA }}" for s in job["steps"])
             assert any("require_meeting_day" in s.get("run","") for s in job["steps"])
+    assert set(condition["jobs"])=={"cushion","moisture"}
+    assert condition["concurrency"]["group"]==live["concurrency"]["group"]
+    assert condition["jobs"]["moisture"]["needs"]=="cushion" and "always()" in condition["jobs"]["moisture"]["if"]
     assert set(live["jobs"])=={"pc","sp","auxiliary","postrace"}
     assert live["jobs"]["sp"]["needs"]=="pc" and "always()" in live["jobs"]["sp"]["if"]
     assert "inputs.phase == 'SP'" in live["jobs"]["sp"]["if"]

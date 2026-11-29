@@ -58,6 +58,33 @@ class ReservationTests(unittest.TestCase):
         self.assertEqual(result["state"],"DISPATCH_ACCEPTED_NOT_RUN_PROOF")
         event["workflow_run"]["head_branch"]="not-main"
         self.assertIsNone(r.trusted_source_handoff(event,REPO))
+    def test_condition_opportunity_independent_of_primary_dispatch(self):
+        req=r.reservation("20270104","daytime","utc-0015")
+        calls=[];cal=[]
+        def calendar(day):
+            cal.append(day);return {"state":"KYOTO_PLANNED"}
+        def dispatch(f,i):
+            calls.append((f,i))
+            if f==r.SOURCE:raise OSError()
+        rows=r.route_opportunities(req,repo=REPO,calendar=calendar,list_runs=lambda _:[],dispatch=dispatch)
+        self.assertEqual(cal,["20270104"])
+        self.assertEqual([f for f,_ in calls],[r.SOURCE,r.CONDITION])
+        self.assertEqual([v["state"] for v in rows],["DISPATCH_FAILED","DISPATCH_ACCEPTED_NOT_RUN_PROOF"])
+        self.assertTrue(all(not v["acquisition_proved"] for v in rows))
+    def test_condition_failure_does_not_veto_other_source(self):
+        calls=[]
+        def dispatch(f,i):
+            calls.append(f)
+            if f==r.CONDITION:raise OSError()
+        rows=r.route_opportunities(r.reservation("20270104","auxiliary","utc-0330"),
+            repo=REPO,calendar=lambda _:{"state":"KYOTO_PLANNED"},list_runs=lambda _:[],dispatch=dispatch)
+        self.assertEqual(calls,[r.SOURCE,r.CONDITION])
+        self.assertEqual([v["state"] for v in rows],["DISPATCH_ACCEPTED_NOT_RUN_PROOF","DISPATCH_FAILED"])
+    def test_manual_condition_and_postrace_have_independent_targets(self):
+        for phase,workflow in [("condition",r.CONDITION),("postrace",r.SOURCE),("handoff",r.HANDOFF)]:
+            rows=r.route_opportunities(r.reservation("20270104",phase,"manual"),repo=REPO,
+                calendar=lambda _:{"state":"KYOTO_PLANNED"},list_runs=lambda _:[],dispatch=lambda *_:None)
+            self.assertEqual([x["workflow"] for x in rows],[workflow])
     def test_dispatch_failure_is_not_success(self):
         def broken(*_):raise OSError()
         result=r.route(r.reservation("20270104","SP","recovery-1"),repo=REPO,

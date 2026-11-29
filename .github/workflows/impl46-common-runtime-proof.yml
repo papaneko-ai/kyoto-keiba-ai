@@ -3,6 +3,7 @@ on:
   pull_request:
     branches: [main]
     paths:
+      - '.github/workflows/kyoto-meeting-condition-source.yml'
       - '.github/workflows/kyoto-meeting-source.yml'
       - '.github/workflows/kyoto-meeting-handoff.yml'
       - '.github/workflows/impl46-common-runtime-proof.yml'
@@ -30,7 +31,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: '4d53092efb78c59f7d10450611311a73e8515146'
+          ref: '1736f91b0e46f1f09756cbb077cf41596db0fc76'
           path: verified-collector
           persist-credentials: false
       - uses: actions/setup-python@v5
