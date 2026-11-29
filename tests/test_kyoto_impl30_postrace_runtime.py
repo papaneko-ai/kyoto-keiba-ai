@@ -25,6 +25,75 @@ def inputs(root,day,parent=PARENT):
     (saved/'receipt.json').write_text(json.dumps({'day':day}))
     return saved
 class RuntimeTests(unittest.TestCase):
+    def test_local_home_failure_recovers_canonical_saved_seed_without_extra_get(self):
+        from diagnostics.kyoto_impl30_postrace_runtime import select_capture_seed
+        from diagnostics.kyoto_nov29_public_forms import PC_HOME
+        from urllib.error import URLError
+        day='20261129'
+        evidence=seed_evidence(SEED,'https://www.jra.go.jp/JRADB/accessD.html','101',1)
+        self.assertIsNotNone(evidence)
+        for exc in (TimeoutError(),URLError(TimeoutError()),HTTPError(PC_HOME,503,'temporary',{},None)):
+            with self.subTest(exc=type(exc).__name__):
+                proof={'saved_seed':evidence}
+                fetch=Mock(side_effect=exc)
+                self.assertEqual(select_capture_seed(day,SEED,proof,fetch),(SEED,'https://www.jra.go.jp'))
+                fetch.assert_called_once_with('GET',PC_HOME,None)
+                self.assertTrue(proof['public_seed_failure']['fallback_used'])
+                self.assertEqual(proof['public_seed_failure']['selected_seed_sha256'],sha256(SEED).hexdigest())
+                self.assertNotIn('public_seed',proof)
+        fresh={'raw':SEED,'captured_at_utc':'2026-11-29T10:02:00Z','requested_url':PC_HOME,'method':'GET'}
+        proof={'saved_seed':evidence}
+        self.assertEqual(select_capture_seed(day,SEED,proof,Mock(return_value=fresh)),(SEED,'https://www.jra.go.jp'))
+        self.assertEqual(proof['public_seed']['sha256'],sha256(SEED).hexdigest())
+
+    def test_home_fallback_does_not_bypass_refusal_retry_after_or_invalid_seed(self):
+        from diagnostics.kyoto_impl30_postrace_runtime import select_capture_seed
+        from diagnostics.kyoto_nov29_public_forms import PC_HOME
+        canonical=seed_evidence(SEED,'https://www.jra.go.jp/JRADB/accessD.html','101',1)
+        legacy=seed_evidence(SEED,'https://jra.jp/JRADB/accessD.html','101',1)
+        cases=[(SEED,canonical,HTTPError(PC_HOME,c,'refused',{},None)) for c in (301,401,403,404,429)]
+        cases.extend([(SEED,canonical,HTTPError(PC_HOME,503,'wait',{'Retry-After':'60'},None)),
+                      (SEED,legacy,TimeoutError()),(SEED+b'x',canonical,TimeoutError()),
+                      (None,None,TimeoutError()),(SEED,canonical,ValueError('redirect_forbidden'))])
+        for seed,evidence,exc in cases:
+            with self.subTest(exc=type(exc).__name__,seed=bool(seed)):
+                fetch=Mock(side_effect=exc);proof={'saved_seed':evidence}
+                with self.assertRaises(type(exc)):
+                    select_capture_seed('20261129',seed,proof,fetch)
+                fetch.assert_called_once_with('GET',PC_HOME,None)
+                self.assertFalse(proof.get('public_seed_failure',{}).get('fallback_used',False))
+
+    def test_optional_input_recovery_failure_and_collection_failure_keep_archive(self):
+        import os
+        from diagnostics.kyoto_impl30_postrace_runtime import main
+        from diagnostics.kyoto_nov29_public_forms import PC_HOME
+        import diagnostics.kyoto_impl30_postrace_runtime as runtime
+        day='20261129';stamp=datetime(2026,11,29,10,2,tzinfo=timezone.utc)
+        response={'raw':SEED,'captured_at_utc':stamp.isoformat(),'requested_url':PC_HOME,'method':'GET'}
+        def interrupted(root,**kw):
+            self.assertEqual(kw['registered'],{n:None for n in range(1,13)})
+            self.assertEqual(kw['seed_raw'],SEED)
+            root.mkdir()
+            (root/'r01_result.html').write_bytes(b'source original before interruption')
+            raise RuntimeError('injected collector interruption')
+        env={'GITHUB_REPOSITORY':REPO,'GITHUB_RUN_ID':'123','ARCHIVE_KEY':KEY,'KYOTO_TARGET_DAY':day,
+             'KYOTO_POSTRACE_HTTP_APPROVED':'YES','GITHUB_EVENT_NAME':'workflow_dispatch'}
+        with tempfile.TemporaryDirectory() as d:
+            out=Path(d)/'sealed';restored=Path(d)/'restored'
+            fetch=Mock(return_value=response)
+            with patch.dict(os.environ,env),patch('sys.argv',['postrace','--day',day,'--out',str(out)]),patch.object(crypto,'DAY',day),patch.object(runtime,'datetime') as dt,patch.object(runtime,'recover_inputs',side_effect=RuntimeError('archive lookup failed')),patch.object(runtime,'official_fetcher',return_value=fetch),patch.object(runtime,'recover_prior_navigation',return_value=([],{},{})),patch.object(runtime,'collect_day',side_effect=interrupted):
+                dt.now.return_value=stamp;dt.fromisoformat.side_effect=datetime.fromisoformat
+                main()
+                decrypt_evidence(out,restored,key_hex=KEY,repo=REPO,run_id='123')
+            fetch.assert_called_once_with('GET',PC_HOME,None)
+            self.assertEqual((restored/'r01_result.html').read_bytes(),b'source original before interruption')
+            self.assertEqual((restored/'postrace_seed.html').read_bytes(),SEED)
+            proof=json.loads((restored/'postrace_input_proof.json').read_text())
+            self.assertEqual(proof['input_recovery_failure'],'RuntimeError')
+            self.assertEqual(proof['public_seed']['sha256'],sha256(SEED).hexdigest())
+            self.assertFalse(proof['settlement_authorized'])
+            self.assertEqual(json.loads((restored/'receipt.json').read_text())['state'],'POSTRACE_INCOMPLETE')
+
     def test_authenticated_seed_recovery_and_wrong_archive_rejected(self):
         with tempfile.TemporaryDirectory() as d:
             root=Path(d);saved=inputs(root/'fixture',DAY);cipher=root/'cipher'

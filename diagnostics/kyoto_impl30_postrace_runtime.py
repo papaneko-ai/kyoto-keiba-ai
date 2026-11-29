@@ -8,7 +8,7 @@ from datetime import datetime,timezone,timedelta
 from hashlib import sha256
 from urllib.parse import urlsplit,parse_qs,urlencode
 from urllib.request import Request,build_opener,HTTPCookieProcessor
-from urllib.error import HTTPError
+from urllib.error import HTTPError,URLError
 from http.cookiejar import CookieJar
 from diagnostics.kyoto_impl25_c12_all_runs_handoff import _gh,_download,WEEKENDS,_date,run_name_matches
 from diagnostics.kyoto_nov15_encrypted_evidence import decrypt_evidence,encrypt_evidence
@@ -346,6 +346,55 @@ def recover_prior_navigation(day,repo,key,current_run,root,*,monotonic=time.mono
     except Exception as exc:
         return [],{}, {'state':'PRIOR_REPLAY_UNAVAILABLE_FRESH_NAVIGATION_CONTINUES','error_class':type(exc).__name__,'attempts':attempts}
 
+def recover_inputs_for_capture(day,repo,key):
+    """Prior archive lookup is an optional input to raw evening collection."""
+    try:
+        return recover_inputs(day,repo,key,include_coverage=True,allow_missing_seed=True,recover_sp=True)
+    except Exception as exc:
+        return ({r:None for r in range(1,13)},{},None,
+                {'sources':{},'saved_seed':None,'input_recovery_failure':type(exc).__name__,
+                 'state':'RAW_COLLECTION_CONTINUES_WITHOUT_REGISTERED_ROSTER',
+                 'prediction_ready':False,'settlement_authorized':False})
+
+def select_capture_seed(day,saved,proof,fetch):
+    """Prefer fresh official navigation; a local transport failure must not
+    erase an independently authenticated same-day canonical menu seed.
+    Never retry a refusal, redirect, or Retry-After response; no extra home GET.
+    """
+    origin=saved_seed_origin(saved,proof)
+    if origin is not None and day!='20261129':
+        return saved,origin
+    try:
+        observed=fetch('GET',PC_HOME,None)
+    except (HTTPError,URLError,TimeoutError) as exc:
+        failure={'error_class':type(exc).__name__,'fallback_used':False}
+        if isinstance(exc,HTTPError):
+            failure['http_status']=exc.code
+            transient=exc.code in (500,502,503,504) and not (exc.headers and exc.headers.get('Retry-After'))
+        elif isinstance(exc,URLError):
+            transient=isinstance(exc.reason,TimeoutError)
+        else:
+            transient=True
+        proof['public_seed_failure']=failure
+        # Only the same canonical origin, already authenticated by the
+        # same-day archive recovery, can supply an alternative menu seed.
+        if transient and origin=='https://www.jra.go.jp':
+            failure['fallback_used']=True
+            failure['selected_seed_sha256']=sha256(saved).hexdigest()
+            return saved,origin
+        raise
+    seed=observed['raw']
+    proof['public_seed']={k:observed[k] for k in ('captured_at_utc','requested_url','method')}
+    proof['public_seed']['sha256']=sha256(seed).hexdigest()
+    return seed,'https://www.jra.go.jp'
+
+def preserve_capture_inputs(raw,seed,proof):
+    """Keep the input originals even if later collection/replay fails."""
+    if proof is not None and not (raw/'postrace_input_proof.json').exists():
+        (raw/'postrace_input_proof.json').write_text(json.dumps(proof,sort_keys=True,ensure_ascii=False),encoding='utf8')
+    if seed is not None and not (raw/'postrace_seed.html').exists():
+        (raw/'postrace_seed.html').write_bytes(seed)
+
 def main():
     p=argparse.ArgumentParser();p.add_argument('--day',choices=DAYS,required=True);p.add_argument('--out',type=Path,required=True);a=p.parse_args()
     day=a.day;repo=os.environ['GITHUB_REPOSITORY'];rid=os.environ['GITHUB_RUN_ID'];key=os.environ['ARCHIVE_KEY']
@@ -355,27 +404,22 @@ def main():
     a.out.parent.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='kyoto_postrace_runtime_') as tmp:
         raw=Path(tmp)/'raw'
+        seed=None;proof=None;selected_seed=None
         try:
-            roster,starts,seed,proof=recover_inputs(day,repo,key,include_coverage=True,allow_missing_seed=True,recover_sp=True)
+            roster,starts,seed,proof=recover_inputs_for_capture(day,repo,key)
             cutoff=datetime.fromisoformat(_date(day)+'T10:00:00+00:00')
             fetch=official_fetcher(day)
             # Nov28 failures may leave no pre-race seed; retain post-race source
             # independently without certifying missing registered rosters.
             # Sunday uses the actual public www origin verified by incident #141.
-            seed_origin=saved_seed_origin(seed,proof)
-            if seed_origin is None or day=='20261129':
-                observed=fetch('GET',PC_HOME,None)
-                seed=observed['raw']
-                seed_origin='https://www.jra.go.jp'
-                proof['public_seed']={k:observed[k] for k in ('captured_at_utc','requested_url','method')}
-                proof['public_seed']['sha256']=sha256(seed).hexdigest()
+            seed,seed_origin=select_capture_seed(day,seed,proof,fetch)
+            selected_seed=seed
             navigation,cached,feedback=recover_prior_navigation(day,repo,key,rid,Path(tmp))
             proof['prior_postrace_navigation_feedback']=feedback
             report=collect_day(raw,day=day,seed_raw=seed,seed_sha256=sha256(seed).hexdigest(),
                 registered=roster,verified_starts=starts,fetch=fetch,seed_origin=seed_origin,
                 clock=lambda:datetime.now(timezone.utc).isoformat(),not_before_utc=cutoff.isoformat(),prior_navigation=navigation)
-            (raw/'postrace_input_proof.json').write_text(json.dumps(proof,sort_keys=True,ensure_ascii=False),encoding='utf8')
-            (raw/'postrace_seed.html').write_bytes(seed)
+            preserve_capture_inputs(raw,selected_seed,proof)
             # Re-open current and previous authenticated pages; only the
             # independently reconstructed chain, not earlier PASS flags, is retained.
             from diagnostics.kyoto_impl30_postrace_replay import replay_history
@@ -390,7 +434,11 @@ def main():
             if not (raw/'receipt.json').exists():
                 (raw/'receipt.json').write_text(json.dumps({'day':day,'state':'POSTRACE_INCOMPLETE','error_class':type(exc).__name__,'settlement_authorized':False}),encoding='utf8')
         finally:
-            # The shared encrypted archive has an explicit postrace allowlist.
-            encrypt_evidence(raw,a.out,key_hex=key,repo=repo,run_id=rid)
+            # Preserve input evidence even when a later collector step fails.
+            # Always attempt encryption of whatever was already saved.
+            try:
+                preserve_capture_inputs(raw,selected_seed,proof)
+            finally:
+                encrypt_evidence(raw,a.out,key_hex=key,repo=repo,run_id=rid)
     print('POSTRACE_ENCRYPTED_SOURCE_ONLY=TRUE')
 if __name__=='__main__':main()
