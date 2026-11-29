@@ -44,19 +44,37 @@ def cell_key(race,family,horse=None):
     return (race,family,str(horse) if horse is not None else None)
 def source_refs(workflows,route):
     workflow,lane=route
-    w=workflows.get(workflow,{})
+    w=workflows.get(workflow,{}) if isinstance(workflows,dict) else {}
+    w=w if isinstance(w,dict) else {}
+    rows=[];errors=[]
+    run_rows=w.get("runs",[])
+    if not isinstance(run_rows,list):run_rows=[];errors.append("INVALID_RUN_LIST")
+    for r in run_rows:
+        try:
+            if type(r["id"]) is not int or r["id"]<=0:raise ValueError("run_id")
+            a=r.get("artifacts",{}).get(lane,{})
+            if lane=="workout" and r.get("other_target_day_artifact_ids") and not a:continue
+            ids=a.get("ids",[])
+            if not isinstance(ids,list) or any(type(x) is not int or x<=0 for x in ids):raise ValueError("artifact_ids")
+            rows.append({"run_id":r["id"],"head_sha":r.get("head_sha"),"run_status":r.get("status"),
+                         "artifact_state":a.get("state","INDEX_OR_RUN_UNFINISHED"),"artifact_ids":sorted(ids),
+                         "job_id":a.get("job_id")})
+        except (TypeError,ValueError,KeyError,AttributeError):errors.append("INVALID_ROUTE_RUN")
+    by={}
+    for row in rows:by.setdefault(row["run_id"],{})[sha(row)]=row
     rows=[]
-    for r in sorted(w.get("runs",[]),key=lambda v:v["id"]):
-        a=r.get("artifacts",{}).get(lane,{})
-        if lane=="workout" and r.get("other_target_day_artifact_ids") and not a:continue
-        rows.append({"run_id":r["id"],"head_sha":r.get("head_sha"),"run_status":r.get("status"),
-                     "artifact_state":a.get("state","INDEX_OR_RUN_UNFINISHED"),"artifact_ids":sorted(a.get("ids",[])),
-                     "job_id":a.get("job_id")})
-    return {"workflow":workflow,"lane":lane,"index_complete":w.get("index_complete") is True,"runs":rows}
+    for rid,group in sorted(by.items()):
+        if len(group)==1:rows.append(next(iter(group.values())))
+        else:errors.append("CONFLICTING_ROUTE_RUN")
+    out={"workflow":workflow,"lane":lane,"index_complete":w.get("index_complete") is True and not errors,"runs":rows}
+    if errors:out["errors"]=sorted(errors)
+    return out
 def postrace_not_due(workflows):
-    w=workflows.get(P,{})
-    slots=w.get("native_slots",[])+w.get("external_dispatch_slots",[])
-    return w.get("index_complete") is True and not w.get("runs") and bool(slots) and all(s["state"]=="NOT_DUE" for s in slots)
+    try:
+        w=workflows.get(P,{})
+        slots=w.get("native_slots",[])+w.get("external_dispatch_slots",[])
+        return w.get("index_complete") is True and not w.get("runs") and bool(slots) and all(s["state"]=="NOT_DUE" for s in slots)
+    except (TypeError,KeyError,AttributeError):return False
 def build(report):
     day=report["day"]
     if day not in ("20261128","20261129") or report.get("schema")!="kyoto_weekend_closure_review.v1":
@@ -78,7 +96,7 @@ def build(report):
         else:
             invalid_rows.append({"race":n,"state":"MISSING_OR_CONFLICTING_RACE_ROW","digests":sorted(unique)})
             rows.append({"race":n,"state":"NOT_EVALUATED"})
-    workflows=report["workflows"]
+    workflows=report.get("workflows",{})
     route_refs={f:[source_refs(workflows,r) for r in routes] for f,routes in ROUTES.items()}
     repair=[];verified=[];unknown=[];pending=[];not_applicable=[];semantic_not_applicable=[];weight_not_applicable=[];applicability=[];rejected_applicability=[];seen=set()
     cell_conflicts=[];invalid_cells=[]
@@ -143,7 +161,7 @@ def build(report):
                         f=value["family"];h=value.get("horse")
                         if f not in ROUTES or f=="cushion":raise ValueError("invalid_family")
                         if f in HORSE:
-                            if not str(h).isdigit() or not 1<=int(h)<=18:raise ValueError("invalid_horse_identity")
+                            if not str(h).isascii() or not str(h).isdigit() or not 1<=int(h)<=18:raise ValueError("invalid_horse_identity")
                             h=str(int(h));value={**value,"horse":h}
                         elif h is not None:raise ValueError("unexpected_horse_identity")
                     key=cell_key(race,f,h);claims.setdefault(key,[]).append((kind,value))
