@@ -23,6 +23,18 @@ def parse_value(text):
     if not m:return None,None
     return int(m[1]),int(m[2]) if m[2] is not None else None
 
+def current_composite(text):
+    """The official mobile horse cell may combine sex/age, coat and mass."""
+    text=norm(text)
+    direct=parse_value(text)
+    if direct!=(None,None):return direct
+    # Only the declared sex/age and coat roles may precede a mass. Never
+    # search for an arbitrary kg token in a composite horse cell.
+    parts=[x.strip() for x in text.split("/")]
+    if len(parts)==3 and re.fullmatch(r"(?:牡|牝|せん|セン|騸|セ)\s*[0-9]{1,2}",parts[0]) and re.fullmatch(r"(?:鹿毛|黒鹿毛|青鹿毛|栗毛|栃栗毛|青毛|芦毛|白毛|鹿|黒鹿|青鹿|栗|栃栗|青|芦|白)",parts[1]):
+        return parse_value(parts[2])
+    return None,None
+
 def extract(raw,named):
     soup=BeautifulSoup(decode(raw),"html.parser")
     table=soup.find("table")
@@ -39,6 +51,11 @@ def extract(raw,named):
     for headings in header:
         indices=[i for i,h in enumerate(headings) if "馬体重" in h and not any(x in h for x in ("前走","過去","前々走"))]
         if len(indices)==1:layouts.append((headings,indices[0]))
+    # Observed SP layout: the current horse identity and weight share the
+    # composite header, while .uma/.batai scopes the actual weight role.
+    composite=any(any("馬名" in h and "性齢" in h and "毛色" in h and "馬体重" in h
+                  and not any(x in h for x in ("前走","過去","前々走")) for h in headings)
+                  for headings in header)
     result={};seen=set()
     for tr in table.find_all("tr"):
         if tr.find_parent("table") is not table:continue
@@ -54,7 +71,28 @@ def extract(raw,named):
         seen.add(n)
         if n not in expected or len(links)!=1 or links[0].get_text(" ",strip=True)!=expected[n]:continue
         if "keshi" in nums[0].get("class",[]):continue
-        candidates=[]
+        candidates=[];composite_values=[]
+        if composite:
+            horse_cells=[c for c in cells if "uma" in c.get("class",[]) and c in links[0].parents]
+            if len(horse_cells)==1:
+                horse_cell=horse_cells[0]
+                # Only the current horse cell, not the history button or
+                # any nested table, link, or historical substructure.
+                weights=[]
+                for node in horse_cell.select(".batai"):
+                    ancestors=[]
+                    for parent in node.parents:
+                        if parent is horse_cell:break
+                        ancestors.append(parent)
+                    forbidden={"past","past_race","record","record_unit","kako","kakoBtn","jockey","kinryo","history","past-performance"}
+                    if node.find(["table","a"]) or any(
+                        x.name in ("table","a","button") or set(x.get("class",[]))&forbidden
+                        for x in [node,*ancestors]):continue
+                    weights.append(node)
+                # Multiple current nodes are ambiguous, not permission to
+                # select an arbitrary bodyweight.
+                if len(weights)==1:composite_values.append(current_composite(weights[0].get_text(" ",strip=True)))
+                elif weights:composite_values.append((None,None))
         for headings,index in layouts:
             shift=len(headings)-len(cells)
             if shift==1 and headings[0] in ("枠","枠番") and not any("wban" in c.get("class",[]) for c in cells):
@@ -74,7 +112,7 @@ def extract(raw,named):
             if cell.find("table") or cell.find("a") or set(cell.get("class",[]))&{"past","past_race","record","record_unit","jockey"}:continue
             text=norm(cell.get_text(" ",strip=True))
             if re.match(r"^馬体重(?:\s|[:：]|[0-9])",text):candidates.append(text)
-        values={parse_value(x) for x in candidates}
+        values={parse_value(x) for x in candidates}|set(composite_values)
         if len(values)==1:
             val=next(iter(values))
             if val!=(None,None):result[n]=val

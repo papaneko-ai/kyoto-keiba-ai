@@ -21,6 +21,20 @@ class WeightHybrid(unittest.TestCase):
         self.assertEqual(extract(card(header="前走馬体重"),NAMES),{})
         self.assertEqual(extract(card(weights=("馬体重:480kg (+4)","446kg (初出走)","未発表"),header="情報"),NAMES),{1:(480,4)})
         self.assertEqual(extract(card(weights=("480kg (-4)","446kg (0)","520kg (未発表)")),NAMES),{1:(480,-4),2:(446,0)})
+    def test_observed_composite_horse_cell_and_history_boundary(self):
+        header="馬名 / 単勝オッズ(人気) 性齢 / 毛色 / 馬体重 騎手名(負担重量) / 調教師名"
+        def composite(weights,head=header):
+            rows="".join(f'<tr><td class="wban">{f}</td><td class="uban">{n}</td><td class="uma"><div class="bamei"><a href="/JRADB/accessU.html">{name}</a></div>{w}<span class="kakoBtn"><span class="batai">499kg (+9)</span></span>56kg</td></tr>' for (n,f,name),w in zip(NAMES,weights))
+            return (f'<table><tr><th>枠</th><th>馬番</th><th>{head}</th></tr>{rows}</table>').encode("cp932")
+        x='<div class="batai">牡3 / 鹿毛 / 480kg (+4)</div>'
+        y='<div class="batai">牝2 / 栗毛 / 446kg (初出走)</div>'
+        z='<div class="batai">未発表</div>'
+        self.assertEqual(extract(composite([x,y,z]),NAMES),{1:(480,4),2:(446,None)})
+        self.assertEqual(extract(composite([x,y,z],head="馬名 性齢 毛色 前走馬体重"),NAMES),{})
+        self.assertEqual(extract(composite([x+x,y,z]),NAMES),{2:(446,None)})
+        self.assertEqual(extract(composite(['<div class="past">'+x+'</div>',y,z]),NAMES),{2:(446,None)})
+        self.assertEqual(extract(composite([x.replace('牡3','56kg'),y,z]),NAMES),{2:(446,None)})
+        self.assertEqual(extract(composite([x.replace('牡3 / 鹿毛 / ','').replace('+4','−4'),y,z]),NAMES),{1:(480,-4),2:(446,None)})
     def test_sp_roster_and_weights_survive_absent_odds_and_merge_pc_or_independent(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);url=f"https://sp.jra.jp/JRADB/accessD.html?CNAME=sw01dde01082026050611{DAY}%2FAA"
