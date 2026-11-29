@@ -30,6 +30,20 @@ class Tests(unittest.TestCase):
         with self.assertRaises(FinalEvidenceRejected):run(*pages(places=('1','2','取消')))
         with self.assertRaises(FinalEvidenceRejected):run(*pages(places=('1','2','取消'),extra='返還 馬連: 1-3 '))
         with self.assertRaises(FinalEvidenceRejected):run(*pages(extra='返還馬番 3'))
+    def test_observed_same_frame_refund_label_preserves_exact_pair_semantics(self):
+        from bs4 import BeautifulSoup
+        from diagnostics.kyoto_impl30_final_reconcile import _official_refunds
+        rows=[{'horse_number':1,'frame_number':1},{'horse_number':2,'frame_number':2},{'horse_number':3,'frame_number':2}]
+        def node(text):
+            return BeautifulSoup('<dl><dt>返還</dt><dd><p>'+text+'</p></dd></dl>','html.parser')
+        expected={'quinella':{(1,3),(2,3)},'bracket_quinella':{(2,2)}}
+        self.assertEqual(_official_refunds(node('返還馬番 3番 返還同枠 2枠'),rows,{3}),expected)
+        self.assertEqual(_official_refunds(node('返還馬番 3番 返還枠番 2枠'),rows,{3}),expected)
+        for bad in ('返還馬番 3番 返還同枠 1枠','返還馬番 2番 返還同枠 2枠','返還馬番 3番 返還別枠 2枠','返還馬番 3番','返還馬番 3番 返還同枠 2枠 返還枠番 1枠'):
+            with self.subTest(bad=bad),self.assertRaises(FinalEvidenceRejected):_official_refunds(node(bad),rows,{3})
+        with self.assertRaisesRegex(FinalEvidenceRejected,'official_same_frame_refund_mismatch'):
+            _official_refunds(node('返還馬番 1番 返還同枠 1枠'),rows,{1})
+        self.assertEqual(_official_refunds(node('返還馬番 1番 返還枠番 1枠'),rows,{1}),{'quinella':{(1,2),(1,3)},'bracket_quinella':{(1,2)}})
     def test_mismatch_and_duplicate(self):
         a,b=pages()
         with self.assertRaises(FinalEvidenceRejected):run(a,b.replace(b'400',b'500'))
