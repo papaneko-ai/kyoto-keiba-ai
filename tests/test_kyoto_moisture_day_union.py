@@ -65,6 +65,31 @@ class MoistureDay(unittest.TestCase):
         self.assertEqual(out["sources"][0]["kind"],"HISTORICAL_RESEARCH")
         a["digest"]="sha256:"+"0"*64
         self.assertEqual(collect(DAY,"key","reader",get=get,read=read)["sources"],[])
+    def test_live_archive_identity_workflow_revision_and_clock(self):
+        p=Path(__file__).resolve().parents[1]/".github/workflows/kyoto-moisture-source.yml"
+        raw=p.read_bytes();blob=hashlib.sha1(("blob "+str(len(raw))).encode()+bytes([0])+raw).hexdigest()
+        r={"id":101,"created_at":"2027-01-03T23:17:00Z","head_sha":"1"*40,
+           "head_repository":{"full_name":"papaneko-ai/kyoto-keiba-ai"},"head_branch":"main",
+           "path":".github/workflows/kyoto-moisture-source.yml","event":"workflow_dispatch","status":"completed"}
+        a={"id":201,"name":"kyoto-moisture-101-20270104","digest":"sha256:"+"a"*64,"size_in_bytes":20,"expired":False}
+        o=source(NEXT,101,capture="00:00")["observation"]
+        result={"observation":o,"requested_at_utc":"2027-01-03T23:18:00Z"}
+        def get(path):
+            if "/runs?" in path:return {"total_count":1,"workflow_runs":[r]}
+            if path.startswith("contents/"):return {"sha":blob}
+            if "/artifacts?" in path:return {"total_count":1,"artifacts":[a]}
+            raise AssertionError(path)
+        def read(day,rid,artifact,key,reader,**kw):
+            self.assertTrue(kw["require_live"]);self.assertEqual(artifact,a);return result
+        out=collect(NEXT,"key","reader",get=get,read=read)
+        self.assertEqual([x["kind"] for x in out["sources"]],["LIVE_CAPTURE"],out)
+        original=blob;blob="2"*40
+        self.assertEqual(collect(NEXT,"key","reader",get=get,read=read)["sources"],[])
+        blob=original
+        result["requested_at_utc"]="2027-01-03T23:16:00Z"
+        self.assertEqual(collect(NEXT,"key","reader",get=get,read=read)["sources"],[])
+        r["head_branch"]="unapproved"
+        self.assertFalse(collect(NEXT,"key","reader",get=get,read=read)["index_complete"])
     def test_live_workflow_guard_is_exact_and_no_native_schedule(self):
         p=Path(__file__).resolve().parents[1]/".github/workflows/kyoto-moisture-source.yml";s=p.read_text()
         self.assertIn("workflow_dispatch:",s)

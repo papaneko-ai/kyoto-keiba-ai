@@ -116,6 +116,9 @@ class TestSelection(unittest.TestCase):
         self.assertEqual(primary["authenticated_originals"],11)
         self.assertFalse(primary["performance_advantage_proven"])
         self.assertEqual(primary["new_market_credit"],0)
+        self.assertEqual(moisture["original_artifact_sha256"],"d56418405594ff9ca771b26b61abdbfbbeab6b25441929f377bd4913bbf8cf3d")
+        for field in ("original_artifact_sha256","replay_artifact_sha256","raw_sha256"):
+            self.assertRegex(moisture[field],r"^[0-9a-f]{64}$")
         self.assertEqual(moisture["historical_fields"],4)
         self.assertEqual(moisture["prestart_credit"],0)
         self.assertFalse(moisture["publication_time_verified"])

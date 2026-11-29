@@ -357,7 +357,7 @@ MOISTURE_ORIGINAL_REVIEW_RECEIPT={
     "source":"6c22a0e5914d43eef21280512a6b5b8f8b9fa743",
     "original_run":46231227851,
     "original_artifact_id":15298355971,
-    "original_artifact_sha256":"d56418405594ff9ca771b26b61abdbbeab6b25441929f377bd4913bbf8cf3d",
+    "original_artifact_sha256":"d56418405594ff9ca771b26b61abdbfbbeab6b25441929f377bd4913bbf8cf3d",
     "raw_sha256":"ad462a714b8602f1ff504ea8a3f01ff564385c9c2f2adaad06c7371c1eb99a7e",
     "replay_run":46231485250,
     "replay_artifact_id":15298516036,
