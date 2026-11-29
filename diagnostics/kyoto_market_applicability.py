@@ -2,6 +2,10 @@
 No source-site HTTP, no guessed non-sale, no prestart odds credit.
 """
 import copy,hashlib,io,json,re,subprocess,tempfile,zipfile
+if __package__:
+    from .kyoto_semantic_data import commit_market_exemption
+else:
+    from kyoto_semantic_data import commit_market_exemption
 from datetime import timedelta,timezone
 from pathlib import Path
 if __package__:
@@ -96,7 +100,7 @@ def apply(coverage,raw_coverage,replay,day,*,postrace_items=None):
     """
     result=copy.deepcopy(coverage)
     ledger={"schema":"kyoto_market_applicability.v1","day":day,"non_sale_races":[],
-            "conflict_races":[],"observations":{},"denominator_changed":False,
+            "conflict_races":[],"observations":{},"cell_errors":[],"denominator_changed":False,
             "prestart_odds_credit_added":0,"source_http_requests":0}
     if replay.get("day")!=day or replay.get("schema")!="kyoto_market_applicability_replay.v1":raise ValueError("day_identity")
     for row in result.get("races",[]):
@@ -126,16 +130,13 @@ def apply(coverage,raw_coverage,replay,day,*,postrace_items=None):
         if positive or any(s["state"]!=NEG for s in states):
             ledger["conflict_races"].append(n);continue
         if replay.get("index_complete") is not True or replay.get("errors"):continue
-        missing=row.get("missing",[])
-        if any(sum(m["family"]==f and "horse" not in m for m in missing)!=1 for f in FIELDS):
-            # Do not subtract an already verified or unevaluated cell.
-            continue
-        if any(result["counts"][f]["expected"]<=result["counts"][f]["verified"] for f in FIELDS):raise ValueError("applicability_count")
-        row["market_not_applicable"]=[{"family":f,"reason":"OFFICIAL_NONSALE_EXPLICIT_BOTH_SECTIONS","evidence":states} for f in FIELDS]
-        row["missing"]=[m for m in missing if m["family"] not in FIELDS]
+        changed=False
+        for f in FIELDS:
+            outcome=commit_market_exemption(result,row,f,"OFFICIAL_NONSALE_EXPLICIT_BOTH_SECTIONS",states)
+            if outcome=="ADDED":changed=True
+            elif outcome!="ALREADY_PRESENT":ledger["cell_errors"].append({"race":n,"family":f,"reason":outcome})
         if row.get("state")=="GAPS" and not row["missing"]:row["state"]="ALL_REVIEWED_CELLS_PRESENT"
-        for f in FIELDS:result["counts"][f]["expected"]-=1
-        ledger["non_sale_races"].append(n)
+        if changed:ledger["non_sale_races"].append(n)
     ledger["denominator_changed"]=bool(ledger["non_sale_races"])
     result["gross_counts_before_market_applicability"]=copy.deepcopy(coverage.get("counts",{}))
     result["all_reviewed_cells_present"]=bool(result.get("counts")) and all(t["expected"]==t["verified"] and not t["unknown_denominator_races"] for t in result["counts"].values()) and not ledger["conflict_races"]
