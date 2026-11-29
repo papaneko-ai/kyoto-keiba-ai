@@ -19,7 +19,15 @@ from diagnostics.kyoto_g03_to_g06_input_adapter import records_from_g03
 from diagnostics.kyoto_nov15_encrypted_evidence import decrypt_evidence
 from diagnostics.kyoto_impl31_workout_intake import inspect_workouts
 
-DAYS=('20261128','20261129')
+from diagnostics.kyoto_acquisition_context import require_meeting_day
+from diagnostics.kyoto_meeting_source_index import source_runs,legacy_observer,legacy_auxiliary
+from diagnostics.kyoto_impl30_postrace_runtime import result_roster_sources
+from diagnostics.kyoto_weekend_postflight import check_originals
+from diagnostics.kyoto_impl31_sp_saved_roster_audit import assess_checked,inspect_heading
+from diagnostics.kyoto_impl39_sp_market_union import standalone_roster
+from diagnostics.kyoto_impl30_day_coverage import digest as roster_digest
+
+GENERIC_WORKOUT='kyoto-meeting-workout.yml'
 REPO='papaneko-ai/kyoto-keiba-ai'
 OBSERVER='kyoto-20261128-29-two-source-production-observer.yml'
 WORKFLOW='kyoto-20261128-29-workout-source.yml'
@@ -98,16 +106,33 @@ def utc(s):
 def day_iso(day):return day[:4]+'-'+day[4:6]+'-'+day[6:]
 def now():return datetime.now(timezone.utc)
 def official(root,day,rid):
-    verified=verify_partial(root,expected_day=day)['verified_race_numbers']
-    records=records_from_g03(root,day=day,skip_invalid_races=True)
+    # The independently verified roster is not conditional on odds sales time.
     proof=json.loads((Path(root)/'g03_receipt.json').read_text())
     found={}
-    for r in verified:
-        rec=records[r]
-        if not rec:continue
-        row=proof['races'][str(r)]
-        roster={n:name for n,_,name in rec['expected_named_runners']}
-        found[r]={'roster':roster,'start':rec['verified_start_utc'],'source_sha256':row['original_sha256'],'captured_utc':row['captured_at_utc'],'run_id':rid}
+    for race,named,start,raw,_ in result_roster_sources(root,day):
+        row=proof['races'][str(race)]
+        found[race]={'roster':{n:name for n,_,name in named},'start':start,
+                     'source_sha256':digest(raw),'captured_utc':row['captured_at_utc'],'run_id':rid}
+    return found
+
+def generic_sp_rosters(root,day,rid):
+    post=check_originals(root,day=day,channel="SP")
+    if post.get("state")=="SP_PROVENANCE_REJECTED":return {}
+    observed=assess_checked(root,day,post)
+    found={}
+    for n in range(1,13):
+        try:
+            row=observed["races"][str(n)]
+            if row["state"] not in ("SP_STRUCTURAL_ROSTER_OBSERVED","SP_SPLIT_LAYOUT_OBSERVED","SP_SPLIT_LAYOUT_PARTIAL"):continue
+            if post["sp_race_integrity"][str(n)]["state"]!="DIGEST_UTC_CHECKED_ONLY":continue
+            raw=(Path(root)/f"r{n:02d}_official_sp_racecard.html").read_bytes()
+            sh=digest(raw);stamp=utc(row["captured_at_utc"])
+            if sh!=row["source_sha256"]:continue
+            v=standalone_roster(raw,day,n,stamp,sh);named=inspect_heading(raw,day,n)
+            if roster_digest(named)!=v["named_roster_digest"]:continue
+            found[n]={"roster":{i:name for i,_,name in named},"start":v["start_utc"],
+                      "source_sha256":sh,"captured_utc":stamp.isoformat(),"run_id":rid,"source_lane":"sp"}
+        except (ValueError,KeyError,TypeError,OSError,AttributeError,IndexError):continue
     return found
 
 def roster_union(found,other,conflicts):
@@ -129,74 +154,74 @@ class Budget:
     def download(self,rid,name,dest):
         subprocess.run(['gh','run','download',str(rid),'--repo',REPO,'--name',name,'--dir',str(dest)],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=self.remaining(30))
 
-def eligible_runs(budget,day,workflow):
-    dates=day_iso(day) if workflow in (OBSERVER,AUXILIARY) else (datetime.fromisoformat(day_iso(day)).date()-timedelta(days=1)).isoformat()+'..'+day_iso(day)
-    index=budget.api(f'repos/{REPO}/actions/workflows/{workflow}/runs?created={dates}&per_page=100')
-    rows=index['workflow_runs']
-    if index['total_count']!=len(rows) or len(rows)>100:raise ValueError('run_index_incomplete')
-    out=[]
-    for r in rows:
-        if r.get('status')!='completed' or r.get('head_branch')!='main' or r.get('head_repository',{}).get('full_name')!=REPO:continue
-        if r.get('path','').split('@',1)[0]!='.github/workflows/'+workflow:continue
-        if not isinstance(r.get('id'),int) or r['id']<=0:continue
-        if workflow in (OBSERVER,AUXILIARY) and (r.get('event') not in ('schedule','workflow_dispatch') or r['created_at'][:10]!=day_iso(day)):continue
-        if workflow==WORKFLOW and r.get('event') not in ('schedule','workflow_dispatch','workflow_run'):continue
-        out.append(r)
-    return sorted(out,key=lambda r:r['id'],reverse=True)
+def eligible_runs(budget,day,workflow,*,issues=None):
+    require_meeting_day(day)
+    errors=[]
+    if workflow in (OBSERVER,AUXILIARY,"sp"):
+        lane={OBSERVER:"pc",AUXILIARY:"auxiliary","sp":"sp"}[workflow]
+        historic=legacy_auxiliary(day) if lane=="auxiliary" else legacy_observer(day,strict=True)
+        out=[{"id":rid} for rid in source_runs(day,REPO,budget.api,lane,errors,legacy=historic)]
+    else:
+        out=[];seen=set()
+        history=[WORKFLOW] if day in ("20261128","20261129") else []
+        for file in history+[GENERIC_WORKOUT]:
+            page=1
+            while True:
+                dates=(datetime.fromisoformat(day_iso(day)).date()-timedelta(days=1)).isoformat()+".."+day_iso(day)
+                query=f"created={dates}&" if file==WORKFLOW else ""
+                try:
+                    index=budget.api(f"repos/{REPO}/actions/workflows/{file}/runs?{query}per_page=100"+(f"&page={page}" if page>1 else ""))
+                    rows=index["workflow_runs"];total=index["total_count"]
+                    if not isinstance(rows,list) or type(total) is not int:raise ValueError("workout_history_shape")
+                except Exception as exc:
+                    errors.append({"workflow":file,"error_class":type(exc).__name__});break
+                new=set()
+                for r in rows:
+                    try:
+                        if (r["status"]!="completed" or r["head_branch"]!="main" or r["head_repository"]["full_name"]!=REPO
+                            or r["path"].split("@",1)[0]!=".github/workflows/"+file or type(r["id"]) is not int or r["id"]<=0):continue
+                        if file==GENERIC_WORKOUT:
+                            if r.get("event")!="workflow_dispatch" or not re.fullmatch(r"kyoto-workout:"+day+r"(?::[A-Za-z0-9_-]{1,64})?",r.get("display_title") or r.get("name","")):continue
+                        elif r.get("event") not in ("schedule","workflow_dispatch","workflow_run"):continue
+                        if r["id"] not in seen:new.add(r["id"]);seen.add(r["id"]);out.append(r)
+                    except (KeyError,TypeError,AttributeError):continue
+                if page*100>=total:break
+                if len(rows)<100:errors.append({"workflow":file,"error_class":"INCOMPLETE_INDEX"});break
+                page+=1
+    if issues is not None:issues.extend(errors)
+    return sorted(out,key=lambda r:r["id"],reverse=True)
 
 def gather_official(day,key,budget,*,aux_budget_factory=lambda:Budget(35),sp_reader=None):
-    found={};conflicts=set();issues=[];rows=[];b=None
-    try:
-        rows=eligible_runs(budget,day,OBSERVER)
-        for r in rows[:8]:
-            rid=r['id']
-            try:
-                with tempfile.TemporaryDirectory() as tmp:
-                    cipher=Path(tmp)/'cipher';cipher.mkdir();root=Path(tmp)/'raw'
-                    budget.download(rid,f'kyoto-pc-{rid}-{day}',cipher)
-                    decrypt_evidence(cipher,root,key_hex=key.hex(),repo=REPO,run_id=str(rid))
-                    roster_union(found,official(root,day,rid),conflicts)
-            except Exception as e:issues.append(type(e).__name__)
-    except Exception as e:issues.append(type(e).__name__)
-    # The independently encrypted afternoon G03 originals can restore missing
-    # prestart rosters even if all morning PC runs failed. Keep PC provenance,
-    # do not overwrite or silently resolve a known roster conflict.
-    if len(found)<12:
-        auxiliary={};aux_conflicts=set()
+    found={};conflicts=set();issues=[]
+    def lane(workflow,name,b):
         try:
-            b=aux_budget_factory()
-            for r in eligible_runs(b,day,AUXILIARY)[:4]:
-                rid=r['id']
+            for r in eligible_runs(b,day,workflow,issues=issues):
+                rid=r["id"]
                 try:
                     with tempfile.TemporaryDirectory() as tmp:
-                        cipher=Path(tmp)/'cipher';cipher.mkdir();root=Path(tmp)/'raw'
-                        b.download(rid,f'kyoto-auxiliary-{rid}-{day}',cipher)
-                        decrypt_evidence(cipher,root,key_hex=key.hex(),repo=REPO,run_id=str(rid))
-                        receipt=json.loads((root/'receipt.json').read_text())
-                        if receipt.get('day')!=day or receipt.get('schema')!='kyoto_impl30_auxiliary_refresh.v1':raise ValueError('auxiliary_identity')
-                        candidates={n:{**v,'source_lane':'auxiliary'} for n,v in official(root,day,rid).items() if n not in found and n not in conflicts}
-                        roster_union(auxiliary,candidates,aux_conflicts)
-                except Exception as e:issues.append('AUX:'+type(e).__name__)
-        except Exception as e:issues.append('AUX:'+type(e).__name__)
-        found.update(auxiliary);conflicts.update(aux_conflicts)
-    # Use the existing auxiliary deadline, never an extra source HTTP request
-    # or a new time allowance. Only fill missing races; known conflicts remain.
-    if day=='20261129' and sp_reader and b is not None and len(found)<12:
-        mobile={};mobile_conflicts=set()
-        for r in rows[:8]:
-            # Continue within the same deadline: a later authenticated roster
-            # may conflict even if the apparent race coverage is already 12/12.
-            rid=r['id']
-            try:
-                with tempfile.TemporaryDirectory() as tmp:
-                    cipher=Path(tmp)/'cipher';cipher.mkdir()
-                    b.download(rid,f'kyoto-sp-{rid}-{day}',cipher)
-                    candidates=read_sp_rosters(cipher,day,rid,key,b,sp_reader)
-                    roster_union(mobile,{n:v for n,v in candidates.items() if n not in found and n not in conflicts},mobile_conflicts)
-            except Exception as e:
-                issues.append('SP:'+type(e).__name__)
-                if isinstance(e,TimeoutError):break
-        found.update(mobile);conflicts.update(mobile_conflicts)
+                        cipher=Path(tmp)/"cipher";cipher.mkdir();root=Path(tmp)/"raw"
+                        b.download(rid,f"kyoto-{name}-{rid}-{day}",cipher)
+                        decrypt_evidence(cipher,root,key_hex=key.hex(),repo=REPO,run_id=str(rid),day=day)
+                        if name=="sp":candidate=generic_sp_rosters(root,day,rid)
+                        else:
+                            if name=="auxiliary":
+                                receipt=json.loads((root/"receipt.json").read_text())
+                                if receipt.get("day")!=day or receipt.get("schema")!="kyoto_impl30_auxiliary_refresh.v1":raise ValueError("auxiliary_identity")
+                            candidate=official(root,day,rid)
+                            if name=="auxiliary":candidate={n:{**v,"source_lane":name} for n,v in candidate.items()}
+                        if name!="pc":candidate={n:v for n,v in candidate.items() if n not in found and n not in conflicts}
+                        roster_union(lane_found,candidate,lane_conflicts)
+                except Exception as exc:
+                    issues.append(name+":"+type(exc).__name__)
+                    if isinstance(exc,TimeoutError):break
+        except Exception as exc:issues.append(name+":"+type(exc).__name__)
+    for workflow,name in ((OBSERVER,"pc"),(AUXILIARY,"auxiliary"),("sp","sp")):
+        if name!="pc" and len(found)==12:break
+        lane_found={};lane_conflicts=set()
+        lane(workflow,name,budget if name=="pc" else aux_budget_factory())
+        roster_union(found,lane_found,conflicts)
+        conflicts.update(lane_conflicts)
+        for n in lane_conflicts:found.pop(n,None)
     return found,sorted(conflicts),issues
 
 def seal(out,name,raw,key,aad):
@@ -217,6 +242,7 @@ def read_snapshot(blob,meta,key,expected_aad):
 
 def previews(day,key,budget):
     out=[]
+    if day not in ('20261128','20261129'):return out
     try:
         with tempfile.TemporaryDirectory() as tmp:
             p=Path(tmp);budget.download(PREVIEW_RUN,f'kyoto-impl33-upcoming-workout-{PREVIEW_RUN}',p)
@@ -233,7 +259,7 @@ def previews(day,key,budget):
 def previous(day,key,budget,*,on_index=lambda x:None):
     out=[]
     try:
-        for r in eligible_runs(budget,day,WORKFLOW)[:4]:
+        for r in eligible_runs(budget,day,WORKFLOW):
             rid=r['id']
             try:
                 with tempfile.TemporaryDirectory() as tmp:
@@ -377,15 +403,13 @@ def exact_link_map(raw,day):
 def repair_primary_links(day,items,prior_indexes,current,rosters,observed_now):
     """Generate an executable, bounded link repair from already authenticated
     originals; no fabricated path, query, alternative host or race identity.
-    Never replace a current link or request a known poststart race.
+    Never replace a currently observed link; late originals remain research evidence.
     """
     out={}
     target=datetime.fromisoformat(day_iso(day)).date()
     def eligible(n,stamp):
         t=utc(stamp)
-        return (target-timedelta(days=31)<=t.astimezone(JST).date()<=target
-            and t<=observed_now and n not in current and (n not in rosters or
-            (t<utc(rosters[n]['start']) and observed_now<utc(rosters[n]['start']))))
+        return t<=observed_now and n not in current
     def add(n,url,raw,stamp,kind,rid=None):
         if not eligible(n,stamp):return
         proof={'race':n,'candidate_url_sha256':digest(url.encode()),'source_sha256':digest(raw),
@@ -394,7 +418,7 @@ def repair_primary_links(day,items,prior_indexes,current,rosters,observed_now):
         old=out.get(n)
         if old is None or (proof['captured_utc'],proof['source_sha256'])>(old[1]['captured_utc'],old[1]['source_sha256']):
             out[n]=(url,proof)
-    for x in prior_indexes[:4]:
+    for x in prior_indexes:
         try:
             if type(x['run_id']) is not int or x['run_id']<=0:continue
             for n,url in exact_link_map(x['raw'],day).items():
@@ -407,7 +431,6 @@ def repair_primary_links(day,items,prior_indexes,current,rosters,observed_now):
             # inspect checks the exact canonical URL, visible date/race, and
             # unambiguous numbered or preview table, not a metadata claim.
             rec=inspect(x['raw'],day,n,x['url'],x['stamp'],((day,n,x['url']),))
-            if rec['result_section_present']:continue
             add(n,x['url'],x['raw'],x['stamp'],'AUTHENTICATED_SAVED_RACE_PAGE')
         except Exception:continue
     return dict(sorted(out.items()))
@@ -432,10 +455,9 @@ def collect_primary(day,items,rosters,fetch,clock=now,on_snapshot=lambda x:None,
     for n,(url,proof) in candidates.items():
         try:on_repair(proof)
         except Exception as e:
-            errors.append('LINK_REPAIR_CHECKPOINT:'+type(e).__name__);continue
+            errors.append('LINK_REPAIR_CHECKPOINT:'+type(e).__name__)
         urls[n]=url
     for n,url in sorted(urls.items()):
-        if n in rosters and clock()>=utc(rosters[n]['start']):continue
         cached=[x for x in items if x['race']==n and x['kind']=='PRIMARY' and primary_final(x,day)]
         # A complete previously fetched final source need not be fetched again.
         if cached:
@@ -506,13 +528,13 @@ def clock_variant_receipt(observations):
 
 def secondary_candidates(day,n,missing,roster,labels,fetch,cache):
     urls=set(SEEDS.get((day,n),[]))
-    if n in labels:
+    if n in labels or missing:
         for host,index in SECONDARY.items():
             try:
                 if host not in cache:cache[host]=fetch(index)
-                urls.update(candidate_links(cache[host],index,allowed_hosts={host},horse_names=[roster[k] for k in missing],race_name=labels[n]))
+                urls.update(candidate_links(cache[host],index,allowed_hosts={host},horse_names=[roster[k] for k in missing],race_name=labels.get(n,'')))
             except Exception:continue
-    return sorted(urls)[:4]
+    return sorted(urls)
 
 def secondary_record(x,name,day,start):
     if utc(x['stamp'])>=utc(start):return None
@@ -526,7 +548,7 @@ def secondary_record(x,name,day,start):
 
 def refresh_missing_secondary(day,n,missing,official,urls,items,fetch,save,attempted,*,clock=now):
     """Reuse complete cached records; refresh a known incomplete source once
-    per invocation while the race is still upcoming. Never refetch just
+    per invocation if a source is incomplete. Never refetch just
     because a cached page exists or overwrite a retained observation.
     """
     observations={k:[] for k in missing}
@@ -543,7 +565,7 @@ def refresh_missing_secondary(day,n,missing,official,urls,items,fetch,save,attem
         # and refresh only if it has no record for at least one missing horse.
         provider=urlsplit(url).hostname
         if not any(not any(v['provider']==provider for v in observations[k]) for k in missing):continue
-        if (n,url) in attempted or clock()>=utc(official['start']):continue
+        if (n,url) in attempted:continue
         attempted.add((n,url))
         try:
             raw=fetch(url)
@@ -601,15 +623,13 @@ def append_snapshot(out,report,key,x):
     checkpoint(out,report)
 
 def run(day,out,key,rid):
-    if day not in DAYS or os.environ.get('GITHUB_REPOSITORY')!=REPO or not str(rid).isdigit():raise ValueError('runtime_identity')
-    # Only the day before, or the designated race day, local Japan time.
-    today=now().astimezone(JST).date();target=datetime.fromisoformat(day_iso(day)).date()
-    if not target-timedelta(days=1)<=today<=target:raise ValueError('runtime_date')
+    require_meeting_day(day)
+    if os.environ.get('GITHUB_REPOSITORY')!=REPO or not str(rid).isdigit():raise ValueError('runtime_identity')
     out=Path(out);out.mkdir(exist_ok=True)
     report={'day':day,'run_id':int(rid),'official_roster_conflicts':[],'archive_errors':[],'source_errors':[],'snapshots':[],'races':[],'primary_index':{'state':'INDEX_NOT_SAVED','discovery_state':'NOT_EVALUATED'},'jra_requests':0,'production_coverage_authorized':False,'status':'SOURCE_ONLY_IN_PROGRESS','roster_recovery_state':'NOT_EVALUATED'}
     checkpoint(out,report)
-    roster,conflicts,errors=gather_official(day,key,Budget(55),sp_reader=os.environ.get('KYOTO_WORKOUT_SP_READER')) if today==target else ({},[],[])
-    report.update(official_roster_conflicts=conflicts,archive_errors=errors,roster_recovery_state='SAME_DAY_REPLAY_FINISHED' if today==target else 'PREDAY_WAIT',
+    roster,conflicts,errors=gather_official(day,key,Budget(55))
+    report.update(official_roster_conflicts=conflicts,archive_errors=errors,roster_recovery_state='MEETING_ARCHIVE_REPLAY_FINISHED',
         roster_source_races={lane:sorted(n for n,v in roster.items() if v.get('source_lane','pc')==lane) for lane in ('pc','auxiliary','sp')})
     checkpoint(out,report)
     saved_budget=Budget(55)
@@ -631,7 +651,7 @@ def run(day,out,key,rid):
     attempted=set()
     # Current observed supplemental pages can be frozen before the official roster.
     for (d,n),urls in SEEDS.items():
-        if d!=day or (n in roster and now()>=utc(roster[n]['start'])):continue
+        if d!=day:continue
         for url in urls:
             if any(x['kind']=='SECONDARY' and x['race']==n and x['url']==url for x in items):continue
             attempted.add((n,url))
@@ -650,12 +670,12 @@ def run(day,out,key,rid):
             for k in missing:
                 rec=secondary_record(x,o['roster'][k],day,o['start'])
                 if rec:obs[k].append({'provider':urlsplit(x['url']).hostname,'record':rec})
-        if missing and now()<utc(o['start']):
+        if missing:
             # Include observed previously saved secondary URLs even when the
             # current index omits them; keep exact URL, date/race and source.
             urls=set(secondary_candidates(day,n,missing,o['roster'],labels,fetch,cache))
             urls.update(x['url'] for x in items if x['kind']=='SECONDARY' and x['race']==n)
-            refreshed=refresh_missing_secondary(day,n,missing,o,sorted(urls)[:8],items,fetch,save,attempted)
+            refreshed=refresh_missing_secondary(day,n,missing,o,sorted(urls),items,fetch,save,attempted)
             for k,rows in refreshed.items():
                 for row in rows:
                     if row not in obs[k]:obs[k].append(row)
