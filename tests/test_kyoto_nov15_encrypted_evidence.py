@@ -112,4 +112,12 @@ class CryptoTests(unittest.TestCase):
     self.seal()
     with self.assertRaisesRegex(EvidenceCryptoRejected,"unsafe_source_or_destination"):
         self.seal()
+ def test_explicit_meeting_context_does_not_depend_on_process_day(self):
+    for day in ("20261129","20270104"):
+        enc=self.root/("enc-"+day);out=self.root/("raw-"+day)
+        encrypt_evidence(self.raw,enc,key_hex=KEY,repo=REPO,run_id=RUN,day=day)
+        with self.assertRaises(EvidenceCryptoRejected):
+            decrypt_evidence(enc,self.root/("wrong-"+day),key_hex=KEY,repo=REPO,run_id=RUN,day="20270105")
+        self.assertTrue(decrypt_evidence(enc,out,key_hex=KEY,repo=REPO,run_id=RUN,day=day)["authentication_tag_verified"])
+        self.assertEqual((out/"receipt.json").read_bytes(),(self.raw/"receipt.json").read_bytes())
 if __name__=="__main__": unittest.main()

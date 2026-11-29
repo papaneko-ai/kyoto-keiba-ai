@@ -110,7 +110,7 @@ def _key(key):
 
 def policy_days(report):
     source=report.get("day");target=report.get("next_day")
-    if not valid_meeting_day(source) or not valid_meeting_day(target) or source>=target:
+    if not valid_meeting_day(source) or (target is not None and (not valid_meeting_day(target) or source>=target)):
         raise ValueError("invalid_policy_meeting_context")
     return source,target
 
@@ -171,11 +171,20 @@ def derive(report):
     manual_verified=isinstance(manual,list) and any(
         isinstance(m,dict) and type(m.get("run_id")) is int and m["run_id"]>0
         and m.get("authenticated_pc_slot") is True for m in manual)
-    if ((report.get("all_run_metadata_screened") is not True and not manual_verified) or
-        report.get("github_run_listing_complete") is not True or
-        c.get("schema")!="kyoto_impl30_day_source_coverage.v1" or
-        c.get("day")!=source_day or c.get("race_denominator")!=12 or
-        type(c.get("authenticated_pc_slots")) is not int or c["authenticated_pc_slots"]<1):
+    generic=report.get("schema")=="kyoto_meeting_handoff.v1"
+    pc_count=c.get("authenticated_pc_slots")
+    sp_count=c.get("authenticated_sp_slots",0)
+    # A partial authenticated union can guide a recovery experiment. It is
+    # not proof that the missing fields were absent from every archive.
+    if generic:
+        evidence_ok=(type(pc_count) is int and pc_count>=0 and
+                     type(sp_count) is int and sp_count>=0 and pc_count+sp_count>0)
+    else:
+        evidence_ok=((report.get("all_run_metadata_screened") is True or manual_verified) and
+                     report.get("github_run_listing_complete") is True and
+                     type(pc_count) is int and pc_count>=1)
+    if (not evidence_ok or c.get("schema")!="kyoto_impl30_day_source_coverage.v1" or
+        c.get("day")!=source_day or c.get("race_denominator")!=12):
         return incomplete("SOURCE_INDEX_INCOMPLETE")
     races=c.get("races",{})
     if set(races)!=set(map(str,range(1,13))):
@@ -200,7 +209,12 @@ def derive(report):
         mode="PROFILE_RECOVERY";reason=label+"_PROFILE_OR_HISTORY_GAP"
     else:
         mode="BASELINE";reason="NO_SUPPORTED_ADAPTATION_NEEDED"
-    return {"mode":mode,"reason":reason,"counts":observed}
+    decision={"mode":mode,"reason":reason,"counts":observed}
+    if generic:
+        decision["coverage_scope"]="DISCOVERED_ARCHIVE_OBSERVATIONS_ONLY"
+        decision["all_archives_screened"]=report.get("all_run_metadata_screened") is True
+        decision["source_coverage_proved"]=False
+    return decision
 
 def make(report,*,repo,run_id,collector_sha,key):
     if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+",repo) or not str(run_id).isdigit() or not re.fullmatch(r"[a-f0-9]{40}",collector_sha):
@@ -269,7 +283,9 @@ def recover_signed_history(day,*,repo,collector_sha,key,api,download,deadline,mo
                         raise ValueError("invalid_policy_artifact_file")
                     return json.loads(p.read_text(encoding="utf8"))
                 report=read("report.json");doc=read("nextday_policy.json")
-                if policy_days(report)!=(source,day):continue
+                source_day,target_day=policy_days(report)
+                if source_day!=source or target_day not in (day,None):continue
+                if target_day is None and report.get("schema")!="kyoto_meeting_handoff.v1":continue
                 signer=doc.get("body",{}).get("collector_sha")
                 if not isinstance(signer,str) or not re.fullmatch(r"[a-f0-9]{40}",signer):continue
                 # The signer is the currently trusted collector or the exact
@@ -277,7 +293,10 @@ def recover_signed_history(day,*,repo,collector_sha,key,api,download,deadline,mo
                 # instruction. The old pinned pair is handled by legacy replay.
                 if signer not in (collector_sha,run.get("head_sha")):continue
                 mode=accept(doc,report,repo=repo,run_id=rid,collector_sha=signer,key=key)
-                return mode,"AUTHENTICATED_MEETING_HANDOFF_"+str(rid)
+                if mode=="BASELINE" and doc["body"]["decision"].get("reason") in {"SOURCE_INDEX_INCOMPLETE","RACE_DENOMINATOR_UNVERIFIED","COVERAGE_COUNTS_DISAGREE"}:
+                    continue
+                prefix="AUTHENTICATED_REUSABLE_HANDOFF_" if target_day is None else "AUTHENTICATED_MEETING_HANDOFF_"
+                return mode,prefix+str(rid)
         except Exception:continue
     return "BASELINE","NO_AUTHENTICATED_TARGET_HANDOFF"
 

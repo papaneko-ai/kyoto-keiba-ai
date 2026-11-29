@@ -1,0 +1,124 @@
+"""Meeting-scoped source handoff from authenticated stored originals.
+
+Read-only GitHub metadata/artifact access. No JRA HTTP, no DB writes. The
+meeting date is content identity, not the date an archive was uploaded.
+PC/aux and independently observed SP evidence are combined by existing
+original-byte readers. A bad artifact or incomplete index is local.
+"""
+from __future__ import annotations
+import argparse,json,os,re,subprocess,tempfile,time
+from pathlib import Path
+from diagnostics.kyoto_acquisition_context import require_meeting_day
+from diagnostics.kyoto_nov15_encrypted_evidence import decrypt_evidence
+from diagnostics.kyoto_impl30_day_coverage import extract_slot,combine
+from diagnostics.kyoto_impl39_sp_market_union import context,assess
+from diagnostics.kyoto_weekend_postflight import check_originals
+from diagnostics.kyoto_impl31_sp_saved_roster_audit import assess_checked
+from diagnostics.kyoto_impl30_nextday_adaptation import make
+
+def gather(day,*,repo,key,api,download,next_day=None,clock=time.monotonic,deadline=None):
+    require_meeting_day(day)
+    if next_day is not None:
+        require_meeting_day(next_day)
+        if next_day<=day:raise ValueError("invalid_next_meeting")
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+",repo):raise ValueError("invalid_repository")
+    if deadline is None:deadline=clock()+600
+    errors=[];seen={};conflicts=set();page=1;index_complete=False
+    while clock()<deadline:
+        try:
+            response=api(f"repos/{repo}/actions/artifacts?per_page=100&page={page}")
+            rows=response["artifacts"]
+            if not isinstance(rows,list):raise ValueError("artifact_index_shape")
+        except Exception as exc:
+            errors.append({"stage":"ARTIFACT_INDEX","error_class":type(exc).__name__});break
+        for a in rows:
+            if not isinstance(a,dict) or a.get("expired") is not False:continue
+            m=re.fullmatch(r"kyoto-(pc|sp|auxiliary)-([1-9][0-9]*)-([0-9]{8})",str(a.get("name","")))
+            if not m or m[3]!=day:continue
+            lane,rid=m[1],int(m[2]);wr=a.get("workflow_run")
+            if not isinstance(wr,dict) or wr.get("id")!=rid:
+                errors.append({"lane":lane,"run_id":rid,"stage":"ARTIFACT_RUN_BINDING"});continue
+            ident=(rid,lane)
+            if ident in seen and seen[ident]["id"]!=a.get("id"):conflicts.add(ident)
+            if type(a.get("id")) is not int or a["id"]<=0:
+                errors.append({"lane":lane,"run_id":rid,"stage":"ARTIFACT_ID"});continue
+            seen[ident]={"id":a["id"],"name":a["name"]}
+        total=response.get("total_count")
+        if type(total) is int and page*100>=total:
+            index_complete=True;break
+        if len(rows)<100:
+            index_complete=(type(total) is int and total<=(page-1)*100+len(rows))
+            break
+        page+=1
+    # Recover all available candidates, even with a partial artifact listing.
+    # Read PC/aux first so SP can supplement them. No per-date workflow map.
+    slots=[];sp_slots=[];receipts=[];run_meta={}
+    with tempfile.TemporaryDirectory(prefix="kyoto_generic_handoff_") as tmp:
+        for rid,lane in sorted(seen,key=lambda x:(x[1]=="sp",x[0],x[1])):
+            if clock()>=deadline:
+                errors.append({"stage":"ARCHIVE_READ_BUDGET_EXHAUSTED"});break
+            if (rid,lane) in conflicts:
+                errors.append({"run_id":rid,"lane":lane,"stage":"DUPLICATE_ARTIFACT_IDENTITY"});continue
+            try:
+                if rid not in run_meta:run_meta[rid]=api(f"repos/{repo}/actions/runs/{rid}")
+                run=run_meta[rid]
+                if (run.get("id")!=rid or run.get("head_repository",{}).get("full_name")!=repo
+                    or run.get("head_branch")!="main" or run.get("event") not in ("schedule","workflow_dispatch")
+                    or not str(run.get("path","")).split("@",1)[0].startswith(".github/workflows/")):
+                    raise ValueError("run_provenance")
+                item=seen[(rid,lane)]
+                with tempfile.TemporaryDirectory(dir=tmp) as jobdir:
+                    folder=Path(jobdir);cipher=folder/"cipher";cipher.mkdir();raw=folder/"raw"
+                    download(rid,item["name"],cipher)
+                    decrypt_evidence(cipher,raw,key_hex=key,repo=repo,run_id=str(rid),day=day)
+                    receipt=json.loads((raw/"receipt.json").read_text(encoding="utf8"))
+                    if receipt.get("day")!=day:raise ValueError("source_receipt_meeting")
+                    if lane=="sp":
+                        if receipt.get("channel")!="SP":raise ValueError("source_receipt_channel")
+                        post=check_originals(raw,day=day,channel="SP")
+                        if post.get("state")=="SP_PROVENANCE_REJECTED":raise ValueError("sp_provenance")
+                        slot=assess(raw,day,rid,post,assess_checked(raw,day,post),context(slots,day))
+                        if slot.get("races"):sp_slots.append(slot)
+                    else:
+                        if lane=="pc" and receipt.get("channel") not in ("PC",None):raise ValueError("source_receipt_channel")
+                        if lane=="auxiliary" and receipt.get("schema")!="kyoto_impl30_auxiliary_refresh.v1":raise ValueError("source_receipt_channel")
+                        slot=extract_slot(raw,day,rid)
+                        slots.append(slot)
+                    receipts.append({"run_id":rid,"lane":lane,"artifact_id":item["id"],"run_conclusion":run.get("conclusion"),
+                        "authenticated_originals":True,"replayed_races":len(slot.get("races",{}))})
+            except Exception as exc:
+                errors.append({"run_id":rid,"lane":lane,"stage":"ARCHIVE_REPLAY","error_class":type(exc).__name__})
+    coverage=combine(day,slots,sp_slots=sp_slots)
+    coverage["authenticated_sp_slots"]=len(sp_slots)
+    return {"schema":"kyoto_meeting_handoff.v1","day":day,"next_day":next_day,
+        "github_run_listing_complete":index_complete,
+        "all_run_metadata_screened":index_complete and not errors,
+        "archive_receipts":receipts,"archive_errors":errors,
+        "day_source_coverage":coverage,
+        "source_only":True,"source_network_requests":0,"full_data_acquisition_certified":False}
+
+def main():
+    p=argparse.ArgumentParser()
+    p.add_argument("--day",required=True,type=require_meeting_day)
+    p.add_argument("--next-day",type=require_meeting_day)
+    p.add_argument("--out",type=Path,required=True)
+    a=p.parse_args()
+    repo=os.environ["GITHUB_REPOSITORY"];key=os.environ["ARCHIVE_KEY"]
+    deadline=time.monotonic()+600
+    def timeout(maximum):
+        remaining=deadline-time.monotonic()
+        if remaining<=0:raise TimeoutError("handoff_deadline")
+        return min(maximum,remaining)
+    def api(path):
+        return json.loads(subprocess.check_output(["gh","api",path],text=True,stderr=subprocess.DEVNULL,timeout=timeout(15)))
+    def download(rid,name,folder):
+        subprocess.run(["gh","run","download",str(rid),"--repo",repo,"--name",name,"--dir",str(folder)],check=True,
+            stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=timeout(90))
+    report=gather(a.day,repo=repo,key=key,api=api,download=download,next_day=a.next_day,deadline=deadline)
+    a.out.mkdir()
+    with (a.out/"report.json").open("x",encoding="utf8") as f:json.dump(report,f,sort_keys=True,ensure_ascii=False)
+    sha=subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip()
+    doc=make(report,repo=repo,run_id=os.environ["GITHUB_RUN_ID"],collector_sha=sha,key=key)
+    with (a.out/"nextday_policy.json").open("x",encoding="utf8") as f:json.dump(doc,f,sort_keys=True,ensure_ascii=False)
+    print("MEETING_HANDOFF_REPLAYED_ARCHIVES="+str(len(report["archive_receipts"])))
+if __name__=="__main__":main()

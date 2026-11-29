@@ -29,5 +29,5 @@ jobs:
       - name: Verify changed paths and no new source requests
         run: |
           python -m compileall -q diagnostics
-          # Prior exact source tests are retained; run changed adaptation paths.
-          python -m unittest -v tests.test_kyoto_impl30_nextday_adaptation
+          # Exercise changed archive context and handoff creation/consumption.
+          python -m unittest -v tests.test_kyoto_meeting_handoff tests.test_kyoto_nov15_encrypted_evidence tests.test_kyoto_impl30_nextday_adaptation
