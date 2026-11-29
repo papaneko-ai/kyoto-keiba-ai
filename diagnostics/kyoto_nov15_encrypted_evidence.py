@@ -33,6 +33,8 @@ FILES |= {f"r{race:02d}_{filename}" for race in range(1, 13)
 FILES.add("g04_receipt.json")
 # G05 archived race conditions and per-horse body weight/unknown workout evidence.
 FILES.add("g05_receipt.json")
+# Previously verified official condition fragments; preserve exact names.
+FILES |= {"g05_official_cushion_fragment.html","g05_official_moisture_fragment.html"}
 # C10 structured auxiliary availability proof; no arbitrary new filenames.
 FILES.add("c10_auxiliary_coverage_receipt.json")
 # C11 fixed-name per-race/horse/market source digest/UTC evidence receipt.

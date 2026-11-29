@@ -15,6 +15,7 @@ from diagnostics.kyoto_impl39_sp_market_union import context,assess
 from diagnostics.kyoto_weekend_postflight import check_originals
 from diagnostics.kyoto_impl31_sp_saved_roster_audit import assess_checked
 from diagnostics.kyoto_impl30_nextday_adaptation import make
+from diagnostics.kyoto_meeting_condition_union import read as read_condition,combine as combine_conditions
 
 def gather(day,*,repo,key,api,download,next_day=None,clock=time.monotonic,deadline=None):
     require_meeting_day(day)
@@ -33,7 +34,7 @@ def gather(day,*,repo,key,api,download,next_day=None,clock=time.monotonic,deadli
             errors.append({"stage":"ARTIFACT_INDEX","error_class":type(exc).__name__});break
         for a in rows:
             if not isinstance(a,dict) or a.get("expired") is not False:continue
-            m=re.fullmatch(r"kyoto-(pc|sp|auxiliary)-([1-9][0-9]*)-([0-9]{8})",str(a.get("name","")))
+            m=re.fullmatch(r"kyoto-(pc|sp|auxiliary|cushion|moisture)-([1-9][0-9]*)-([0-9]{8})",str(a.get("name","")))
             if not m or m[3]!=day:continue
             lane,rid=m[1],int(m[2]);wr=a.get("workflow_run")
             if not isinstance(wr,dict) or wr.get("id")!=rid:
@@ -52,9 +53,9 @@ def gather(day,*,repo,key,api,download,next_day=None,clock=time.monotonic,deadli
         page+=1
     # Recover all available candidates, even with a partial artifact listing.
     # Read PC/aux first so SP can supplement them. No per-date workflow map.
-    slots=[];sp_slots=[];receipts=[];run_meta={}
+    slots=[];sp_slots=[];receipts=[];run_meta={};conditions=[]
     with tempfile.TemporaryDirectory(prefix="kyoto_generic_handoff_") as tmp:
-        for rid,lane in sorted(seen,key=lambda x:(x[1]=="sp",x[0],x[1])):
+        for rid,lane in sorted(seen,key=lambda x:((0 if x[1] in ("pc","auxiliary") else 1 if x[1]=="sp" else 2),x[0],x[1])):
             if clock()>=deadline:
                 errors.append({"stage":"ARCHIVE_READ_BUDGET_EXHAUSTED"});break
             if (rid,lane) in conflicts:
@@ -63,7 +64,7 @@ def gather(day,*,repo,key,api,download,next_day=None,clock=time.monotonic,deadli
                 if rid not in run_meta:run_meta[rid]=api(f"repos/{repo}/actions/runs/{rid}")
                 run=run_meta[rid]
                 if (run.get("id")!=rid or run.get("head_repository",{}).get("full_name")!=repo
-                    or run.get("head_branch")!="main" or run.get("event") not in ("schedule","workflow_dispatch")
+                    or run.get("head_branch")!="main" or run.get("event") not in (("schedule","workflow_dispatch","workflow_run") if lane in ("cushion","moisture") else ("schedule","workflow_dispatch"))
                     or not str(run.get("path","")).split("@",1)[0].startswith(".github/workflows/")):
                     raise ValueError("run_provenance")
                 item=seen[(rid,lane)]
@@ -73,6 +74,14 @@ def gather(day,*,repo,key,api,download,next_day=None,clock=time.monotonic,deadli
                     decrypt_evidence(cipher,raw,key_hex=key,repo=repo,run_id=str(rid),day=day)
                     receipt=json.loads((raw/"receipt.json").read_text(encoding="utf8"))
                     if receipt.get("day")!=day:raise ValueError("source_receipt_meeting")
+                    if lane in ("cushion","moisture"):
+                        workflow=str(run.get("path","")).split("@",1)[0]
+                        allowed={".github/workflows/kyoto-meeting-condition-source.yml", ".github/workflows/kyoto-20261128-29-cushion-source.yml" if lane=="cushion" else ".github/workflows/kyoto-moisture-source.yml"}
+                        if workflow not in allowed:raise ValueError("condition_workflow_identity")
+                        obs=read_condition(lane,raw,day)
+                        conditions.append({"run_id":rid,"artifact_id":item["id"],"lane":lane,"observation":obs})
+                        receipts.append({"run_id":rid,"lane":lane,"artifact_id":item["id"],"run_conclusion":run.get("conclusion"),"authenticated_originals":True,"replayed_condition":True})
+                        continue
                     if lane=="sp":
                         if receipt.get("channel")!="SP":raise ValueError("source_receipt_channel")
                         post=check_originals(raw,day=day,channel="SP")
@@ -90,11 +99,16 @@ def gather(day,*,repo,key,api,download,next_day=None,clock=time.monotonic,deadli
                 errors.append({"run_id":rid,"lane":lane,"stage":"ARCHIVE_REPLAY","error_class":type(exc).__name__})
     coverage=combine(day,slots,sp_slots=sp_slots)
     coverage["authenticated_sp_slots"]=len(sp_slots)
+    # Keep independent condition evidence even if not usable at prediction time.
+    # Condition aggregation failure cannot erase the core source coverage.
+    try:condition_union=combine_conditions(day,coverage,conditions)
+    except Exception as exc:condition_union={"day":day,"error_class":type(exc).__name__,"observations":[],"full_data_acquisition_certified":False}
     return {"schema":"kyoto_meeting_handoff.v1","day":day,"next_day":next_day,
         "github_run_listing_complete":index_complete,
         "all_run_metadata_screened":index_complete and not errors,
         "archive_receipts":receipts,"archive_errors":errors,
         "day_source_coverage":coverage,
+        "condition_sources":conditions,"condition_union":condition_union,
         "source_only":True,"source_network_requests":0,"full_data_acquisition_certified":False}
 
 def main():
