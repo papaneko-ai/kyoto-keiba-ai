@@ -7,9 +7,9 @@ assertion of the condition at the target's start nor a new source request.
 """
 import copy
 if __package__:
-    from .kyoto_semantic_data import digest,sha,utc,status
+    from .kyoto_semantic_data import digest,sha,utc,status,commit_verified_cell
 else:
-    from kyoto_semantic_data import digest,sha,utc,status
+    from kyoto_semantic_data import digest,sha,utc,status,commit_verified_cell
 
 FIELDS=("weather","turf_going","dirt_going")
 VALUES={"weather":("晴","曇","雨","小雨","雪","小雪"),
@@ -149,15 +149,14 @@ def apply(day,checked,raw,slots,sp_slots=(),*,allowed,allowed_sp=()):
             if len({p["value_digest"] for p in same})!=1:
                 unresolved.append({"race":race,"family":field,"reason":"SIMULTANEOUS_MEETING_OBSERVATIONS_CONFLICT","source_proofs":same})
                 continue
-            count=result["counts"][field]
-            if count["verified"]>=count["expected"]:raise ValueError("meeting_track_count")
             p=max(same,key=lambda p:(p["run_id"],p["source_race"],p["sha256"]))
             evidence={"family":field,**p,"target_start_utc":cutoff.isoformat(),
                       "observation_age_seconds":int((cutoff-latest).total_seconds()),
                       "publication_time_independently_verified":False,"race_time_value_verified":False,
                       "observation_scope":SCOPE,**status("VERIFIED_VALUE")}
-            row["bound_evidence"].append(evidence);row["missing"].remove(gaps[0]);count["verified"]+=1
-            added.append({"race":race,**evidence})
+            outcome=commit_verified_cell(result,row,field,evidence)
+            if outcome=="ADDED":added.append({"race":race,**evidence})
+            elif outcome!="ALREADY_PRESENT":unresolved.append({"race":race,"family":field,"reason":outcome,"source_proofs":same})
         if row.get("state")=="GAPS" and not row["missing"]:row["state"]="ALL_REVIEWED_CELLS_PRESENT"
     ledger={"schema":SCHEMA,"day":day,"source_scope":SCOPE,"added":added,"unresolved":unresolved,
             "source_observation_counts":{f:len(observations[f]) for f in FIELDS},
