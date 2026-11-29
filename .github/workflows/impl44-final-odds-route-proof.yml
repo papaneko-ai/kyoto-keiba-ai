@@ -36,6 +36,8 @@ jobs:
           python - <<'PY'
           import hashlib,io,json,os,subprocess,tempfile,zipfile
           from pathlib import Path
+          from bs4 import BeautifulSoup
+          import re
           from diagnostics.kyoto_nov15_encrypted_evidence import decrypt_evidence
           from diagnostics.kyoto_impl30_postrace_replay import reopen_navigation
           from diagnostics.kyoto_final_odds_route import seed_from_result,result_roster
@@ -62,7 +64,11 @@ jobs:
                           r,a,c,_=result_roster(original,meta['source_url'])
                           row.update(result_roster_count=len(r),active_count=len(a),cancelled_count=len(c))
                       except Exception as e:row['roster_error_class']=type(e).__name__
-                  except Exception as e:row.update(state='ROUTE_NOT_VERIFIED',error_class=type(e).__name__)
+                  except Exception as e:
+                      row.update(state='ROUTE_NOT_VERIFIED',error_class=type(e).__name__,reason=str(e)[:100])
+                      if race in (1,12) and isinstance(original,bytes):
+                          soup=BeautifulSoup(original.decode('cp932',errors='replace'),'html.parser')
+                          row['odds_anchor_structure']=[{'label':a.get_text(' ',strip=True)[:30],'id':a.get('id'),'class':a.get('class'),'parent_classes':a.parent.get('class'),'parent_id':a.parent.get('id'),'grandparent_id':a.parent.parent.get('id'),'onclick_pattern':re.sub(r'[0-9]+','#',re.sub(r'/[A-Za-z0-9]+(?=[\'\"])','/TOKEN',a.get('onclick','')))[:160],'href_type': 'observed_odds_path' if 'accessO.html' in a.get('href','') else 'other'} for a in soup.select('a') if ('オッズ' in a.get_text(' ',strip=True) or 'accessO.html' in a.get('onclick','') or 'accessO.html' in a.get('href',''))][:20]
                   report['races'][str(race)]=row
           report['observed_routes']=sum(x['state']=='OBSERVED_ROUTE' for x in report['races'].values())
           report['direct_routes']=sum(x.get('direct_race_action') is True for x in report['races'].values())
