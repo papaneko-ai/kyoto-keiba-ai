@@ -1,0 +1,26 @@
+{
+  "schema": "kyoto_next_meeting_moisture_plan.v1",
+  "venue": "KYOTO",
+  "checked_date": "2026-11-29",
+  "planned_days": [
+    "20270104",
+    "20270105"
+  ],
+  "official_sources": [
+    "https://www.jra.go.jp/news/202611/111701.html",
+    "https://www.jra.go.jp/keiba/program/2027/pdf/bangumi/kyoto1.pdf",
+    "https://www.jra.go.jp/news/202611/112703.html"
+  ],
+  "calendar_status": "PUBLISHED_PLAN_SUBJECT_TO_FORMAL_CONFIRMATION",
+  "workflow": ".github/workflows/kyoto-moisture-source.yml",
+  "source_pin": "6c22a0e5914d43eef21280512a6b5b8f8b9fa743",
+  "activation": "EXTERNAL_DISPATCH_NOT_CONFIGURED",
+  "dispatch_input": {
+    "confirmation": "MOISTURE-SOURCE-ONLY",
+    "race_day": "EXACT_APPROVED_KYOTO_DAY"
+  },
+  "slot_policy": "First authorized prestart acquisition and additional only if unresolved/current measurements need refresh; align with whole meeting plan, verify calendar and provider deployment before enabling.",
+  "historical_research_prestart_credit": 0,
+  "other_venue": false,
+  "native_live_schedule": false
+}

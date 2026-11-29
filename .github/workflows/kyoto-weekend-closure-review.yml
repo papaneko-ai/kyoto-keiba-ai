@@ -23,6 +23,9 @@ on:
       - 'diagnostics/kyoto_day_item_repair_worklist.py'
       - 'diagnostics/kyoto_market_applicability.py'
       - 'diagnostics/kyoto_sp_weight_union.py'
+      - 'diagnostics/kyoto_moisture_day_union.py'
+      - 'tests/test_kyoto_moisture_day_union.py'
+      - '.github/workflows/kyoto-moisture-source.yml'
       - 'tests/test_kyoto_sp_weight_union.py'
       - 'diagnostics/kyoto_official_market_sale_report.py'
       - 'tests/test_kyoto_market_applicability.py'
@@ -40,6 +43,9 @@ on:
       - 'diagnostics/kyoto_day_item_repair_worklist.py'
       - 'diagnostics/kyoto_market_applicability.py'
       - 'diagnostics/kyoto_sp_weight_union.py'
+      - 'diagnostics/kyoto_moisture_day_union.py'
+      - 'tests/test_kyoto_moisture_day_union.py'
+      - '.github/workflows/kyoto-moisture-source.yml'
       - 'tests/test_kyoto_sp_weight_union.py'
       - 'diagnostics/kyoto_official_market_sale_report.py'
       - 'tests/test_kyoto_market_applicability.py'
@@ -70,7 +76,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11.18'
-      - run: python -m unittest -v tests.test_kyoto_weekend_closure_review tests.test_kyoto_repair_control tests.test_kyoto_fixed_risk_worklist tests.test_kyoto_market_applicability tests.test_kyoto_sp_weight_union
+      - run: python -m unittest -v tests.test_kyoto_weekend_closure_review tests.test_kyoto_repair_control tests.test_kyoto_fixed_risk_worklist tests.test_kyoto_market_applicability tests.test_kyoto_sp_weight_union tests.test_kyoto_moisture_day_union
         env:
           KYOTO_TEST_FIXED_RISK_REGISTER: fixed-risk-source/docs/diagnostics/KYOTO_REVERSE_FMEA_GAP_REGISTER_20261116.json
   review:
@@ -106,6 +112,13 @@ jobs:
           path: trusted-cushion-reader
           persist-credentials: false
       - uses: actions/checkout@v4
+        if: ${{ env.TARGET_DAY == '20261129' }}
+        continue-on-error: true
+        with:
+          ref: '6c22a0e5914d43eef21280512a6b5b8f8b9fa743'
+          path: trusted-moisture-reader
+          persist-credentials: false
+      - uses: actions/checkout@v4
         continue-on-error: true
         with:
           ref: '5a16e23d0f2148581dbe0b965d4672b22735602e'
@@ -136,6 +149,7 @@ jobs:
           export KYOTO_TARGET_DAY="$TARGET_DAY"
           export KYOTO_WORKOUT_READER="$GITHUB_WORKSPACE/trusted-workout-reader"
           export KYOTO_CUSHION_READER="$GITHUB_WORKSPACE/trusted-cushion-reader"
+          export KYOTO_MOISTURE_READER="$GITHUB_WORKSPACE/trusted-moisture-reader"
           export KYOTO_FIXED_RISK_REGISTER="$GITHUB_WORKSPACE/fixed-risk-source/docs/diagnostics/KYOTO_REVERSE_FMEA_GAP_REGISTER_20261116.json"
           export KYOTO_CUSHION_HTTP_APPROVED=NO
           cd trusted-reader

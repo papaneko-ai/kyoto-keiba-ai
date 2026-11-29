@@ -14,6 +14,7 @@ if __package__:
     from .kyoto_day_item_repair_worklist import build as item_repair_worklist
     from .kyoto_market_applicability import replay_reports,apply as apply_market_applicability
     from .kyoto_sp_weight_union import apply_sp_weights
+    from .kyoto_moisture_day_union import review as review_moisture, apply as apply_moisture
 else:
     from kyoto_repair_control import recover_collection
     from kyoto_fixed_risk_worklist import worklist, continuity_worklist, continuity_summary
@@ -22,6 +23,7 @@ else:
     from kyoto_day_item_repair_worklist import build as item_repair_worklist
     from kyoto_market_applicability import replay_reports,apply as apply_market_applicability
     from kyoto_sp_weight_union import apply_sp_weights
+    from kyoto_moisture_day_union import review as review_moisture, apply as apply_moisture
 
 REPO="papaneko-ai/kyoto-keiba-ai"
 DAYS=("20261128","20261129")
@@ -805,6 +807,15 @@ def review(day,now,out,*,use_checkpoint=False):
         try:
             report["independent_cushion_day_replay"]=review_cushion(day,metadata["cushion-source.yml"],coverage,key,os.environ["KYOTO_CUSHION_READER"])
         except Exception as exc:report["independent_cushion_day_replay_error"]=type(exc).__name__
+        if day=="20261129":
+            try:
+                moisture=review_moisture(day,coverage,key,os.environ["KYOTO_MOISTURE_READER"])
+                merged,added=apply_moisture(report["coverage"],moisture)
+                moisture["added_prestart_by_field"]=added
+                report["independent_moisture_day_replay"]=moisture
+                report["coverage"]=merged
+                (out/"moisture_day_ledger.json").write_bytes(canon(moisture)+b"\n")
+            except Exception as exc:report["independent_moisture_day_replay_error"]=type(exc).__name__
     except Exception as exc:
         report["coverage_replay_error"]=type(exc).__name__
         if daytime_checkpoint is not None:
@@ -863,6 +874,10 @@ def review(day,now,out,*,use_checkpoint=False):
         c=report["independent_cushion_day_replay"]
         summary.append(f"- クッション値独立原本: authenticated={len(c['authenticated_observations'])}, prestart={c['prestart_verified_races']}/12, replay_errors={len(c['replay_errors'])}; separate ledger, no full acquisition credit.")
     elif "independent_cushion_day_replay_error" in report:summary.append("- クッション値独立照合未完: "+report["independent_cushion_day_replay_error"])
+    if "independent_moisture_day_replay" in report:
+        m=report["independent_moisture_day_replay"]
+        summary.append(f"- 含水率独立原本: historical_fields={m['historical_field_count']}/4 / 発走前追加={m['added_prestart_by_field']} / 原本={len(m['authenticated_sources'])} / errors={len(m['replay_errors'])+len(m['source_errors'])}。測定と取得時点を区別。")
+    elif "independent_moisture_day_replay_error" in report:summary.append("- 含水率独立照合未完: "+report["independent_moisture_day_replay_error"])
     if "cancellation_review" in report:
         c=report["cancellation_review"]
         summary.append(f"- 取消馬独立照合: races={len(c['races'])}, replay_errors={len(c['errors'])}; 馬体重・増減のみ対象外（登録馬・他項目の分母は維持）。")
