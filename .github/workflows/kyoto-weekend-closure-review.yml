@@ -21,6 +21,7 @@ on:
       - '.github/workflows/kyoto-weekend-closure-review.yml'
       - 'diagnostics/kyoto_weekend_closure_review.py'
       - 'diagnostics/kyoto_day_item_repair_worklist.py'
+      - 'diagnostics/kyoto_meeting_track_union.py'
       - 'diagnostics/kyoto_market_applicability.py'
       - 'diagnostics/kyoto_sp_weight_union.py'
       - 'diagnostics/kyoto_moisture_day_union.py'
@@ -44,6 +45,7 @@ on:
     paths:
       - 'diagnostics/kyoto_weekend_closure_review.py'
       - 'diagnostics/kyoto_day_item_repair_worklist.py'
+      - 'diagnostics/kyoto_meeting_track_union.py'
       - 'diagnostics/kyoto_market_applicability.py'
       - 'diagnostics/kyoto_sp_weight_union.py'
       - 'diagnostics/kyoto_moisture_day_union.py'
