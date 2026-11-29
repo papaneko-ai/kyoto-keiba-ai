@@ -6,7 +6,7 @@ binds the observed official source card, UTC, and exact named roster.
 import re
 import unicodedata
 from bs4 import BeautifulSoup
-from diagnostics.kyoto_g05_conditions import _MASS
+from diagnostics.kyoto_g05_conditions import parse_current_weight
 
 def norm(text):
     return unicodedata.normalize("NFKC",text).replace("−","-").strip()
@@ -19,9 +19,7 @@ def parse_value(text):
     text=norm(text)
     # Explicit units/label may be printed next to a current body mass.
     text=re.sub(r"^馬体重\s*[:：]?\s*","",text)
-    m=_MASS.fullmatch(text)
-    if not m:return None,None
-    return int(m[1]),int(m[2]) if m[2] is not None else None
+    return parse_current_weight(text)
 
 def current_composite(text):
     """The official mobile horse cell may combine sex/age, coat and mass."""

@@ -6,7 +6,7 @@ Every value includes original SHA/UTC and a missingness state. A racecard's
 capture timestamp is distinct from the publication time (usually unproven).
 """
 from __future__ import annotations
-import hashlib,json,re
+import hashlib,json,re,unicodedata
 from datetime import datetime,timezone,timedelta
 from pathlib import Path
 from bs4 import BeautifulSoup
@@ -105,6 +105,17 @@ def _race_fields(raw):
             extracted[f]=next(iter(values))
     return extracted
 
+def parse_current_weight(text):
+    """Parse only a scoped current-weight field. Preserve printed mass when
+    the *transition* is explicitly unavailable; do not infer a delta."""
+    if not isinstance(text,str):return None,None
+    text=unicodedata.normalize("NFKC",text).replace("−","-").strip()
+    match=_MASS.fullmatch(text)
+    if match:return int(match[1]),int(match[2]) if match[2] is not None else None
+    missing_delta=re.fullmatch(r"([3-6][0-9]{2})\s*(?:kg)?\s*\(\s*(?:未発表|不明|未計量)\s*\)",text)
+    if missing_delta:return int(missing_delta[1]),None
+    return None,None
+
 def _body_weights(raw,expected_numbers,*,expected_cancelled=()):
     soup=BeautifulSoup(raw.decode("cp932",errors="replace"),"html.parser")
     tables=[t for t in soup.select("table") if
@@ -155,10 +166,7 @@ def _body_weights(raw,expected_numbers,*,expected_cancelled=()):
         # instead of silently choosing one or erasing other horses.
         if candidate is not None:
             text=candidate.get_text(" ",strip=True)
-            match=_MASS.fullmatch(text)
-            if match:
-                value=int(match.group(1))
-                if match.group(2) is not None:change=int(match.group(2))
+            value,change=parse_current_weight(text)
         if num in result:raise G05Rejected("duplicate_weight_row")
         result[num]=(value,change)
     if set(result)!=set(expected) or (cancelled and (ordinal!=len(expected) or numeric<2)):

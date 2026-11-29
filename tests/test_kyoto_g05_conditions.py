@@ -132,7 +132,7 @@ class G05Tests(unittest.TestCase):
                     +'</table></html>').encode('cp932')
         debut='<div class="cell weight">416kg <span class="transition">(初出走)</span></div>'
         self.assertEqual(_body_weights(raw([('1',debut),('2',debut.replace('416kg ','446kg'))]),[1,2]),{1:(416,None),2:(446,None)})
-        self.assertEqual(_body_weights(raw([('1',debut.replace('初出走','未発表')),('2',debut.replace('416','0'))]),[1,2]),{1:(None,None),2:(None,None)})
+        self.assertEqual(_body_weights(raw([('1',debut.replace('初出走','未発表')),('2',debut.replace('416','0'))]),[1,2]),{1:(416,None),2:(None,None)})
         mobile='<div id="raceTitle"><div class="kyosoJoken"><span>天候:曇　ダート:良</span></div></div>'
         self.assertEqual(_race_fields(mobile.encode('cp932')),{'weather':'曇','turf_going':None,'dirt_going':'良'})
         self.assertIsNone(_race_fields(('<div class="record_unit">'+mobile+'</div>').encode('cp932'))['weather'])
@@ -173,6 +173,13 @@ class G05Tests(unittest.TestCase):
         self.assertEqual(_race_fields(raw(wx,turf,turf,dirt)),{"weather":"晴","turf_going":"良","dirt_going":"稍重"})
         self.assertEqual(_race_fields(('<div class="record_unit">'+raw(wx,dirt).decode("cp932")+'</div>').encode("cp932")),{"weather":None,"turf_going":None,"dirt_going":None})
 
+    def test_current_mass_and_explicit_unavailable_transition(self):
+        from diagnostics.kyoto_g05_conditions import parse_current_weight
+        for raw,expected in (("４８０ｋｇ（＋４）",(480,4)),("480kg (−4)",(480,-4)),("480kg (0)",(480,0)),
+            ("480kg (初出走)",(480,None)),("480kg (未発表)",(480,None)),("480kg (不明)",(480,None)),
+            ("未発表",(None,None)),("480kg (56kg)",(None,None)),("前走480kg (+4)",(None,None)),
+            ("480kg (未発表) 499kg",(None,None)),("480kg (取消)",(None,None))):
+            self.assertEqual(parse_current_weight(raw),expected,raw)
     def test_current_race_caption_is_not_historical_table_content(self):
         from diagnostics.kyoto_g05_conditions import _race_fields
         def block(label,value,cls):

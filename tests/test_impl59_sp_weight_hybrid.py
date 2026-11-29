@@ -20,7 +20,7 @@ class WeightHybrid(unittest.TestCase):
         self.assertEqual(extract(card(),NAMES),{1:(480,4),2:(446,None)})
         self.assertEqual(extract(card(header="前走馬体重"),NAMES),{})
         self.assertEqual(extract(card(weights=("馬体重:480kg (+4)","446kg (初出走)","未発表"),header="情報"),NAMES),{1:(480,4)})
-        self.assertEqual(extract(card(weights=("480kg (-4)","446kg (0)","520kg (未発表)")),NAMES),{1:(480,-4),2:(446,0)})
+        self.assertEqual(extract(card(weights=("480kg (-4)","446kg (0)","520kg (未発表)")),NAMES),{1:(480,-4),2:(446,0),3:(520,None)})
     def test_observed_composite_horse_cell_and_history_boundary(self):
         header="馬名 / 単勝オッズ(人気) 性齢 / 毛色 / 馬体重 騎手名(負担重量) / 調教師名"
         def composite(weights,head=header):
