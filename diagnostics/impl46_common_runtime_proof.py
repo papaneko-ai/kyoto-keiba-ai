@@ -13,7 +13,7 @@ from diagnostics.kyoto_meeting_handoff import gather
 from diagnostics.kyoto_impl30_nextday_adaptation import make,accept
 
 REPO=os.environ["GITHUB_REPOSITORY"];KEY=os.environ["ARCHIVE_KEY"];ROOT=Path(os.environ["GITHUB_WORKSPACE"])
-DAY="20261129";PIN="41e327e23df8e7ca911ba3e2e29392f330ad1f98"
+DAY="20261129";PIN="14ecb9db3271330a51fb43bcacaa7607b3429eb8"
 PROOF_ID=15305015008
 PROOF_DIGEST="5bbbc0e6cb88036f3b746cd8240c937fbf64ff833c9675fd1dff086c544a61d0"
 def sha(b):return hashlib.sha256(b).hexdigest()
@@ -925,7 +925,7 @@ def auxiliary_pair_connection():
     from diagnostics.kyoto_impl31_sp_saved_roster_audit import assess_checked
     from diagnostics.kyoto_impl39_sp_market_union import assess,context
     from diagnostics.kyoto_impl39_aux_gap_recovery import missing_records,_utc,MARKETS
-    candidate_run=46343832657
+    candidate_run=46345086467
     run=json.loads(gh(f"actions/runs/{candidate_run}"))
     assert run["head_sha"]==PIN and run["status"]=="completed" and run["conclusion"]=="success"
     # Earlier three slots have no verified SP market originals. Reuse the
@@ -967,17 +967,26 @@ def auxiliary_pair_connection():
                 # Reuse it; now measure numeric recovery on the affected slot.
                 observations=sp.get("market_original_observations",[])
                 numeric=[]
+                # Keep the successful quinella baseline, rather than treating
+                # a bracket issue as a failure of those seven markets.
                 for obs in observations:
                     certified=sp["races"].get(str(obs["race"]),{}).get("markets",{}).get(obs["market"])
                     numeric.append({"race":obs["race"],"market":obs["market"],"source_sha256":obs["source_sha256"],
                         "observed_pair_cells":obs["observed_pair_cells"],"observed_numeric_cells":obs["observed_numeric_cells"],
-                        "unresolved_pair_rows":obs["unresolved_pair_rows"],
+                        "unresolved_pair_rows":obs["unresolved_pair_rows"],"unassigned_numeric_cells":obs.get("unassigned_numeric_cells",0),
                         "certified_pairs":certified["pair_count"] if certified else 0,
                         "certified_market":bool(certified)})
                 (out/"sp_market_observations.json").write_text(json.dumps(observations,sort_keys=True)+"\n")
                 (out/"sp_numeric_recovery.json").write_text(json.dumps(numeric,sort_keys=True)+"\n")
                 print("E62_SP_NUMERIC_RECOVERY",json.dumps(numeric,sort_keys=True),flush=True)
                 assert len(observations)==13 and all(x["cell_count"]>0 for x in observations), "market original research observation incomplete"
+                # The previous real-original proof established these seven
+                # quinella counts. This comparison guards existing success.
+                previous_q={6:91,7:105,8:78,9:28,10:78,11:66,12:136}
+                assert {v["race"]:v["certified_pairs"] for v in numeric if v["market"]=="quinella"}==previous_q
+                # Bracket results are reported individually without suppressing
+                # the positive quinella or research observations.
+
                 # Retain source-stage evidence even if the positive integration
                 # assertion fails; never publish names, links or raw pages.
                 stages=[]
@@ -1042,7 +1051,7 @@ def auxiliary_pair_connection():
                     "secondary_coverage_failure_kept_races":fallback})
     (out/"planner_evidence.json").write_text(json.dumps(summaries,sort_keys=True)+"\n")
     assert sum(x["sp_market_rows"] for x in summaries)>0, "no eligible SP market row; inspect retained stage and planner evidence"
-    return {"candidate_run_id":candidate_run,"candidate_tests":17,"samples":summaries,"sp_numeric_recovery":numeric,
+    return {"candidate_run_id":candidate_run,"candidate_tests":18,"samples":summaries,"sp_numeric_recovery":numeric,
         "additional_reuse_races_in_sample":sum(len(x["additional_reuse_races"]) for x in summaries),
         "eligible_records_kept_after_coverage_loss":sum(len(x["secondary_coverage_failure_kept_races"]) for x in summaries),
         "source_network_requests":0,"actual_http_savings_measured":False,"new_actual_coverage_credit":0,"full_acquisition_certified":False}
