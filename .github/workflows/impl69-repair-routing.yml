@@ -1,0 +1,29 @@
+name: E69 fixed repair routing to established producers
+on:
+  push:
+    branches: ['candidate/impl57-e69-repair-routing']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11.18'
+      - run: PYTHONPATH=. python diagnostics/impl69_repair_routing_proof.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: impl69-repair-routing-proof
+          path: repair-routing-proof/
+          retention-days: 90
+          if-no-files-found: warn
