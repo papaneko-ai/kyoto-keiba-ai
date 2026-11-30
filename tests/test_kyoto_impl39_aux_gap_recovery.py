@@ -83,6 +83,7 @@ class AuxGap(unittest.TestCase):
         def bind(urls):return bind_observed_sp({1:row},{"sp_links":{"1":urls}},lambda:STAMP)[1]["race_spec"]
         for bad in ({},{sp:END},{sp:"2026-11-28T04:00:00Z"},{sp:STAMP,alt:STAMP},{sp.replace("50601","50602"):STAMP}):
             self.assertEqual(bind(bad).sp_racecard_url,"")
+        self.assertEqual(bind({sp:"2026-11-28T23:30:00Z"}).sp_racecard_url,sp)
         bound=bind({sp:STAMP});self.assertEqual(bound.sp_racecard_url,sp);self.assertEqual(bound.pc_racecard_url,pc)
         self.assertEqual(row["race_spec"].sp_racecard_url,"")
         c,s,t=self.make()

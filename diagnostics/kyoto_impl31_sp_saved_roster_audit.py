@@ -11,7 +11,7 @@ from pathlib import Path
 from datetime import datetime, timezone, timedelta
 from urllib.parse import urlsplit, parse_qs
 from bs4 import BeautifulSoup
-from diagnostics.kyoto_acquisition_context import valid_meeting_day
+from diagnostics.kyoto_acquisition_context import valid_meeting_day, observed_meeting_day
 from diagnostics.jra_pc_sp_benchmark import sp_rows
 from diagnostics.kyoto_weekend_postflight import check_originals
 from diagnostics.kyoto_weekend_sp_discovery import observed_kyoto_race_candidates
@@ -136,7 +136,7 @@ def assess_checked(root,day,post,*,observed_links=None):
                     row=verified[name];raw=(root/name).read_bytes()
                     if (digest(raw)!=row['sha256'] or x.get('sha256')!=row['sha256']
                         or utc(x['captured_at_utc'])!=utc(row['captured_at_utc'])
-                        or utc(row['captured_at_utc']).strftime('%Y%m%d')!=day):continue
+                        or observed_meeting_day(utc(row['captured_at_utc']))!=day):continue
                     if not isinstance(x.get('url'),str):continue
                     u=urlsplit(x['url'])
                     if u.scheme!='https' or u.netloc not in ('sp.jra.jp','app.jra.jp') or u.fragment:continue

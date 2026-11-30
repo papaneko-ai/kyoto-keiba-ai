@@ -1,6 +1,6 @@
 """Independent SP market originals fill PC-bound gaps or separately proved SP-only source rosters."""
 from hashlib import sha256
-from diagnostics.kyoto_acquisition_context import valid_meeting_day
+from diagnostics.kyoto_acquisition_context import valid_meeting_day, observed_meeting_day
 from datetime import datetime,timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -64,7 +64,7 @@ def standalone_roster(raw,day,number,stamp,sha):
     if len(times)!=1:raise ValueError("sp_start_unverified")
     h,m=next(iter(times))
     start=datetime(int(day[:4]),int(day[4:6]),int(day[6:]),h,m,tzinfo=timezone(timedelta(hours=9))).astimezone(timezone.utc)
-    if stamp.strftime("%Y%m%d")!=day or stamp>=start:raise ValueError("sp_poststart")
+    if observed_meeting_day(stamp)!=day or stamp>=start:raise ValueError("sp_poststart")
     named_digest=digest(named)
     ident=digest({"kind":"INDEPENDENT_SP_PRESTART_ROSTER","named_digest":named_digest})
     return {"roster_digest":ident,"named_roster_digest":named_digest,"start_utc":start.isoformat(),
@@ -172,7 +172,7 @@ def assess(root,day,run_id,post,rosters,pc_context):
             if p.is_symlink() or not p.is_file() or not 0<p.stat().st_size<=1500000:continue
             raw=p.read_bytes();stamp=utc(meta["captured_at_utc"])
             if (sha256(raw).hexdigest()!=meta["sha256"] or meta["sha256"]!=observed["source_sha256"]
-                or stamp!=utc(observed["captured_at_utc"]) or stamp.strftime("%Y%m%d")!=day):continue
+                or stamp!=utc(observed["captured_at_utc"]) or observed_meeting_day(stamp)!=day):continue
             independent=None
             try:
                 independent=standalone_roster(raw,day,number,stamp,meta["sha256"])
@@ -201,7 +201,7 @@ def assess(root,day,run_id,post,rosters,pc_context):
                 p=root/(prefix+name);m=verified[p.name]
                 if not p.is_file() or p.is_symlink() or not 0<p.stat().st_size<=1500000:raise ValueError("sp_original")
                 raw=p.read_bytes();stamp=utc(m["captured_at_utc"])
-                if sha256(raw).hexdigest()!=m["sha256"] or stamp.strftime("%Y%m%d")!=day or stamp>=start:raise ValueError("sp_original_time")
+                if sha256(raw).hexdigest()!=m["sha256"] or observed_meeting_day(stamp)!=day or stamp>=start:raise ValueError("sp_original_time")
                 return raw,stamp,m["sha256"]
             card,card_time,card_sha=raw_at("official_sp_racecard.html")
             if card_sha!=observed["source_sha256"] or card_time!=utc(observed["captured_at_utc"]):continue

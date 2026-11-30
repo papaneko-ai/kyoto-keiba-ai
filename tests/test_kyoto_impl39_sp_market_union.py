@@ -39,6 +39,21 @@ class SPUnion(unittest.TestCase):
                     post=check_originals(p,day=DAY,channel="SP")
                     return assess(p,DAY,2,post,assess_checked(p,DAY,post),bound)
                 result=replay()
+                # Same local meeting, 08:30 JST, but preceding UTC date.
+                early="2026-11-28T23:30:00Z"
+                for key in ("racecard","sp_odds_menu","sp_quinella","sp_bracket_quinella"):
+                    rec[key+"_captured_at_utc"]=early
+                emit()
+                early_result=replay()
+                self.assertTrue(early_result["races"]["11"]["paired_same_slot"])
+                self.assertEqual(combine(DAY,[pc],sp_slots=[early_result])["totals"]["paired_same_slot_races"],1)
+                for key in ("racecard","sp_odds_menu","sp_quinella","sp_bracket_quinella"):
+                    rec[key+"_captured_at_utc"]="2026-11-28T14:59:59Z"
+                emit()
+                self.assertEqual(replay()["races"],{})
+                for key in ("racecard","sp_odds_menu","sp_quinella","sp_bracket_quinella"):
+                    rec[key+"_captured_at_utc"]=STAMP
+                emit()
                 self.assertTrue(result["races"]["11"]["paired_same_slot"])
                 c=combine(DAY,[pc],sp_slots=[result])
                 self.assertEqual(c["totals"]["racecards"],1)

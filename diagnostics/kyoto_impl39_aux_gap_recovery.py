@@ -10,7 +10,7 @@ from pathlib import Path
 from datetime import timedelta,datetime,timezone
 from zoneinfo import ZoneInfo
 from types import SimpleNamespace
-from diagnostics.kyoto_acquisition_context import valid_meeting_day
+from diagnostics.kyoto_acquisition_context import valid_meeting_day, observed_meeting_day
 from dataclasses import replace
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
@@ -73,7 +73,7 @@ def market_primary_plan(records,current,roster,prior,day,clock):
                         m=old["markets"][market];channel=m["channel"]
                         if channel not in links or not links[channel] or m["cancelled_horses"]!=cancelled:continue
                         stamp=_utc(m["utc"])
-                        if stamp.strftime("%Y%m%d")!=day or not stamp<cutoff or stamp>now:continue
+                        if observed_meeting_day(stamp)!=day or not stamp<cutoff or stamp>now:continue
                         if not re.fullmatch(r"[0-9a-f]{64}",m["sha256"]) or type(m["pair_count"]) is not int or m["pair_count"]<=0:continue
                         ev={"run_id":str(slot["run_id"]),"sha256":m["sha256"],"utc":stamp.isoformat()}
                         if ev not in evidence[channel]:evidence[channel].append(ev)
@@ -277,7 +277,7 @@ def bind_observed_sp(records,prior,clock):
             for url,stamp in links.items():
                 try:
                     t=_utc(stamp)
-                    if t.strftime("%Y%m%d")==day and t<=now and t<cutoff and exact_mobile_race(url,day,n):eligible.append(url)
+                    if observed_meeting_day(t)==day and t<=now and t<cutoff and exact_mobile_race(url,day,n):eligible.append(url)
                 except (ValueError,TypeError,AttributeError):continue
             if len(eligible)!=1:continue
             bound=replace(spec,sp_racecard_url=eligible[0]).validate(require_channels=("PC","SP"))
@@ -299,7 +299,7 @@ def cached_profile_proved(prior,row,race,horse,url,day,cutoff,now):
         if (cached["day"]!=day or cached["name"]!=horse["name"] or cached["url"]!=url
             or not re.fullmatch(r"[0-9]+",str(cached["run_id"])) or type(raw) is not bytes
             or not 0<len(raw)<=MAX_PROFILE or sha256(raw).hexdigest()!=cached["sha256"]
-            or when.strftime("%Y%m%d")!=day or not when<cutoff or when>now):
+            or observed_meeting_day(when)!=day or not when<cutoff or when>now):
             return False
         for slot in prior["slots"]:
             if slot.get("day")!=day or str(slot.get("run_id"))!=str(cached["run_id"]):continue

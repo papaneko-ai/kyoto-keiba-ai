@@ -7,7 +7,7 @@ different registered rosters remain conflicts, never silently combined.
 """
 from datetime import date,datetime,timezone
 from zoneinfo import ZoneInfo
-from diagnostics.kyoto_acquisition_context import valid_meeting_day
+from diagnostics.kyoto_acquisition_context import valid_meeting_day, observed_meeting_day
 from hashlib import sha256
 from pathlib import Path
 import json,re,tarfile,tempfile
@@ -45,7 +45,7 @@ def independent_track(root,day):
         stored=json.loads(receipt.read_text(encoding="utf8"))
         stamp=_utc(stored["captured_at_utc"])
         requested=_utc(stored["requested_at_utc"])
-        if stamp.strftime("%Y%m%d")!=day or requested.strftime("%Y%m%d")!=day or requested>stamp:return {}
+        if observed_meeting_day(stamp)!=day or observed_meeting_day(requested)!=day or requested>stamp:return {}
         replay=parse_kyoto_track(original.read_bytes(),day,stored["source_url"],stamp.isoformat())
         if replay["same_day_official_meeting_heading_verified"] is not True:return {}
         # Legacy authenticated originals remain usable; revalidate their
@@ -122,7 +122,7 @@ def extract_slot(root,day,run_id,*,market_planning_only=False,planning_checkpoin
             try:
                 when=_utc(item["captured_at_utc"]);cutoff=_utc(start)
                 if when>=cutoff:continue
-                if when.strftime("%Y%m%d")!=day:continue
+                if observed_meeting_day(when)!=day:continue
                 # Bind the actual profile heading independently of the history
                 # table. A failed history table is not a failed horse identity.
                 soup=BeautifulSoup(item["raw"].decode("cp932",errors="replace"),"html.parser")
@@ -195,7 +195,7 @@ def _valid_source_proof(p,day,cutoff):
     """Accept source-bound proof, never caller-supplied completion flags."""
     try:
         stamp=_utc(p["utc"])
-        return (stamp.strftime("%Y%m%d")==day and stamp<cutoff
+        return (observed_meeting_day(stamp)==day and stamp<cutoff
                 and bool(re.fullmatch(r"[0-9a-f]{64}",p["sha256"]))
                 and bool(re.fullmatch(r"[0-9a-f]{64}",p["value_digest"])))
     except (ValueError,TypeError,KeyError,AttributeError):
@@ -305,7 +305,7 @@ def combine(day,slots,*,sp_slots=()):
                     or p["roster_digest"]!=digest({"kind":"INDEPENDENT_SP_PRESTART_ROSTER","named_digest":p["named_roster_digest"]})
                     or card["value_digest"]!=digest(p["roster_digest"]) or not re.fullmatch(r"[0-9a-f]{64}",card["sha256"])
                     or set(p["horses"])!={str(x) for x in nums} or any(p["horses"].values())
-                    or _utc(card["utc"])>=_utc(p["start_utc"]) or _utc(card["utc"]).strftime("%Y%m%d")!=day):continue
+                    or _utc(card["utc"])>=_utc(p["start_utc"]) or observed_meeting_day(_utc(card["utc"]))!=day):continue
                 # Only condition proofs from this exact independent card
                 # are eligible. A bad condition never vetoes its roster.
                 track={}
@@ -445,7 +445,7 @@ def combine(day,slots,*,sp_slots=()):
                 if not p:continue
                 try:
                     stamp=_utc(p["utc"])
-                    if stamp.strftime("%Y%m%d")==day and stamp<cutoff and re.fullmatch(r"[0-9a-f]{64}",p["sha256"]):eligible.append((stamp,slot["run_id"],p))
+                    if observed_meeting_day(stamp)==day and stamp<cutoff and re.fullmatch(r"[0-9a-f]{64}",p["sha256"]):eligible.append((stamp,slot["run_id"],p))
                 except (ValueError,TypeError,KeyError,AttributeError):continue
             if not eligible:continue
             latest=max(x[0] for x in eligible);same=[x for x in eligible if x[0]==latest]
