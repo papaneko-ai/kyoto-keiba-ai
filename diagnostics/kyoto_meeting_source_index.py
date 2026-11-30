@@ -38,6 +38,47 @@ def _generic_lanes(row,day,repo):
     return PHASES.get(parts[2],())
 
 CONDITION="kyoto-meeting-condition-source.yml"
+LEGACY_CUSHION="kyoto-20261128-29-cushion-source.yml"
+LEGACY_MOISTURE="kyoto-moisture-source.yml"
+# Existing authenticated research archive; not a live-capture candidate.
+MOISTURE_RESEARCH_RUN=46231227851
+MOISTURE_RESEARCH_ARTIFACT=15298355971
+
+def historical_condition_batches(day,repo,api,errors):
+    """Read exact historical producer indexes without scanning the repository.
+    Artifact name and authenticated receipt still establish the target day.
+    An unrelated, skipped or failed source never blocks another producer.
+    """
+    if day=="20261129":
+        yield [(MOISTURE_RESEARCH_RUN,"moisture-research")]
+    entries=[]
+    if day in ("20261128","20261129"):entries.append((LEGACY_CUSHION,"cushion"))
+    if day in ("20270104","20270105"):entries.append((LEGACY_MOISTURE,"moisture"))
+    for file,lane in entries:
+        page=1;seen=set()
+        while True:
+            # Do not infer meeting identity from the UTC run date. Legacy
+            # producers may execute across midnight or be manually recovered.
+            try:
+                endpoint=f"repos/{repo}/actions/workflows/{file}/runs?per_page=100"+(f"&page={page}" if page>1 else "")
+                index=api(endpoint);rows=index["workflow_runs"];total=index["total_count"]
+                if not isinstance(rows,list) or type(total) is not int or total<0:raise ValueError("condition_index_schema")
+            except Exception as exc:
+                errors.append({"workflow":file,"page":page,"error_class":type(exc).__name__});break
+            batch=[];new=set()
+            for row in rows:
+                if not isinstance(row,dict) or type(row.get("id")) is not int or row["id"]<=0:continue
+                rid=row["id"]
+                if rid in seen or rid in new:continue
+                new.add(rid)
+                if (_repo_run(row,repo,file) and row.get("status")=="completed" and row.get("event") in ("workflow_dispatch","workflow_run","schedule")):
+                    batch.append((rid,lane))
+            seen.update(new)
+            yield sorted(batch,reverse=True)
+            if page*100>=total:break
+            if not rows or not new or len(rows)<100:
+                errors.append({"workflow":file,"page":page,"error_class":"SOURCE_INDEX_INCOMPLETE"});break
+            page+=1
 def _condition_lanes(row,day,repo):
     if not _repo_run(row,repo,CONDITION) or row.get("event")!="workflow_dispatch":return ()
     title=row.get("display_title") or row.get("name","")
@@ -111,7 +152,8 @@ def preferred_artifact_pages(day,repo,api,errors):
     and condition histories; each exact run inventory is consumed before
     unrelated discovery. The caller retains its legacy repository fallback.
     """
-    streams=[iter(condition_run_batches(day,repo,api,errors,yield_empty_pages=True)),
+    streams=[iter(historical_condition_batches(day,repo,api,errors)),
+             iter(condition_run_batches(day,repo,api,errors,yield_empty_pages=True)),
              iter(source_run_batches(day,repo,api,("pc","sp","auxiliary"),errors,
                  legacy=legacy_observer(day)+legacy_auxiliary(day),yield_empty_pages=True))]
     while streams:
@@ -133,6 +175,7 @@ def preferred_artifact_pages(day,repo,api,errors):
                     found=[]
                     for item in rows:
                         if not isinstance(item,dict) or item.get("name") not in wanted or item.get("expired") is not False:continue
+                        if "moisture-research" in lanes and rid==MOISTURE_RESEARCH_RUN and item.get("name")==f"kyoto-moisture-research-{rid}-{day}" and item.get("id")!=MOISTURE_RESEARCH_ARTIFACT:continue
                         binding=item.get("workflow_run")
                         if binding is not None and (not isinstance(binding,dict) or binding.get("id")!=rid):
                             errors.append({"stage":"PREFERRED_ARTIFACT_RUN_BINDING","run_id":rid});continue

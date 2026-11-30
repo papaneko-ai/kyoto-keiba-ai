@@ -48,3 +48,32 @@ class SourceIndexTest(unittest.TestCase):
             return {"total_count":101,"workflow_runs":[row(i,day="20270105") for i in range(1,101)]}
         self.assertEqual(list(source_runs(DAY,REPO,api,"pc",[])),[101])
 if __name__=="__main__":unittest.main()
+
+class HistoricalConditionPriority(unittest.TestCase):
+    def test_fixed_research_and_legacy_cushion_do_not_need_repo_scan(self):
+        from diagnostics.kyoto_meeting_source_index import preferred_artifact_pages,LEGACY_CUSHION,MOISTURE_RESEARCH_RUN,MOISTURE_RESEARCH_ARTIFACT
+        day="20261129";calls=[];errors=[]
+        legacy=row(9,day=day,path=".github/workflows/"+LEGACY_CUSHION,event="workflow_run")
+        def api(path):
+            calls.append(path)
+            if f"/runs/{MOISTURE_RESEARCH_RUN}/artifacts?" in path:
+                return {"total_count":1,"artifacts":[{"id":MOISTURE_RESEARCH_ARTIFACT,"name":f"kyoto-moisture-research-{MOISTURE_RESEARCH_RUN}-{day}","expired":False}]}
+            if "/runs/9/artifacts?" in path:
+                return {"total_count":1,"artifacts":[{"id":19,"name":"kyoto-cushion-9-"+day,"expired":False}]}
+            if LEGACY_CUSHION in path:return {"total_count":1,"workflow_runs":[legacy]}
+            return {"total_count":0,"workflow_runs":[]}
+        rows=[x for page in preferred_artifact_pages(day,REPO,api,errors) for x in page]
+        self.assertEqual({x["id"] for x in rows},{MOISTURE_RESEARCH_ARTIFACT,19})
+        self.assertFalse(any("/actions/artifacts?" in p for p in calls))
+        self.assertEqual(errors,[])
+    def test_research_index_failure_does_not_block_generic_condition(self):
+        from diagnostics.kyoto_meeting_source_index import preferred_artifact_pages,CONDITION,MOISTURE_RESEARCH_RUN
+        day="20261129";errors=[]
+        def api(path):
+            if f"/runs/{MOISTURE_RESEARCH_RUN}/artifacts?" in path:raise TimeoutError()
+            if "/runs/8/artifacts?" in path:return {"total_count":1,"artifacts":[{"id":18,"name":"kyoto-moisture-8-"+day,"expired":False}]}
+            if CONDITION in path:return {"total_count":1,"workflow_runs":[row(8,day=day,path=".github/workflows/"+CONDITION,display_title="kyoto-condition:"+day+":slot-1")]}
+            return {"total_count":0,"workflow_runs":[]}
+        rows=[x for page in preferred_artifact_pages(day,REPO,api,errors) for x in page]
+        self.assertEqual([x["id"] for x in rows],[18])
+        self.assertTrue(any(e.get("run_id")==MOISTURE_RESEARCH_RUN for e in errors))
