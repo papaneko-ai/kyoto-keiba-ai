@@ -67,6 +67,29 @@ jobs:
               assert all(e[k]=='NO' for k in ('KYOTO_WEEKEND_HTTP_APPROVED','KYOTO_AUX_HTTP_APPROVED','KYOTO_POSTRACE_HTTP_APPROVED','KYOTO_FINAL_ODDS_HTTP_APPROVED'))
               assert e['KYOTO_'+lane.upper()+'_HTTP_APPROVED']=='YES'
               assert e['KYOTO_'+other.upper()+'_HTTP_APPROVED']=='NO'
+          # E76: validate the actual fallback step, both the missing-final
+          # recovery path and preservation of the already completed archive.
+          import tempfile, subprocess
+          for lane in ('moisture','cushion'):
+              job=condition['jobs'][lane]
+              assert job['env']['COLLECTOR_SHA']=='da8261c39e0e8a7dab1c9f1cabaf77c3fb93ea57'
+              capture=next(s for s in job['steps'] if s.get('name','').startswith('Capture one independent'))
+              fallback=next(s for s in job['steps'] if s.get('name','').startswith('Recover encrypted'))
+              assert f'--checkpoint-out {lane}_checkpoint' in capture['run']
+              assert fallback['if']=='always()'
+              assert job['steps'].index(capture)<job['steps'].index(fallback)
+              uploads=[s for s in job['steps'] if s.get('uses','').startswith('actions/upload-artifact')]
+              assert all(s['with']['path']==f'{lane}_sealed/' and job['steps'].index(fallback)<job['steps'].index(s) for s in uploads)
+              with tempfile.TemporaryDirectory() as tmp:
+                  root=Path(tmp); checkpoint=root/f'{lane}_checkpoint'; final=root/f'{lane}_sealed'
+                  checkpoint.mkdir(); (checkpoint/'marker').write_text('checkpoint')
+                  subprocess.run(['bash','-e','-c',fallback['run']],cwd=tmp,check=True)
+                  assert (final/'marker').read_text()=='checkpoint' and not checkpoint.exists()
+                  checkpoint.mkdir(); (checkpoint/'marker').write_text('new checkpoint')
+                  (final/'marker').write_text('final')
+                  subprocess.run(['bash','-e','-c',fallback['run']],cwd=tmp,check=True)
+                  assert (final/'marker').read_text()=='final' and checkpoint.exists()
+          print('CONDITION_CHECKPOINT_FALLBACK_CONTRACT_OK')
           assert all(j['env']['KYOTO_TARGET_DAY']==('$'+'{{ inputs.race_day }}') for j in condition['jobs'].values())
           assert 'Kyoto generic meeting source acquisition' in router['on']['workflow_run']['workflows']
           final=load(r.FINAL)
