@@ -57,8 +57,12 @@ class Runtime(unittest.TestCase):
     def test_tamper_original(self):
         self.cap();(self.root/ORIGINAL).write_bytes(RAW.replace(b"9.5",b"9.6"))
         self.assertIsNone(replay(self.root,DAY))
-    def test_tamper_receipt(self):
+    def test_stale_summary_cannot_override_verified_original(self):
         self.cap();p=self.root/"receipt.json";r=json.loads(p.read_text());r["observation"]["cushion_value"]="99";p.write_text(json.dumps(r))
+        self.assertEqual(replay(self.root,DAY)["cushion_value"],"9.5")
+        r["state"]="RAW_SAVED_NOT_PARSED";r.pop("observation");p.write_text(json.dumps(r))
+        self.assertEqual(replay(self.root,DAY)["cushion_value"],"9.5")
+        r["source_sha256"]="0"*64;p.write_text(json.dumps(r))
         self.assertIsNone(replay(self.root,DAY))
     def test_mismatch_day(self):
         self.cap();self.assertIsNone(replay(self.root,"20261129"))

@@ -317,4 +317,20 @@ class AuxGap(unittest.TestCase):
             self.assertEqual(t.market_cap,12)
             self.assertEqual(t.market_end,t.end-35)
 
+    def test_reuse_planner_crash_preserves_verified_unstarted_inputs(self):
+        from unittest.mock import patch
+        from pathlib import Path
+        import json
+        from diagnostics.kyoto_impl39_aux_gap_recovery import repair
+        c,s,t=self.make()
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);(root/"g03_receipt.json").write_text(json.dumps({"races":{}}))
+            eligible={"verified_start_utc":END};records={1:eligible,2:{"verified_start_utc":STAMP},3:None}
+            with patch("diagnostics.kyoto_impl39_aux_gap_recovery.extract_slot",return_value={"races":{}}),patch("diagnostics.kyoto_impl39_aux_gap_recovery.records_from_g03",return_value=records),patch("diagnostics.kyoto_impl39_aux_gap_recovery.missing_records",side_effect=RuntimeError("reuse planner crash")),patch("diagnostics.kyoto_impl39_aux_gap_recovery.plan_profile_reserve",return_value={}),patch("diagnostics.kyoto_g06_all12_capture.run_twelve",return_value={"verified_dual_market_races":1}) as market,patch("diagnostics.kyoto_g04_all_horse_profiles.capture",return_value={"profile_verified_count":0,"profiles_reused_count":0}):
+                got=repair(root,day="20261129",prior={"slots":[],"sp_slots":[],"errors":[],"profiles":{}},transport=t,clock=lambda:STAMP)
+            self.assertEqual(got["market_target_races"],[1])
+            self.assertEqual(got["market_planning_error_class"],"RuntimeError")
+            self.assertIs(market.call_args.kwargs["records"][1],eligible)
+            self.assertIsNone(market.call_args.kwargs["records"][2])
+
 if __name__=="__main__":unittest.main()

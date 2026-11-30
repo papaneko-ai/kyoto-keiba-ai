@@ -57,13 +57,14 @@ def replay(root,day,cutoff_utc=None):
         if any(p.is_symlink() or not p.is_file() or not 0<p.stat().st_size<=MAX for p in (rp,op)):return None
         stored=json.loads(rp.read_text(encoding="utf8"))
         if (stored["schema"]!=SCHEMA or stored["day"]!=day or stored["source_url"]!=URL or
-            stored["state"]!="OFFICIAL_ORIGINAL_PARSED" or stored["request_count"]!=1 or
+            stored["state"] not in ("OFFICIAL_ORIGINAL_PARSED","RAW_SAVED_NOT_PARSED") or stored["request_count"]!=1 or
             stored["prediction_ready"] is not False):return None
         requested=utc(stored["requested_at_utc"]);captured=utc(stored["captured_at_utc"])
         if not window(day,requested.isoformat()) or not window(day,captured.isoformat()) or requested>captured:return None
         raw=op.read_bytes()
+        # Authenticate the bytes, then interpret them with the current parser.
+        if stored["source_sha256"]!=sha256(raw).hexdigest() or stored["bytes"]!=len(raw):return None
         obs=parse_official(raw,day,URL,captured.isoformat())
-        if stored["source_sha256"]!=obs["source_sha256"] or stored["bytes"]!=len(raw) or stored["observation"]!=obs:return None
         if cutoff_utc is not None and not captured<utc(cutoff_utc):return None
         return obs
     except (OSError,ValueError,TypeError,KeyError,AttributeError):return None

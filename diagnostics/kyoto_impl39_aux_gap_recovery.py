@@ -381,7 +381,13 @@ def repair(root,*,day,prior,transport,clock):
             out["profile_reserve_error_class"]=type(exc).__name__
             transport.market_cap=min(transport.market_cap,12)
             transport.market_end=max(transport.monotonic(),min(transport.market_end,transport.end-35))
-        missing={n:None for n in records};plans={}
+        # Baseline inputs have already been independently verified. A reuse
+        # planner crash may cost an extra request, but cannot erase them.
+        missing={}
+        for n,item in records.items():
+            try:missing[n]=item if item and _utc(clock())<_utc(item["verified_start_utc"]) else None
+            except (KeyError,ValueError,TypeError,AttributeError):missing[n]=None
+        plans={}
         try:
             missing=missing_records(records,current["races"],prior,roster,clock)
             try:
