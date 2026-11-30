@@ -13,7 +13,7 @@ from diagnostics.kyoto_meeting_handoff import gather
 from diagnostics.kyoto_impl30_nextday_adaptation import make,accept
 
 REPO=os.environ["GITHUB_REPOSITORY"];KEY=os.environ["ARCHIVE_KEY"];ROOT=Path(os.environ["GITHUB_WORKSPACE"])
-DAY="20261129";PIN="bbf752eab7247c3960e164a16764f9e95eb6c58e"
+DAY="20261129";PIN="a3ca21971138dabec48579bddcef662e8cbbd73d"
 PROOF_ID=15305015008
 PROOF_DIGEST="5bbbc0e6cb88036f3b746cd8240c937fbf64ff833c9675fd1dff086c544a61d0"
 def sha(b):return hashlib.sha256(b).hexdigest()
@@ -1309,14 +1309,21 @@ def reuse_exact_proof(rid,aid,expected,head):
 def main():
     assert subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip()==PIN
     workflows()
-    prior=reuse_exact_proof(46348819994,15345476993,"380b51459fe809a3d53e5501f6fd06cb78bf163f9022cff5fcdfd120e725abc5","c70dea150d17068d0a75ddba3e495aea6647e171")
-    assert prior["incremental"]["racecards_checked"]==36 and prior["incremental"]["menu_originals_checked"]==12
-    new=reuse_exact_proof(46359261465,15349382375,"163c743333d4d68ee44c9363d5427d65f45172b69b150c02fb0302f1fed7ffc8",PIN)
-    assert new["historical_action_rejected"]==new["new_action_recovered"]==24
-    assert new["menu_phases"]=={"CURRENT":8,"FINAL":4} and new["simulated_market_requests"]==23
-    assert new["source_network_requests"]==new["new_live_coverage_credit"]==0
-    result={"collector":PIN,"reused_e65":{"run_id":46348819994,"artifact_id":15345476993},"incremental":new,"candidate_run_id":46359261465,"candidate_artifact_id":15349382375,"source_network_requests":0,"full_data_acquisition_certified":False}
+    previous=reuse_exact_proof(46359620331,15349248874,"4e6a7a48ad922dd596764126355609166b8fa394ec559ea86897db44723cd810","676608307106ed4097c843cf31262766dcbc39c8")
+    assert previous["collector"]=="bbf752eab7247c3960e164a16764f9e95eb6c58e" and previous["incremental"]["new_action_recovered"]==24
+    assert previous["incremental"]["simulated_market_requests"]==23 and previous["source_network_requests"]==0
+    run=json.loads(gh("actions/runs/46361435416"))
+    assert run["head_sha"]==PIN and run["status"]=="completed" and run["conclusion"]=="success"
+    meta=json.loads(gh("actions/artifacts/15351070286"));blob=gh("actions/artifacts/15351070286/zip")
+    expected="58a4bf1c1d2b1f6a9d6130b5a11bf05a884d232db644543feac80acf6a7e5c47"
+    assert meta["workflow_run"]["id"]==46361435416 and meta["expired"] is False and meta["digest"]=="sha256:"+expected and sha(blob)==expected
+    with zipfile.ZipFile(io.BytesIO(blob)) as z:
+        assert z.namelist()==["summary.json"]
+        new=json.loads(z.read("summary.json"))
+    assert new["priority_condition_archives"]==4 and new["historical_moisture_fields"]==4
+    assert new["prestart_moisture_credit"]==new["source_network_requests"]==0 and not new["priority_errors"] and not new["replay_errors"]
+    result={"collector":PIN,"reused_e66":{"run_id":46359620331,"artifact_id":15349248874},"incremental":new,"candidate_run_id":46361435416,"candidate_artifact_id":15351070286,"source_network_requests":0,"full_data_acquisition_certified":False}
     out=ROOT/"common-runtime-proof";out.mkdir(exist_ok=True)
     (out/"summary.json").write_text(json.dumps(result,sort_keys=True)+"\n")
-    print("E66_INTEGRATED_PROOF",json.dumps(result,sort_keys=True))
+    print("E67_INTEGRATED_PROOF",json.dumps(result,sort_keys=True))
 if __name__=="__main__":main()

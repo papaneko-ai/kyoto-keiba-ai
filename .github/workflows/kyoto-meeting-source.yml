@@ -33,7 +33,7 @@ jobs:
     env:
       PYTHONPATH: .
       KYOTO_TARGET_DAY: ${{ inputs.race_day }}
-      COLLECTOR_SHA: 'bbf752eab7247c3960e164a16764f9e95eb6c58e'
+      COLLECTOR_SHA: 'a3ca21971138dabec48579bddcef662e8cbbd73d'
       GH_TOKEN: ${{ github.token }}
       ARCHIVE_KEY: ${{ secrets.KYOTO_JRA_ARCHIVE_AES256_HEX }}
       KYOTO_WEEKEND_HTTP_APPROVED: 'YES'
@@ -112,7 +112,7 @@ jobs:
     env:
       PYTHONPATH: .
       KYOTO_TARGET_DAY: ${{ inputs.race_day }}
-      COLLECTOR_SHA: 'bbf752eab7247c3960e164a16764f9e95eb6c58e'
+      COLLECTOR_SHA: 'a3ca21971138dabec48579bddcef662e8cbbd73d'
       GH_TOKEN: ${{ github.token }}
       ARCHIVE_KEY: ${{ secrets.KYOTO_JRA_ARCHIVE_AES256_HEX }}
       KYOTO_WEEKEND_HTTP_APPROVED: 'YES'
@@ -183,7 +183,7 @@ jobs:
     env:
       PYTHONPATH: .
       KYOTO_TARGET_DAY: ${{ inputs.race_day }}
-      COLLECTOR_SHA: 'bbf752eab7247c3960e164a16764f9e95eb6c58e'
+      COLLECTOR_SHA: 'a3ca21971138dabec48579bddcef662e8cbbd73d'
       GH_TOKEN: ${{ github.token }}
       ARCHIVE_KEY: ${{ secrets.KYOTO_JRA_ARCHIVE_AES256_HEX }}
       KYOTO_WEEKEND_HTTP_APPROVED: 'NO'
@@ -240,7 +240,7 @@ jobs:
     env:
       PYTHONPATH: .
       KYOTO_TARGET_DAY: ${{ inputs.race_day }}
-      COLLECTOR_SHA: 'bbf752eab7247c3960e164a16764f9e95eb6c58e'
+      COLLECTOR_SHA: 'a3ca21971138dabec48579bddcef662e8cbbd73d'
       GH_TOKEN: ${{ github.token }}
       ARCHIVE_KEY: ${{ secrets.KYOTO_JRA_ARCHIVE_AES256_HEX }}
       KYOTO_WEEKEND_HTTP_APPROVED: 'NO'
