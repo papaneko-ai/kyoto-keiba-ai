@@ -13,7 +13,7 @@ from diagnostics.kyoto_meeting_handoff import gather
 from diagnostics.kyoto_impl30_nextday_adaptation import make,accept
 
 REPO=os.environ["GITHUB_REPOSITORY"];KEY=os.environ["ARCHIVE_KEY"];ROOT=Path(os.environ["GITHUB_WORKSPACE"])
-DAY="20261129";PIN="cb8bcd095f7605d659be633b65f38afd4042d4a7"
+DAY="20261129";PIN="5944854bbca54df9c2a973aed1ebd27a98e12bc3"
 PROOF_ID=15305015008
 PROOF_DIGEST="5bbbc0e6cb88036f3b746cd8240c937fbf64ff833c9675fd1dff086c544a61d0"
 def sha(b):return hashlib.sha256(b).hexdigest()
@@ -925,13 +925,17 @@ def auxiliary_pair_connection():
     from diagnostics.kyoto_impl31_sp_saved_roster_audit import assess_checked
     from diagnostics.kyoto_impl39_sp_market_union import assess,context
     from diagnostics.kyoto_impl39_aux_gap_recovery import missing_records,_utc,MARKETS
-    candidate_run=46329494929
+    candidate_run=46331765486
     run=json.loads(gh(f"actions/runs/{candidate_run}"))
     assert run["head_sha"]==PIN and run["status"]=="completed" and run["conclusion"]=="success"
     refs={
       46205662799:{"pc":(15288175085,"43b70abc77543b28eeecfb67758b314db92dd123930e744783647afb6997954f"),"sp":(15288085488,"df34b15f1272f0b1ab5fd37daabab2c01fc73919fe4be87ec67d6912fc7ef3d7")},
+      46210472820:{"pc":(15289746344,"732f0e641fccf6e7ecbe2a82639f1ee090f793177aaaa0220c36c51eb6d3e68e"),"sp":(15290036042,"a146cf3faa6da8e19648f4cda974e464673c2aadf721362a27dbf25a7864576f")},
+      46214697481:{"pc":(15291810468,"1b70ef59db7de90258ae4636dcfbf3feeac71eb9a5425b5a66f25f5c949ad04d"),"sp":(15291820664,"557ab0d494da8d3a88a8ee804cd804b4294f81483d59cfed8bf6845ff1a26763")},
       46218138450:{"pc":(15293191028,"43639b09126e5b41dbd5dc570960d549719bc71c7324a48b87808e6fae0691b6"),"sp":(15292758159,"49de026887b88b582665f80f8b2c3c0729a7a343ace78c8a8831d4d1471dac0b")}}
     summaries=[]
+    out=ROOT/"common-runtime-proof";out.mkdir(exist_ok=True)
+    details=[]
     with tempfile.TemporaryDirectory() as td:
         root=Path(td)
         for rid,lanes in refs.items():
@@ -945,7 +949,28 @@ def auxiliary_pair_connection():
             with patch("socket.socket.connect",side_effect=deny),patch("socket.create_connection",side_effect=deny):
                 pc=extract_slot(paths["pc"],DAY,rid)
                 post=check_originals(paths["sp"],day=DAY,channel="SP")
-                sp=assess(paths["sp"],DAY,rid,post,assess_checked(paths["sp"],DAY,post),context([pc],DAY))
+                rosters=assess_checked(paths["sp"],DAY,post)
+                sp=assess(paths["sp"],DAY,rid,post,rosters,context([pc],DAY))
+                # Retain source-stage evidence even if the positive integration
+                # assertion fails; never publish names, links or raw pages.
+                stages=[]
+                for n in map(str,range(1,13)):
+                    row=pc["races"].get(n,{})
+                    mobile=sp["races"].get(n,{})
+                    prefix=f"r{int(n):02d}_"
+                    raw_markets={m:next(({"utc":r["captured_at_utc"],"sha256":r["sha256"]}
+                        for r in post.get("source_rows",[]) if r["filename"]==prefix+f"official_sp_{m}_odds.html"),None) for m in MARKETS}
+                    start=row.get("start_utc") or mobile.get("start_utc")
+                    timing={m:("NO_VERIFIED_ORIGINAL" if p is None else "UNKNOWN_START" if start is None
+                        else "PRESTART" if _utc(p["utc"])<_utc(start) else "AT_OR_AFTER_START") for m,p in raw_markets.items()}
+                    stages.append({"race":n,"pc_start_utc":row.get("start_utc"),"pc_card_utc":row.get("racecard",{}).get("utc"),
+                        "pc_markets":sorted(row.get("markets",{})),"sp_integrity":post.get("sp_race_integrity",{}).get(n,{}).get("state"),
+                        "sp_roster_state":rosters["races"][n]["state"],"sp_card_utc":rosters["races"][n].get("captured_at_utc"),
+                        "sp_raw_markets":raw_markets,"sp_market_timing":timing,"sp_accepted_markets":sorted(mobile.get("markets",{})),
+                        "sp_context_state":mobile.get("pc_context_state")})
+                details.append({"run_id":rid,"stages":stages})
+                (out/"market_stage_evidence.json").write_text(json.dumps(details,sort_keys=True)+"\n")
+                print("E61_MARKET_STAGE_EVIDENCE",json.dumps(details[-1],sort_keys=True),flush=True)
                 records=records_from_g03(paths["pc"],day=DAY,skip_invalid_races=True)
                 roster=json.loads((paths["pc"]/"g03_receipt.json").read_text())["races"]
                 checked=[];baseline=[];after=[];reused=[];fallback=[];sp_rows=0
@@ -988,7 +1013,8 @@ def auxiliary_pair_connection():
                 summaries.append({"run_id":rid,"archive_ids":[v[0] for v in lanes.values()],"eligible_races":checked,"sp_market_rows":sp_rows,
                     "pc_only_recovery_targets":baseline,"combined_recovery_targets":after,"additional_reuse_races":reused,
                     "secondary_coverage_failure_kept_races":fallback})
-    assert sum(x["sp_market_rows"] for x in summaries)>0
+    (out/"planner_evidence.json").write_text(json.dumps(summaries,sort_keys=True)+"\n")
+    assert sum(x["sp_market_rows"] for x in summaries)>0, "no eligible SP market row; inspect retained stage and planner evidence"
     return {"candidate_run_id":candidate_run,"candidate_tests":5,"samples":summaries,
         "additional_reuse_races_in_sample":sum(len(x["additional_reuse_races"]) for x in summaries),
         "eligible_records_kept_after_coverage_loss":sum(len(x["secondary_coverage_failure_kept_races"]) for x in summaries),
@@ -999,7 +1025,7 @@ def main():
     workflows()
     result={"collector":PIN,"reused_proof":reuse_e60(),"incremental":auxiliary_pair_connection(),
         "source_network_requests":0,"full_data_acquisition_certified":False}
-    out=ROOT/"common-runtime-proof";out.mkdir()
+    out=ROOT/"common-runtime-proof";out.mkdir(exist_ok=True)
     (out/"summary.json").write_text(json.dumps(result,sort_keys=True)+"\n")
     print("E61_AUXILIARY_PAIR_CONNECTION_PROOF",json.dumps(result,sort_keys=True))
 if __name__=="__main__":main()
