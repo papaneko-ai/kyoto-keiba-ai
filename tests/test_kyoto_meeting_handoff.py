@@ -2,7 +2,7 @@
 import json,shutil,tempfile,unittest
 from pathlib import Path
 from unittest.mock import patch
-from diagnostics.kyoto_meeting_handoff import gather
+from diagnostics.kyoto_meeting_handoff import gather,write_stage_checkpoint
 from diagnostics.kyoto_nov15_encrypted_evidence import encrypt_evidence
 from diagnostics.kyoto_impl30_nextday_adaptation import make,accept,recover
 from tests.test_kyoto_impl30_postrace_runtime import inputs
@@ -75,4 +75,37 @@ class GenericHandoff(unittest.TestCase):
         self.assertFalse(report["all_run_metadata_screened"])
         self.assertFalse(report["full_data_acquisition_certified"])
         self.assertEqual(make(report,repo=REPO,run_id="201",collector_sha=SHA,key=KEY)["body"]["decision"]["mode"],"BASELINE")
+    def test_stage_checkpoint_before_later_interrupt(self):
+        import hashlib
+        class Interrupted(BaseException):pass
+        with tempfile.TemporaryDirectory() as d:
+            out=Path(d)/"out"
+            def checkpoint(stage,payload):write_stage_checkpoint(out,stage,payload)
+            def interrupted(*_):raise Interrupted()
+            with self.assertRaises(Interrupted):
+                gather(DAY,repo=REPO,key=KEY,api=lambda _:{"total_count":0,"artifacts":[]},
+                    download=lambda *a:self.fail("no artifact"),stage_checkpoint=checkpoint,postrace_loader=interrupted)
+            self.assertEqual([p.name for p in out.iterdir()],["checkpoint_daytime_condition.json"])
+            doc=json.loads((out/"checkpoint_daytime_condition.json").read_text())
+            raw=json.dumps(doc["payload"],ensure_ascii=False,sort_keys=True,separators=(",",":"),allow_nan=False).encode()
+            self.assertEqual(doc["payload_sha256"],hashlib.sha256(raw).hexdigest())
+            self.assertFalse(doc["complete_handoff"])
+            self.assertFalse(doc["adaptation_policy_signed"])
+            self.assertFalse(doc["full_acquisition_certified"])
+            self.assertEqual(doc["payload"]["day"],DAY)
+    def test_stage_failure_local_and_failed_postrace_mutation_isolated(self):
+        saved=[]
+        def checkpoint(stage,payload):
+            saved.append((stage,payload))
+            if stage=="daytime_condition":raise OSError("fixture")
+        def broken(day,coverage,named):
+            coverage["races"].clear()
+            raise ValueError("fixture")
+        report=gather(DAY,repo=REPO,key=KEY,api=lambda _:{"total_count":0,"artifacts":[]},
+            download=lambda *a:self.fail("no artifact"),stage_checkpoint=checkpoint,postrace_loader=broken)
+        self.assertEqual([x[0] for x in saved],["daytime_condition","postrace","workout"])
+        self.assertEqual(saved[0][1]["day_source_coverage"],report["day_source_coverage"])
+        self.assertEqual(report["postrace_union"]["state"],"LOCAL_REPLAY_FAILURE")
+        self.assertEqual(report["archive_errors"][0]["stage"],"STAGE_CHECKPOINT")
+        self.assertFalse(report["full_data_acquisition_certified"])
 if __name__=="__main__":unittest.main()

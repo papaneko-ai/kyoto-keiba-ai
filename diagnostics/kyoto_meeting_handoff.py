@@ -6,7 +6,7 @@ PC/aux and independently observed SP evidence are combined by existing
 original-byte readers. A bad artifact or incomplete index is local.
 """
 from __future__ import annotations
-import argparse,json,os,re,subprocess,tempfile,time
+import argparse,json,os,re,subprocess,tempfile,time,copy,hashlib
 from pathlib import Path
 from diagnostics.kyoto_acquisition_context import require_meeting_day
 from diagnostics.kyoto_nov15_encrypted_evidence import decrypt_evidence
@@ -30,7 +30,28 @@ def fixed_moisture_research(day,rid,item,run,repo):
         and run.get("event")=="push" and run.get("status")=="completed"
         and str(run.get("path","")).split("@",1)[0]==".github/workflows/impl44-moisture-source-proof.yml")
 
-def gather(day,*,repo,key,api,download,next_day=None,clock=time.monotonic,deadline=None,postrace_loader=None,workout_loader=None,read_archive=None,prefer_producer_indexes=False):
+def write_stage_checkpoint(out,stage,payload):
+    """Retain independently evaluated evidence before any later replay.
+    Partial reports never carry a signed adaptation policy or release credit.
+    """
+    if stage not in ("daytime_condition","postrace","workout"):raise ValueError("handoff_checkpoint_stage")
+    data=json.dumps(payload,ensure_ascii=False,sort_keys=True,separators=(",",":"),allow_nan=False).encode("utf8")
+    doc={"schema":"kyoto_handoff_stage_checkpoint.v1","stage":stage,
+         "payload_sha256":hashlib.sha256(data).hexdigest(),"payload":payload,
+         "complete_handoff":False,"full_acquisition_certified":False,
+         "adaptation_policy_signed":False}
+    out=Path(out);out.mkdir(exist_ok=True)
+    path=out/f"checkpoint_{stage}.json"
+    temp=None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w",encoding="utf8",dir=out,prefix=".checkpoint-",delete=False) as f:
+            temp=Path(f.name);json.dump(doc,f,ensure_ascii=False,sort_keys=True,separators=(",",":"),allow_nan=False);f.flush();os.fsync(f.fileno())
+        os.replace(temp,path)
+    finally:
+        if temp is not None and temp.exists():temp.unlink()
+    return path
+
+def gather(day,*,repo,key,api,download,next_day=None,clock=time.monotonic,deadline=None,postrace_loader=None,workout_loader=None,read_archive=None,prefer_producer_indexes=False,stage_checkpoint=None):
     require_meeting_day(day)
     if next_day is not None:
         require_meeting_day(next_day)
@@ -204,14 +225,27 @@ def gather(day,*,repo,key,api,download,next_day=None,clock=time.monotonic,deadli
     # Condition aggregation failure cannot erase the core source coverage.
     try:condition_union=combine_conditions(day,coverage,conditions)
     except Exception as exc:condition_union={"day":day,"error_class":type(exc).__name__,"observations":[],"full_data_acquisition_certified":False}
+    def preserve(stage,**extra):
+        if stage_checkpoint is None:return
+        payload={"day":day,"source_only":True,"source_network_requests":0,
+            "archive_receipts":receipts,"archive_errors":errors,
+            "day_source_coverage":coverage,"weight_semantic_union":semantic_weight,
+            "condition_sources":conditions,"condition_union":condition_union,
+            "market_original_observations":[v for slot in [*slots,*sp_slots] for v in slot.get("market_original_observations",[])],
+            **extra}
+        try:stage_checkpoint(stage,copy.deepcopy(payload))
+        except Exception as exc:errors.append({"stage":"STAGE_CHECKPOINT","checkpoint":stage,"error_class":type(exc).__name__})
+    preserve("daytime_condition")
     postrace_union={"state":"NOT_REQUESTED","full_data_acquisition_certified":False}
     if postrace_loader is not None:
-        try:coverage,postrace_union=postrace_loader(day,coverage,named_candidates)
+        try:coverage,postrace_union=postrace_loader(day,copy.deepcopy(coverage),named_candidates)
         except Exception as exc:postrace_union={"state":"LOCAL_REPLAY_FAILURE","error_class":type(exc).__name__,"full_data_acquisition_certified":False}
+    preserve("postrace",postrace_union=postrace_union)
     workout_union={"state":"NOT_REQUESTED","full_data_acquisition_certified":False}
     if workout_loader is not None:
         try:workout_union=workout_loader(day,coverage,named_candidates)
         except Exception as exc:workout_union={"state":"LOCAL_REPLAY_FAILURE","error_class":type(exc).__name__,"full_data_acquisition_certified":False}
+    preserve("workout",postrace_union=postrace_union,workout_union=workout_union)
     return {"schema":"kyoto_meeting_handoff.v1","day":day,"next_day":next_day,
         "recovery_basis":"INDEPENDENT_MARKET_FAMILIES_V1",
         "github_run_listing_complete":index_complete,
@@ -274,8 +308,8 @@ def main():
     from diagnostics.kyoto_semantic_weight_replay import get_archive
     def read_archive(day,rid,lane,aid,folder,key):
         return get_archive(day,rid,lane,aid,folder,key,limit=timeout(35))
-    report=gather(a.day,repo=repo,key=key,api=api,download=download,next_day=a.next_day,deadline=deadline,postrace_loader=postrace_loader,workout_loader=workout_loader,read_archive=read_archive,prefer_producer_indexes=True)
     a.out.mkdir()
+    report=gather(a.day,repo=repo,key=key,api=api,download=download,next_day=a.next_day,deadline=deadline,postrace_loader=postrace_loader,workout_loader=workout_loader,read_archive=read_archive,prefer_producer_indexes=True,stage_checkpoint=lambda stage,payload:write_stage_checkpoint(a.out,stage,payload))
     with (a.out/"report.json").open("x",encoding="utf8") as f:json.dump(report,f,sort_keys=True,ensure_ascii=False)
     sha=subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip()
     doc=make(report,repo=repo,run_id=os.environ["GITHUB_RUN_ID"],collector_sha=sha,key=key)
