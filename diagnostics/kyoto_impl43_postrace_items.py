@@ -88,6 +88,10 @@ def inspect_items(*,result_raw,payout_raw,day,race,registered,result_url,result_
         except (ValueError,KeyError,TypeError,AttributeError,IndexError) as e:out["errors"][family]=str(e)[:120]
     return out
 
+def evidence_time(proof,family):
+    t=_utc(proof["utc"])
+    return t if family=="official_result" else max(t,_utc(proof["result_utc"]))
+
 def chains(entries,day):
     """Keep every original observation; an unresolved later field must not
     be hidden by an earlier successful one. Distinguish publication/finality.
@@ -105,7 +109,7 @@ def chains(entries,day):
                     continue
                 records.append({"run_id":str(row["run_id"]),**p})
             # Chronological proof order, not workflow completion order.
-            valid=sorted((p for p in records if p["state"]!="MISSING_OR_REJECTED"),key=lambda p:(_utc(p["utc"]),int(p["run_id"])))
+            valid=sorted((p for p in records if p["state"]!="MISSING_OR_REJECTED"),key=lambda p:(evidence_time(p,f),int(p["run_id"])))
             versions=[]
             for p in valid:
                 if p["state"] not in ("EXPLICIT_FINAL","OFFICIAL_PUBLISHED"):continue
@@ -116,8 +120,11 @@ def chains(entries,day):
                         conflicts.append(p);continue
                 body={"previous_sha256":head,"version":len(versions)+1,"proof":p}
                 head=digest(body);versions.append({**body,"sha256":head});last=p
-            unresolved=bool(last and any(int(p["run_id"])>=int(last["run_id"]) and p["state"] in ("MISSING_OR_REJECTED","OBSERVED_NOT_EXPLICIT_FINAL") for p in records))
-            out[str(n)][f]={"state":"CONFLICT" if conflicts else "LATER_EVIDENCE_UNRESOLVED" if unresolved else "VERIFIED_OBSERVATION_CHAIN" if versions else "UNESTABLISHED",
+            unresolved=bool(last and any(evidence_time(p,f)>=evidence_time(last,f) for p in valid if p["state"]=="OBSERVED_NOT_EXPLICIT_FINAL"))
+            # No observation timestamp exists for missing originals.
+            untimed=sorted({p["run_id"] for p in records if p["state"]=="MISSING_OR_REJECTED"},key=int)
+            out[str(n)][f]={"state":"CONFLICT" if conflicts else "LATER_EVIDENCE_UNRESOLVED" if unresolved else "TIMING_EVIDENCE_UNRESOLVED" if last and untimed else "VERIFIED_OBSERVATION_CHAIN" if versions else "UNESTABLISHED",
                 "observations":records,"revisions":versions,"conflicts":conflicts,"latest":last,
+                 **({"untimed_missing_run_ids":untimed} if last and untimed else {}),
                 "settlement_authorized":False}
     return {"schema":"kyoto_postrace_item_chains.v1","day":day,"races":out,"settlement_authorized":False,"source_http_requests":0}
