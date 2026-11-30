@@ -274,6 +274,17 @@ def exact_odds_action(raw,channel,*,race_day=None,race_number=None):
         if any(not re.fullmatch(prefix+r"15oli00/[A-Za-z0-9]+",x) for x in values-{token}):
             raise SourceChainError("odds_navigation_ambiguous_or_missing")
         return token
+    # A unique explicit race/date-bound official action remains usable when
+    # the source moves it outside the previously observed HTML container.
+    # Ignore only recognized generic menu actions, not conflicting targets.
+    if race_day is not None:
+        pattern=prefix+r"151ouS[0-9]+"+f"{race_number:02d}{race_day}"+r"Z/[A-Za-z0-9]+"
+        matching={x for x in values if re.fullmatch(pattern,x)}
+        if len(matching)==1:
+            direct=next(iter(matching))
+            if all(re.fullmatch(prefix+r"15oli00/[A-Za-z0-9]+",x) for x in values-{direct}):
+                return direct
+            raise SourceChainError("odds_navigation_ambiguous_or_missing")
     if len(values)!=1:raise SourceChainError("odds_navigation_ambiguous_or_missing")
     token=next(iter(values))
     if not re.fullmatch(prefix+r"[A-Za-z0-9]+/[A-Za-z0-9]+",token):

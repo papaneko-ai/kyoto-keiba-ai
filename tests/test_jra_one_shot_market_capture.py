@@ -1035,3 +1035,12 @@ class RaceScopedOddsActionTests(unittest.TestCase):
    with self.assertRaises(SourceChainError):exact_odds_action(self.page(ch,[token],'<a onclick="doAction(\'/JRADB/accessO.html\',\''+prefix+'OTHER/AA\')">オッズ</a>'),ch,race_day="20261129",race_number=3)
  def test_legacy_unique_unchanged(self):
   self.assertEqual(exact_odds_action(html(LINK),"PC",race_day="20261129",race_number=3),"pw15oli00/6D")
+
+ def test_relocated_explicit_race_action(self):
+  for ch,prefix in (("PC","pw"),("SP","sw")):
+   token=prefix+"151ouS308202605080320261129Z/TEST"
+   link='<a onclick="doAction(\'/JRADB/accessO.html\',\''+token+'\')">オッズ</a>'
+   raw=self.page(ch,[],link)
+   self.assertEqual(exact_odds_action(raw,ch,race_day="20261129",race_number=3),token)
+   with self.assertRaises(SourceChainError):exact_odds_action(raw,ch,race_day="20261129",race_number=4)
+   with self.assertRaises(SourceChainError):exact_odds_action(self.page(ch,[],link+link.replace("/TEST","/OTHER")),ch,race_day="20261129",race_number=3)

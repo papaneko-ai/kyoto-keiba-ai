@@ -24,20 +24,29 @@ def find_market_links(raw,*,expected_race_day,expected_race_number,expected_host
     mobile=expected_host in ("sp.jra.jp","app.jra.jp")
     formal=soup.select(".oddsSelectBtnArea" if mobile else "#contentsBody ul.nav.pills")
     anchors=[a for node in formal for a in node.select("a")] if formal else soup.select("a")
+    all_anchors=soup.select("a")
     for label,market in MARKETS.items():
-        tokens=set()
-        for a in anchors:
-            if a.get_text(" ",strip=True)!=label:continue
-            match=ACTION.search(a.get("onclick",""))
-            if not match:continue
-            token=match.group(2)
-            if (not token.startswith(("pw","sw")) or expected_race_day not in token
-                or f"{expected_race_number:02d}{expected_race_day}" not in token
-                or not re.fullmatch(r"[A-Za-z0-9]+/[A-Za-z0-9]+",token)):continue
-            tokens.add(token)
+        def observed_tokens(nodes):
+            tokens=set()
+            for a in nodes:
+                if a.get_text(" ",strip=True)!=label:continue
+                match=ACTION.search(a.get("onclick",""))
+                if not match:continue
+                token=match.group(2)
+                if (not token.startswith(("pw","sw")) or expected_race_day not in token
+                    or f"{expected_race_number:02d}{expected_race_day}" not in token
+                    or not re.fullmatch(r"[A-Za-z0-9]+/[A-Za-z0-9]+",token)):continue
+                tokens.add(token)
+            return tokens
+        tokens=observed_tokens(anchors)
+        disabled=mobile and any(n.get_text(" ",strip=True)==label for n in soup.select(".oddsSelectBtnArea li.oddsSelectBtnDisabled"))
+        # An existing preferred container is not a completeness assertion.
+        # Recover only a missing family via its own observed action. Never
+        # replace an ambiguous route or override an explicit disabled state.
+        if formal and not tokens and not disabled:
+            tokens=observed_tokens(all_anchors)
         if len(tokens)!=1:
             if not allow_partial:raise MarketNavigationError(market+"_unique_link_missing")
-            disabled=mobile and any(n.get_text(" ",strip=True)==label for n in soup.select(".oddsSelectBtnArea li.oddsSelectBtnDisabled"))
             states[market]="AMBIGUOUS_LINK" if tokens else "SOURCE_DISABLED" if disabled else "NO_VERIFIED_LINK"
             continue
         token=next(iter(tokens))
