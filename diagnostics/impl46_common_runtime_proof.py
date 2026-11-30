@@ -14,6 +14,8 @@ from diagnostics.kyoto_impl30_nextday_adaptation import make,accept
 
 REPO=os.environ["GITHUB_REPOSITORY"];KEY=os.environ["ARCHIVE_KEY"];ROOT=Path(os.environ["GITHUB_WORKSPACE"])
 DAY="20261129";PIN="162377d6be654569fbbf05c6669a1d5b4d549852"
+CONDITION_PIN="da8261c39e0e8a7dab1c9f1cabaf77c3fb93ea57"
+CONDITION_PROOF_RUN=46368507109
 PROOF_ID=15305015008
 PROOF_DIGEST="5bbbc0e6cb88036f3b746cd8240c937fbf64ff833c9675fd1dff086c544a61d0"
 def sha(b):return hashlib.sha256(b).hexdigest()
@@ -25,6 +27,19 @@ def workflows():
     condition=read_workflow("kyoto-meeting-condition-source.yml")
     final=read_workflow("kyoto-meeting-final-odds.yml")
     workout=read_workflow("kyoto-meeting-workout.yml")
+    # Independently prove the narrow, approved condition-only extension.
+    # Keep the common reader and all other production workflow pins unchanged.
+    commit=json.loads(gh(f"git/commits/{CONDITION_PIN}"))
+    assert [p["sha"] for p in commit["parents"]]==[PIN]
+    delta=json.loads(gh(f"compare/{PIN}...{CONDITION_PIN}"))
+    assert delta["ahead_by"]==1 and delta["behind_by"]==0
+    assert {f["filename"] for f in delta["files"]}=={
+        "diagnostics/kyoto_impl44_moisture_capture.py",
+        "diagnostics/kyoto_impl36_cushion_capture.py",
+        "tests/test_impl76_condition_checkpoint.py",
+        ".github/workflows/impl76-condition-original-checkpoint.yml"}
+    run=json.loads(gh(f"actions/runs/{CONDITION_PROOF_RUN}"))
+    assert run["head_sha"]==CONDITION_PIN and run["status"]=="completed" and run["conclusion"]=="success"
     for doc in (live,h,condition,final,workout):
         assert set(doc["on"])=={"workflow_dispatch"}
         assert doc["on"]["workflow_dispatch"]["inputs"]["race_day"]["type"]=="string"
@@ -32,7 +47,7 @@ def workflows():
         assert doc["concurrency"]["cancel-in-progress"]=="false"
         for job in doc["jobs"].values():
             assert "refs/heads/main" in job["if"] and "workflow_dispatch" in job["if"]
-            assert job["env"]["COLLECTOR_SHA"]==PIN
+            assert job["env"]["COLLECTOR_SHA"]==(CONDITION_PIN if doc is condition else PIN)
             assert job["env"]["KYOTO_TARGET_DAY"]=="${{ inputs.race_day }}"
             assert any(s.get("with",{}).get("ref")=="${{ env.COLLECTOR_SHA }}" for s in job["steps"])
             assert any("require_meeting_day" in s.get("run","") for s in job["steps"])
