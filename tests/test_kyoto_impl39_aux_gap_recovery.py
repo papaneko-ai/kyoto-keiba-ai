@@ -212,6 +212,31 @@ class AuxGap(unittest.TestCase):
         got=missing_records(records,{"1":row,"2":row},{"slots":[None,{"races":None},{"races":{}}]},
                             {"2":{"runners":[{"number":1}]}},lambda:"2026-11-29T04:25:00Z")
         self.assertIsNone(got[1]);self.assertIs(got[2],item)
+    def test_missing_coverage_or_optional_route_keeps_eligible_acquisition(self):
+        from unittest.mock import patch
+        from pathlib import Path
+        import json
+        from diagnostics.kyoto_impl39_aux_gap_recovery import repair
+        eligible={"verified_start_utc":END}
+        records={1:eligible,2:eligible,3:None,4:{"verified_start_utc":STAMP}}
+        row={"roster_digest":"a","named_roster_digest":"b","start_utc":END}
+        got=missing_records(records,{"2":row},{"slots":[]},{},lambda:STAMP)
+        self.assertIs(got[1],eligible)
+        self.assertIs(got[2],eligible)
+        self.assertIsNone(got[3])
+        self.assertIsNone(got[4])
+        c,s,t=self.make()
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);(root/"g03_receipt.json").write_text(json.dumps({"races":{}}))
+            with patch("diagnostics.kyoto_impl39_aux_gap_recovery.extract_slot",side_effect=ValueError("coverage")),patch("diagnostics.kyoto_impl39_aux_gap_recovery.records_from_g03",return_value={1:eligible}),patch("diagnostics.kyoto_impl39_aux_gap_recovery.bind_observed_sp",side_effect=ValueError("optional route")),patch("diagnostics.kyoto_impl39_aux_gap_recovery.plan_profile_reserve",return_value={}),patch("diagnostics.kyoto_impl39_aux_gap_recovery.market_primary_plan",return_value={}),patch("diagnostics.kyoto_g06_all12_capture.run_twelve",return_value={"verified_dual_market_races":1}) as market,patch("diagnostics.kyoto_g04_all_horse_profiles.capture",return_value={"profile_verified_count":0,"profiles_reused_count":0}) as profile:
+                result=repair(root,day="20261129",prior={"slots":[],"sp_slots":[],"errors":[],"profiles":{}},transport=t,clock=lambda:STAMP)
+            self.assertEqual(result["coverage_replay_error_class"],"ValueError")
+            self.assertEqual(result["sp_link_binding_error_class"],"ValueError")
+            self.assertEqual(result["market_target_races"],[1])
+            self.assertTrue(result["markets_attempted"])
+            self.assertIs(market.call_args.kwargs["records"][1],eligible)
+            profile.assert_called_once()
+
     def test_market_bundle_error_preserves_profile_collection(self):
         from unittest.mock import patch
         from pathlib import Path

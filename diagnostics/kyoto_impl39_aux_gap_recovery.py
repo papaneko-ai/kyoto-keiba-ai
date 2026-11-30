@@ -214,11 +214,19 @@ def missing_records(records,current,prior,roster,clock):
     for n,item in records.items():
         row=current.get(str(n))
         try:
-            if not item or not isinstance(row,dict) or _utc(clock())>=_utc(item["verified_start_utc"]):
+            if not item or _utc(clock())>=_utc(item["verified_start_utc"]):
                 result[n]=None;continue
-            cancelled=sorted(h["number"] for h in roster[str(n)]["runners"] if h.get("cancelled") is True)
         except (ValueError,KeyError,TypeError,AttributeError):
             result[n]=None;continue
+        # The records adapter has independently verified the G03 original.
+        # Missing secondary coverage is uncertainty about reuse, not a veto
+        # on new acquisition. The live G06 collector revalidates the roster.
+        result[n]=item
+        if not isinstance(row,dict):continue
+        try:
+            cancelled=sorted(h["number"] for h in roster[str(n)]["runners"] if h.get("cancelled") is True)
+        except (ValueError,KeyError,TypeError,AttributeError):
+            continue
         def same(old):
             if not isinstance(old,dict) or old.get("paired_same_slot") is not True:return False
             if any(old.get(k)!=row.get(k) for k in ("roster_digest","named_roster_digest","start_utc")):return False
@@ -383,8 +391,12 @@ def repair(root,*,day,prior,transport,clock):
             transport.market_end=max(transport.monotonic(),min(transport.market_end,transport.end-35))
         missing={n:None for n in records};plans={}
         try:
-            planned=missing_records(records,current["races"],prior,roster,clock)
-            missing=bind_observed_sp(planned,prior,clock)
+            missing=missing_records(records,current["races"],prior,roster,clock)
+            try:
+                missing=bind_observed_sp(missing,prior,clock)
+            except Exception as exc:
+                # An optional archived route must not erase verified PC inputs.
+                out["sp_link_binding_error_class"]=type(exc).__name__
             # An optional SP route indicator must not veto the other family.
             out["sp_link_bound_races"]=[n for n,v in missing.items() if isinstance(v,dict) and getattr(v.get("race_spec"),"sp_racecard_url","")]
             try:
