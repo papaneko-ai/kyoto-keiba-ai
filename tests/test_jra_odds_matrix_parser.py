@@ -92,4 +92,17 @@ class MarketResearchObservation(unittest.TestCase):
         self.assertEqual(len(mobile_market_cells(unknown,"bracket_quinella")["cells"]),1)
         with self.assertRaises(OddsMatrixError):complete_mobile_market(unknown,"bracket_quinella",roster,roster,[])
 
+    def test_mobile_frame_caption_and_unassigned_quotes(self):
+        from diagnostics.jra_odds_matrix_parser import mobile_market_cells,complete_mobile_market
+        roster=((1,1),(2,2),(3,2))
+        b=('<html><title>枠連オッズ</title><table><tr>'
+           '<td class="outside"><table><caption>2</caption><tr><th>2</th><td class="tdoz">8.1</td></tr></table></td>'
+           '<td class="outside"><table><caption>1</caption><tr><th>1</th><td class="tdoz_irr"></td></tr>'
+           '<tr><th>2</th><td class="tdoz">4.2</td></tr></table></td></tr></table></html>').encode("cp932")
+        self.assertEqual(complete_mobile_market(b,"bracket_quinella",roster,roster,[])["pair_count"],2)
+        partial=b.replace(b"<caption>1</caption>",b"<caption>?</caption>")
+        obs=mobile_market_cells(partial,"bracket_quinella")
+        self.assertEqual(len(obs["cells"]),1)
+        self.assertEqual([x["odds"] for x in obs["unassigned_cells"] if x["state"]=="VALID"],["4.2"])
+
 if __name__=="__main__":unittest.main()

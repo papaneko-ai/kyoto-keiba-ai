@@ -107,7 +107,7 @@ def market_observation_reference(raw,market,*,channel,stamp):
     # same encrypted originals, even when another cell is unresolved.
     return {**observed,"observed_pair_cells":len(mobile["cells"]),
             "observed_numeric_cells":sum(c["state"]=="VALID" for c in mobile["cells"]),
-            "unresolved_pair_rows":mobile["unresolved_rows"],"pair_cells_sha256":digest(mobile["cells"]),"channel":channel,"utc":stamp,
+            "unresolved_pair_rows":mobile["unresolved_rows"],"unassigned_numeric_cells":sum(c["state"]=="VALID" for c in mobile["unassigned_cells"]),"unassigned_cells_sha256":digest(mobile["unassigned_cells"]),"pair_cells_sha256":digest(mobile["cells"]),"channel":channel,"utc":stamp,
             "table_count":len(tables),"row_count":sum(len(t["rows"]) for t in tables),
             "cell_count":sum(len(r) for t in tables for r in t["rows"]),
             "structure_sha256":digest(tables),
@@ -125,7 +125,7 @@ def mobile_market_cells(raw,market):
     import re
     from unicodedata import normalize
     from bs4 import NavigableString
-    result={"cells":[],"unresolved_rows":0,"recognized":False}
+    result={"cells":[],"unassigned_cells":[],"unresolved_rows":0,"recognized":False}
     for encoding in ("utf-8-sig","cp932"):
         try:doc=BeautifulSoup(raw.decode(encoding),"html.parser");break
         except UnicodeError:continue
@@ -137,12 +137,16 @@ def mobile_market_cells(raw,market):
         outer=table.find_parent("td",class_="outside")
         base=None
         if market=="bracket_quinella" and outer is not None:
+            # The printed frame heading may be outside the nested table,
+            # or inside its caption. Read the entire leading text before
+            # the first pair row, not the position of the table.
+            first=next((tr for tr in table.find_all("tr") if tr.find_parent("table") is table),None)
             prefix=[]
             for node in outer.descendants:
-                if node is table:break
+                if node is first:break
                 if isinstance(node,NavigableString) and str(node).strip():prefix.append(str(node).strip())
             head=norm(" ".join(prefix))
-            m=re.fullmatch(r"([1-8])\s*(?:枠)?",head)
+            m=re.fullmatch(r"(?:枠\s*)?([1-8])\s*(?:枠)?",head)
             if m:base=int(m[1])
         for tr in table.find_all("tr"):
             if tr.find_parent("table") is not table:continue
@@ -164,6 +168,10 @@ def mobile_market_cells(raw,market):
             limit=18 if market=="quinella" else 8
             if pair is None or len(prices)!=1 or not 1<=pair[0]<=pair[1]<=limit or (market=="quinella" and pair[0]==pair[1]):
                 result["unresolved_rows"]+=1
+                # A missing pair identity does not destroy a readable quote.
+                for price in prices:
+                    value=price.get_text(" ",strip=True);cell=classify_odds_cell(value)
+                    result["unassigned_cells"].append({"original":value,"state":cell.state,"odds":str(cell.odds) if cell.odds is not None else None})
                 continue
             value=prices[0].get_text(" ",strip=True)
             cell=classify_odds_cell(value)
