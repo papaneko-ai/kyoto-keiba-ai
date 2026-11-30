@@ -286,22 +286,33 @@ def route_opportunities(request, *, repo, calendar, list_runs, dispatch, from_so
             if not transient:observed[day]=result
             return result
         return observed[day]
-    def one(req):
+    def one(req, *, replace_unattempted=None):
         receipt=route(req,repo=repo,calendar=once,list_runs=list_runs,dispatch=dispatch,
                      from_source_completion=from_source_completion,prior_meeting=prior_meeting)
-        receipts.append(receipt)
+        if replace_unattempted is None:
+            receipts.append(receipt)
+        else:
+            receipt["recovered_from_calendar_receipt"]=replace_unattempted
+            receipts[0]=receipt
         if checkpoint is not None:
             try:checkpoint(tuple(receipts))
             except Exception as exc:
                 receipt["issues"].append({"stage":"ROUTER_CHECKPOINT","error_class":type(exc).__name__})
         return receipt
-    one(request)
+    primary=one(request)
     # Completed postrace (even failure) opens both independent archive paths.
     # A final-market completion opens a fresh handoff, never a dispatch loop.
     if from_source_completion and request["phase"]=="handoff" and re.fullmatch(r"source-[1-9][0-9]*",request["slot_id"]):
         one(reservation(request["race_day"],"final-odds",request["slot_id"]))
     if request["phase"] in ("daytime","auxiliary") and not from_source_completion:
-        one(reservation(request["race_day"],"condition",request["slot_id"]))
+        condition=one(reservation(request["race_day"],"condition",request["slot_id"]))
+        # Reuse the exact positive programme recovered by the independent
+        # condition route. No additional calendar request or repeat dispatch.
+        if (primary["state"]=="CALENDAR_UNRESOLVED"
+            and primary["dispatch_attempted"] is False
+            and condition.get("calendar",{}).get("state")=="KYOTO_PLANNED"
+            and observed.get(request["race_day"],{}).get("state")=="KYOTO_PLANNED"):
+            one(request,replace_unattempted=primary)
     # Reuse the existing evening opportunity, without a new provider timer.
     # Today's non-Kyoto status or failed handoff must not suppress yesterday's
     # completed-meeting official report. Publication and identity are
