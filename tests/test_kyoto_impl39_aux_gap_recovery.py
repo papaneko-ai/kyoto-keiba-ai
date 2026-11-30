@@ -179,6 +179,32 @@ class AuxGap(unittest.TestCase):
         self.assertIs(run({**old,"roster_digest":"different"}),item)
         self.assertIsNone(run(old,END))
 
+    def test_reuse_same_run_sp_and_complementary_markets_not_cross_run(self):
+        import copy
+        from types import SimpleNamespace
+        day="20261129";item={"verified_start_utc":END,"race_spec":SimpleNamespace(race_day=day)}
+        row={"roster_digest":"a","named_roster_digest":"b","start_utc":END,"horses":{"1":{},"2":{}}}
+        roster={"1":{"runners":[{"number":1},{"number":2}]}}
+        def slot(rid,channel,fields):
+            return {"day":day,"run_id":str(rid),"races":{"1":{**row,"markets":{m:{"channel":channel,"cancelled_horses":[],"utc":STAMP,
+                "sha256":"a"*64,"value_digest":"b"*64,"pair_count":1} for m in fields}}}}
+        pc=slot(7,"PC",["quinella"]);sp=slot(7,"SP",["bracket_quinella"])
+        def plan(p):return missing_records({1:item},{"1":row},p,roster,lambda:STAMP)[1]
+        prior={"slots":[pc],"sp_slots":[sp]}
+        self.assertIsNone(plan(prior))
+        self.assertIsNone(plan({"slots":[],"sp_slots":[slot(8,"SP",["quinella","bracket_quinella"])]}))
+        for mutate in (
+            lambda p:p["sp_slots"][0].update(run_id="8"),
+            lambda p:p["sp_slots"][0].update(day="20261128"),
+            lambda p:p["sp_slots"][0]["races"]["1"].update(named_roster_digest="conflict"),
+            lambda p:p["sp_slots"][0]["races"]["1"].update(pc_context_state="PC_SP_ROSTER_OR_START_DISAGREEMENT"),
+            lambda p:p["sp_slots"][0]["races"]["1"]["markets"]["bracket_quinella"].update(sha256="bad"),
+            lambda p:p["sp_slots"][0]["races"]["1"]["markets"]["bracket_quinella"].update(cancelled_horses=[1]),
+            lambda p:p["sp_slots"][0]["races"]["1"]["markets"]["bracket_quinella"].update(utc="2026-11-29T04:01:00Z"),
+        ):
+            bad=copy.deepcopy(prior);mutate(bad)
+            self.assertIs(plan(bad),item)
+        self.assertIsNone(plan(prior))
     def test_bad_prior_row_and_race_do_not_block_healthy_market_plan(self):
         item={"verified_start_utc":END}
         records={1:{"verified_start_utc":"invalid"},2:item}
