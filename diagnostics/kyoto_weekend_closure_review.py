@@ -546,6 +546,27 @@ def coverage_gaps(day,coverage,allowed_run_ids,workout_review=None,allowed_worko
             check(f,p.get("state")=="DUAL_PAGE_FINAL_SOURCE_RECONCILED" and coverage.get("postrace_history_index_complete") is True and proof_ok(v,cutoff,day,allowed,True),proof=v)
         detail.append({"race":int(race),"state":"GAPS" if missing else "ALL_REVIEWED_CELLS_PRESENT","registered_horses":len(horses),"missing":missing,"bound_evidence":bound,"weight_not_applicable":not_applicable,"cancellation_status_verified":cancelled_weights is not None,"postrace_publication_only":p.get("state")=="DUAL_PAGE_OFFICIAL_PUBLISHED_PAYOUT"})
     return {"counts":totals,"races":detail,"weight_not_applicable_counts":exemptions,"inventory_errors":inventory_errors,"all_reviewed_cells_present":not inventory_errors and all(t["expected"]==t["verified"] and not t["unknown_denominator_races"] for t in totals.values()),"full_acquisition_certified":False}
+def exact_trigger_run(rid):
+    return json.loads(subprocess.check_output(["gh","api",f"repos/{REPO}/actions/runs/{rid}"],stderr=subprocess.DEVNULL,timeout=15))
+
+def attach_cushion_trigger(state,r,job_doc,artifact_doc):
+    # A separate trigger receipt explains a skipped producer without
+    # conferring source-data credit or erasing the continuity obligation.
+    if state.get("state")!="JOB_SKIPPED_NO_ARTIFACT" or job_doc is None:return
+    if not any(a.get("name")==f"kyoto-cushion-trigger-{r['id']}" for a in artifact_doc["artifacts"]):return
+    try:
+        from diagnostics.kyoto_cushion_trigger_evidence import read_and_verify
+        exact=exact_trigger_run(r["id"])
+        if exact["id"]!=r["id"] or exact["head_sha"]!=r["head_sha"]:raise ValueError("trigger_run_identity")
+        def read_parent(path):
+            if not re.fullmatch(rf"repos/{re.escape(REPO)}/actions/runs/[0-9]+",path):raise ValueError("trigger_parent_path")
+            return exact_trigger_run(int(path.rsplit("/",1)[1]))
+        proof=read_and_verify(exact,job_doc,artifact_doc,read_parent)
+        if proof is not None and proof.get("producer_job_id")==state.get("job_id"):
+            state["trigger_evidence"]=proof
+    except Exception as exc:
+        state["trigger_evidence_error"]=type(exc).__name__
+
 def collect_metadata(day,now):
     date=f"{day[:4]}-{day[4:6]}-{day[6:]}"
     reports={};errors=[]
@@ -586,6 +607,8 @@ def collect_metadata(day,now):
                         state=classify_artifact(filename,lane,r["id"],a,jobs)
                         if state["state"]=="PRESENT" and lane in ("workout","cushion","postrace"):
                             state["archive_identity"]={k:a[0].get(k) for k in ("id","name","expired","size_in_bytes","digest")}
+                        if filename=="cushion-source.yml" and lane=="cushion":
+                            attach_cushion_trigger(state,r,jobs,d)
                         r["artifacts"][lane]=state
                 except Exception as exc:r["artifact_index_error"]=type(exc).__name__
             reports[filename]={"index_complete":True,"runs":runs,"native_slots":slots(day,filename,runs,now),"external_dispatch_slots":external_slots(day,filename,runs,now),"metadata_recovery":recovery_trace}

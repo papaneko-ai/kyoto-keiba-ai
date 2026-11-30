@@ -26,3 +26,19 @@ class CushionTrigger(unittest.TestCase):
         env={"GITHUB_RUN_ID":"42","GITHUB_SHA":"b"*40,"GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_REPOSITORY":REPO,"GITHUB_REF":"refs/heads/main"}
         d=capture({"inputs":{"confirmation":"SECRET","race_day":"20261129"}},env)
         self.assertNotIn("SECRET",str(d));self.assertEqual(d["gate_reasons"],["MANUAL_CONFIRMATION_MISMATCH"])
+
+class TriggerArchive(unittest.TestCase):
+    def test_archive_digest_and_identity(self):
+        import hashlib,io,json,zipfile
+        from diagnostics.kyoto_cushion_trigger_evidence import verify_archive
+        d,r,j,p=fixture("workflow_dispatch","2026-11-29T02:57:00Z")
+        raw=json.dumps(d).encode();b=io.BytesIO()
+        with zipfile.ZipFile(b,"w") as z:
+            z.writestr("receipt.json",raw);z.writestr("receipt.sha256",hashlib.sha256(raw).hexdigest())
+        blob=b.getvalue()
+        a={"id":8,"name":"kyoto-cushion-trigger-42","expired":False,"size_in_bytes":len(blob),"digest":"sha256:"+hashlib.sha256(blob).hexdigest()}
+        v=verify_archive(blob,a,r,j,lambda i:p)
+        self.assertEqual(v["gate_reasons"],["PARENT_HOUR_NOT_APPROVED"])
+        self.assertEqual(v["artifact_id"],8)
+        self.assertFalse(v["source_success_certified"])
+        with self.assertRaises(ValueError):verify_archive(blob,{**a,"digest":"sha256:"+"0"*64},r,j,lambda i:p)

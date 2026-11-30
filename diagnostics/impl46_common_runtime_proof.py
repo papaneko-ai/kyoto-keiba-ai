@@ -13,7 +13,7 @@ from diagnostics.kyoto_meeting_handoff import gather
 from diagnostics.kyoto_impl30_nextday_adaptation import make,accept
 
 REPO=os.environ["GITHUB_REPOSITORY"];KEY=os.environ["ARCHIVE_KEY"];ROOT=Path(os.environ["GITHUB_WORKSPACE"])
-DAY="20261129";PIN="78a52f164faad49744d1b9cbd740ff4cd18ef59c"
+DAY="20261129";PIN="bbf752eab7247c3960e164a16764f9e95eb6c58e"
 PROOF_ID=15305015008
 PROOF_DIGEST="5bbbc0e6cb88036f3b746cd8240c937fbf64ff833c9675fd1dff086c544a61d0"
 def sha(b):return hashlib.sha256(b).hexdigest()
@@ -1299,11 +1299,24 @@ def navigation_continuity():
         "additional_market_links":sum(len(x["after"])-len(x["before"]) for x in rows if x["kind"]=="market_links"),
         "source_network_requests":0,"new_live_coverage_credit":0}
 
+def reuse_exact_proof(rid,aid,expected,head):
+    run=json.loads(gh(f"actions/runs/{rid}"))
+    assert run["head_sha"]==head and run["status"]=="completed" and run["conclusion"]=="success"
+    meta=json.loads(gh(f"actions/artifacts/{aid}"));blob=gh(f"actions/artifacts/{aid}/zip")
+    assert meta["workflow_run"]["id"]==rid and meta["expired"] is False and meta["digest"]=="sha256:"+expected and sha(blob)==expected
+    with zipfile.ZipFile(io.BytesIO(blob)) as z:return json.loads(z.read("summary.json"))
+
 def main():
     assert subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip()==PIN
     workflows()
-    result={"collector":PIN,"reused_proof":reuse_e64(),"incremental":navigation_continuity(),"source_network_requests":0,"full_data_acquisition_certified":False}
+    prior=reuse_exact_proof(46348819994,15345476993,"380b51459fe809a3d53e5501f6fd06cb78bf163f9022cff5fcdfd120e725abc5","c70dea150d17068d0a75ddba3e495aea6647e171")
+    assert prior["incremental"]["racecards_checked"]==36 and prior["incremental"]["menu_originals_checked"]==12
+    new=reuse_exact_proof(46359261465,15349382375,"163c743333d4d68ee44c9363d5427d65f45172b69b150c02fb0302f1fed7ffc8",PIN)
+    assert new["historical_action_rejected"]==new["new_action_recovered"]==24
+    assert new["menu_phases"]=={"CURRENT":8,"FINAL":4} and new["simulated_market_requests"]==23
+    assert new["source_network_requests"]==new["new_live_coverage_credit"]==0
+    result={"collector":PIN,"reused_e65":{"run_id":46348819994,"artifact_id":15345476993},"incremental":new,"candidate_run_id":46359261465,"candidate_artifact_id":15349382375,"source_network_requests":0,"full_data_acquisition_certified":False}
     out=ROOT/"common-runtime-proof";out.mkdir(exist_ok=True)
     (out/"summary.json").write_text(json.dumps(result,sort_keys=True)+"\n")
-    print("E65_MARKET_NAVIGATION_PROOF",json.dumps(result,sort_keys=True))
+    print("E66_INTEGRATED_PROOF",json.dumps(result,sort_keys=True))
 if __name__=="__main__":main()

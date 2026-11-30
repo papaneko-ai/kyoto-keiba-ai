@@ -91,7 +91,15 @@ def continuity_worklist(day,workflows):
                 if code=="PRESENT":continue
                 action,needed=ARTIFACT_ACTIONS.get(code,("REOPEN_EXACT_RUN_ARTIFACT_AND_JOB","exact source job and artifact evidence"))
                 add(name,"PRODUCER_ARTIFACT",code,action,needed,run_id=r["id"],lane=lane,job_id=a.get("job_id"),artifact_ids=a.get("ids",[]),head_sha=r.get("head_sha"))
-    return {"schema":"kyoto_continuity_worklist.v1","day":day,"rows":rows,"independently_closed":0,"new_source_http_requests":0}
+                trigger=a.get("trigger_evidence")
+                if (name=="cushion-source.yml" and lane=="cushion" and code=="JOB_SKIPPED_NO_ARTIFACT" and isinstance(trigger,dict)
+                    and trigger.get("state")=="DIRECT_SKIP_CONDITION_VERIFIED" and trigger.get("gate_reasons")==["PARENT_HOUR_NOT_APPROVED"]
+                    and trigger.get("producer_job_id")==a.get("job_id") and type(trigger.get("artifact_id")) is int
+                    and trigger.get("source_success_certified") is False):
+                    rows[-1].update(state="OPEN_REMEDIATION_REQUIRED",root_cause_proved=True,direct_skip_condition_proved=True,
+                        trigger_evidence=trigger,next_action="VERIFY_INDEPENDENT_CONDITION_ROUTE_ON_NEXT_ELIGIBLE_MEETING",
+                        missing_evidence="current independent condition route runtime and captured original; historical skipped run remains skipped")
+    return {"schema":"kyoto_continuity_worklist.v1","day":day,"rows":rows,"root_causes_identified":sum(r["root_cause_proved"] for r in rows),"independently_closed":0,"new_source_http_requests":0}
 
 def continuity_summary(doc):
     rows=doc["rows"]

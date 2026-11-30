@@ -2,7 +2,7 @@
 producer job never runs. Only bounded identity metadata; no original data,
 tokens, event payload, source HTTP, or authority to dispatch a run.
 """
-import argparse,hashlib,json,os,re,subprocess,tempfile
+import argparse,hashlib,io,json,os,re,subprocess,tempfile,zipfile
 from pathlib import Path
 from datetime import datetime,timedelta
 REPO="papaneko-ai/kyoto-keiba-ai"
@@ -78,15 +78,24 @@ def read_and_verify(run,job_doc,arts,api):
     if arts["total_count"]!=len(arts["artifacts"]):raise ValueError("trigger_artifact_index")
     found=[a for a in arts["artifacts"] if a.get("name")==name and a.get("expired") is False]
     if len(found)!=1:return None
-    with tempfile.TemporaryDirectory() as tmp:
-        subprocess.run(["gh","run","download",str(run["id"]),"--repo",REPO,"--name",name,"--dir",tmp],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=True,timeout=15)
-        p=Path(tmp)/"receipt.json";q=Path(tmp)/"receipt.sha256"
-        if p.is_symlink() or q.is_symlink() or not 0<p.stat().st_size<=20000 or not 0<q.stat().st_size<=128:raise ValueError("trigger_receipt_size")
-        raw=p.read_bytes()
-        if q.read_text().strip()!=sha(raw):raise ValueError("trigger_receipt_sha")
-        result=verify(json.loads(raw),run,job_doc,lambda rid:api(f"repos/{REPO}/actions/runs/{rid}"))
-        result["artifact_id"]=found[0]["id"]
-        return result
+    a=found[0]
+    if type(a.get("id")) is not int or a["id"]<=0 or not 0<a.get("size_in_bytes",0)<=100000:raise ValueError("trigger_archive_identity")
+    blob=subprocess.check_output(["gh","api",f"repos/{REPO}/actions/artifacts/{a['id']}/zip"],stderr=subprocess.DEVNULL,timeout=15)
+    return verify_archive(blob,a,run,job_doc,lambda rid:api(f"repos/{REPO}/actions/runs/{rid}"))
+
+def verify_archive(blob,artifact,run,job_doc,read_parent):
+    name=f"kyoto-cushion-trigger-{run['id']}"
+    if (artifact.get("name")!=name or artifact.get("expired") is not False or type(artifact.get("id")) is not int
+        or type(blob) is not bytes or not 0<len(blob)<=100000 or artifact.get("size_in_bytes")!=len(blob)
+        or artifact.get("digest")!="sha256:"+sha(blob)):raise ValueError("trigger_archive_identity")
+    with zipfile.ZipFile(io.BytesIO(blob)) as z:
+        if sorted(z.namelist())!=["receipt.json","receipt.sha256"]:raise ValueError("trigger_archive_members")
+        if not 0<z.getinfo("receipt.json").file_size<=20000 or not 0<z.getinfo("receipt.sha256").file_size<=128:raise ValueError("trigger_receipt_size")
+        raw=z.read("receipt.json")
+        if z.read("receipt.sha256").decode("ascii").strip()!=sha(raw):raise ValueError("trigger_receipt_sha")
+    result=verify(json.loads(raw),run,job_doc,read_parent)
+    result.update(artifact_id=artifact["id"],archive_sha256=sha(blob))
+    return result
 def main():
     p=argparse.ArgumentParser();p.add_argument("--out",required=True);a=p.parse_args()
     payload=Path(os.environ["GITHUB_EVENT_PATH"])
