@@ -13,7 +13,7 @@ from diagnostics.kyoto_meeting_handoff import gather
 from diagnostics.kyoto_impl30_nextday_adaptation import make,accept
 
 REPO=os.environ["GITHUB_REPOSITORY"];KEY=os.environ["ARCHIVE_KEY"];ROOT=Path(os.environ["GITHUB_WORKSPACE"])
-DAY="20261129";PIN="0680524b2ab6f19eccd8043d927574aa35e0e22a"
+DAY="20261129";PIN="162377d6be654569fbbf05c6669a1d5b4d549852"
 PROOF_ID=15305015008
 PROOF_DIGEST="5bbbc0e6cb88036f3b746cd8240c937fbf64ff833c9675fd1dff086c544a61d0"
 def sha(b):return hashlib.sha256(b).hexdigest()
@@ -1309,19 +1309,20 @@ def reuse_exact_proof(rid,aid,expected,head):
 def main():
     assert subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip()==PIN
     workflows()
-    prior=reuse_exact_proof(46364006904,15350704333,"8d98ab0ed1c2f3f156af5d55dd51fb76d80fc2435a5166f80ab6c65aef8eba1d","3bf120edc83663197ebe392238adad878d93b8f3")
-    assert prior["collector"]=="050f0d24bc5feb0174350c321a085e142db16be0" and prior["incremental"]["actual_chains_preserved"]==36
-    assert prior["source_network_requests"]==0 and prior["incremental"]["new_finality_credit"]==0
-    report=reuse_exact_proof(46364480297,15351004265,"60a3f616040ce627ac94b52c2453fba9eb87e8899d68b96dad019742faf4d7e6","5e9f6a5bca3e7a7c8e5abb8a12ac226579308837")
-    assert report["actual_dispatches"]==report["new_acquisition_credit"]==0 and report["simulated_dispatches"]==1
-    run=json.loads(gh("actions/runs/46364906054"))
+    prior=reuse_exact_proof(46365021671,15351578585,"4b3e3bbb3ed332e0b377123ba97204d90b46ad2a08629e4d2fa0807f6043d07d","aed3ed5605a1b1cb263a30f066d141b54d090b75")
+    assert prior["collector"]=="0680524b2ab6f19eccd8043d927574aa35e0e22a" and prior["incremental"]["early_0830_fixture_verified"] is True
+    assert prior["source_network_requests"]==0
+    run=json.loads(gh("actions/runs/46365447182"))
     assert run["head_sha"]==PIN and run["status"]=="completed" and run["conclusion"]=="success"
-    from diagnostics.kyoto_acquisition_context import observed_meeting_day
-    from datetime import datetime,timezone
-    assert observed_meeting_day(datetime(2026,11,28,23,30,tzinfo=timezone.utc))=="20261129"
-    assert observed_meeting_day(datetime(2026,11,28,14,59,tzinfo=timezone.utc))=="20261128"
-    result={"collector":PIN,"reused_e70":{"run_id":46364006904,"artifact_id":15350704333},"reused_e71":{"run_id":46364480297,"artifact_id":15351004265},"incremental":{"candidate_tests":17,"meeting_clock":"Asia/Tokyo","chronology_clock":"UTC","early_0830_fixture_verified":True},"candidate_run_id":46364906054,"source_network_requests":0,"full_data_acquisition_certified":False}
+    from diagnostics.kyoto_meeting_handoff import write_stage_checkpoint
+    import tempfile
+    with tempfile.TemporaryDirectory() as d:
+        p=write_stage_checkpoint(Path(d),"daytime_condition",{"day":"20261129","source_only":True})
+        checkpoint=json.loads(p.read_text())
+        assert checkpoint["complete_handoff"] is False and checkpoint["adaptation_policy_signed"] is False
+        assert checkpoint["full_acquisition_certified"] is False
+    result={"collector":PIN,"reused_e72":{"run_id":46365021671,"artifact_id":15351578585},"incremental":{"candidate_tests":10,"stage_checkpoint_verified":True,"partial_policy_signed":False},"candidate_run_id":46365447182,"source_network_requests":0,"full_data_acquisition_certified":False}
     out=ROOT/"common-runtime-proof";out.mkdir(exist_ok=True)
     (out/"summary.json").write_text(json.dumps(result,sort_keys=True)+"\n")
-    print("E72_INTEGRATED_PROOF",json.dumps(result,sort_keys=True))
+    print("E73_INTEGRATED_PROOF",json.dumps(result,sort_keys=True))
 if __name__=="__main__":main()
