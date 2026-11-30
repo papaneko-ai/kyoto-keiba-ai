@@ -16,6 +16,9 @@ O="two-source-production-observer.yml"; A="auxiliary-refresh.yml"
 W="workout-source.yml"; C="cushion-source.yml"; P="postrace-evidence.yml"
 HORSE=("profile","prior_form","body_weight_kg","body_weight_change_kg","workout")
 TRACK=("weather","turf_going","dirt_going","turf_moisture_finish_pct","turf_moisture_turn4_pct","dirt_moisture_finish_pct","dirt_moisture_turn4_pct")
+MOISTURE=tuple(f for f in TRACK if "moisture" in f)
+CONDITION="kyoto-meeting-condition-source.yml"
+SALE_REPORT="kyoto-official-market-sale-report.yml"
 MARKET=("quinella","bracket_quinella","paired_market_same_slot")
 POST=("official_result","official_payout")
 ROUTES={"racecard":((O,"pc"),(O,"sp"),(A,"auxiliary")),
@@ -25,8 +28,10 @@ ROUTES={"racecard":((O,"pc"),(O,"sp"),(A,"auxiliary")),
         "body_weight_change_kg":((O,"pc"),(O,"sp"),(A,"auxiliary")),
         "workout":((W,"workout"),),
         **{f:((O,"pc"),(O,"sp"),(A,"auxiliary")) for f in TRACK},
+        **{f:((CONDITION,"moisture"),(O,"pc"),(O,"sp"),(A,"auxiliary")) for f in MOISTURE},
         **{f:((O,"pc"),(O,"sp"),(A,"auxiliary")) for f in MARKET},
         **{f:((P,"postrace"),) for f in POST},
+        "official_payout":((P,"postrace"),(SALE_REPORT,"sale-report")),
         "cushion":((C,"cushion"),)}
 ACTIONS={"racecard":"REPLAY_EXACT_CARD_IDENTITY_START_AND_ROSTER",
          "profile":"REPLAY_EXACT_PROFILE_IDENTITY_AND_METADATA",
@@ -77,6 +82,33 @@ def postrace_not_due(workflows):
         slots=w.get("native_slots",[])+w.get("external_dispatch_slots",[])
         return w.get("index_complete") is True and not w.get("runs") and bool(slots) and all(s["state"]=="NOT_DUE" for s in slots)
     except (TypeError,KeyError,AttributeError):return False
+def moisture_recovery(report,race,f):
+    """Historical observations are useful evidence, not a prestart success.
+    A verified historical-only record selects the already-deployed independent
+    condition collector for the next meeting, instead of endless same-byte replay.
+    """
+    ledger=report.get("independent_moisture_day_replay",{})
+    if not isinstance(ledger,dict) or ledger.get("day")!=report["day"] or ledger.get("schema")!="kyoto_moisture_day_union.v1":
+        return {}
+    rows=ledger.get("historical_measurements",[])
+    sources=ledger.get("authenticated_sources",[])
+    if not isinstance(rows,list) or not isinstance(sources,list):return {}
+    trusted={(str(x.get("run_id")),x.get("artifact_id"),x.get("artifact_sha256"),x.get("kind")) for x in sources if isinstance(x,dict)}
+    proofs=[]
+    for row in rows:
+        if not isinstance(row,dict) or row.get("family")!=f or row.get("state")!="OBSERVED":continue
+        for p in row.get("proofs",[]):
+            if not isinstance(p,dict) or p.get("source_kind")!="HISTORICAL_RESEARCH":continue
+            key=(str(p.get("run_id")),p.get("artifact_id"),p.get("archive_sha256"),p.get("source_kind"))
+            if key not in trusted or not is_sha(p.get("sha256")) or not is_sha(p.get("archive_sha256")):continue
+            proofs.append({k:p[k] for k in ("run_id","artifact_id","archive_sha256","sha256","utc","measurement_utc","source_kind") if k in p})
+    current=ledger.get("races",{}).get(str(race),{}).get("fields",{}).get(f,{})
+    if not proofs or current or ledger.get("added_prestart_by_field",{}).get(f)!=0:return {}
+    if ledger.get("source_index_complete") is not True or ledger.get("source_errors") or ledger.get("replay_errors"):return {}
+    return {"acquisition_state":"HISTORICAL_OBSERVATION_ONLY","next_action":"VERIFY_EXISTING_INDEPENDENT_CONDITION_CAPTURE_AT_NEXT_MEETING",
+            "historical_source_proofs":sorted(proofs,key=sha),"prestart_certified":False,
+            "recovery_workflow":CONDITION,"recovery_phase":"condition","repeat_same_original_required":False}
+
 def build(report):
     day=report["day"]
     if day not in ("20261128","20261129") or report.get("schema")!="kyoto_weekend_closure_review.v1":
@@ -117,6 +149,12 @@ def build(report):
         # observations still need independent finality/correction review.
         if f in POST and state=="DAY_UNION_CELL_UNESTABLISHED":
             entry.update(recovery_route(report.get("postrace_observation_ledger"),race,f,day))
+            if f=="official_payout" and entry.get("unestablished_families")==["bracket_quinella_payout"]:
+                entry.update(next_action="ACQUIRE_OFFICIAL_SALE_REPORT_AND_RECONCILE_EXISTING_PAYOUT",
+                             recovery_workflow=SALE_REPORT,recovery_phase="sale-report",
+                             non_sale_certified=False,repeat_observed_quinella_required=False)
+        if f in MOISTURE and state=="DAY_UNION_CELL_UNESTABLISHED":
+            entry.update(moisture_recovery(report,race,f))
         if state=="NOT_YET_DUE":pending.append(entry)
         elif state=="UNKNOWN_HORSE_DENOMINATOR":unknown.append(entry)
         else:repair.append(entry)
