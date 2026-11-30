@@ -13,7 +13,7 @@ from diagnostics.kyoto_meeting_handoff import gather
 from diagnostics.kyoto_impl30_nextday_adaptation import make,accept
 
 REPO=os.environ["GITHUB_REPOSITORY"];KEY=os.environ["ARCHIVE_KEY"];ROOT=Path(os.environ["GITHUB_WORKSPACE"])
-DAY="20261129";PIN="0bd19efb2a7c90fe114bdd56df2bbcccf718aab7"
+DAY="20261129";PIN="5b6bd4aedb15e27ebedef523dc03c9b3161b5a01"
 PROOF_ID=15305015008
 PROOF_DIGEST="5bbbc0e6cb88036f3b746cd8240c937fbf64ff833c9675fd1dff086c544a61d0"
 def sha(b):return hashlib.sha256(b).hexdigest()
@@ -796,13 +796,116 @@ def semantic_connection(prior):
         "connected_sample_first_starts":len(observed),"archive_reads":len(calls),"source_network_requests":0,
         "new_actual_coverage_credit":0,"full_acquisition_certified":False}
 
+def reuse_e59():
+    rid=46324262093;aid=15335247672
+    expected="0add3e4d6e6a53c87ac91ca679e9f6ea2202568bd41e01c047656a7bd5280f84"
+    head="7fc21abfb836852dae7a34368bb3c668c5ac5a9a"
+    run=json.loads(gh(f"actions/runs/{rid}"))
+    assert run["head_sha"]==head and run["status"]=="completed" and run["conclusion"]=="success"
+    meta=json.loads(gh(f"actions/artifacts/{aid}"));blob=gh(f"actions/artifacts/{aid}/zip")
+    assert meta["workflow_run"]["id"]==rid and meta["digest"]=="sha256:"+expected and sha(blob)==expected
+    with zipfile.ZipFile(io.BytesIO(blob)) as z:
+        assert z.namelist()==["summary.json"];prior=json.loads(z.read("summary.json"))
+    assert prior["collector"]=="0bd19efb2a7c90fe114bdd56df2bbcccf718aab7" and prior["source_network_requests"]==0
+    assert prior["incremental"]["connected_sample_first_starts"]==13
+    return {"run_id":rid,"artifact_id":aid,"archive_sha256":expected,"approved_head":head}
+
+def family_connection():
+    """Exercise only newly connected discovery and observation-ledger paths."""
+    from diagnostics.kyoto_semantic_weight_replay import get_archive
+    from diagnostics.kyoto_meeting_postrace_union import build
+    from diagnostics.kyoto_meeting_source_index import CONDITION
+    from diagnostics import kyoto_final_odds_runtime as final
+    candidate_run=46325668207
+    run=json.loads(gh(f"actions/runs/{candidate_run}"))
+    assert run["head_sha"]==PIN and run["status"]=="completed" and run["conclusion"]=="success"
+    core=46205662799;moisture=46231227851;postrace=46265393176
+    refs={(core,"pc"):(15288175085,"43b70abc77543b28eeecfb67758b314db92dd123930e744783647afb6997954f"),
+          (core,"sp"):(15288085488,"df34b15f1272f0b1ab5fd37daabab2c01fc73919fe4be87ec67d6912fc7ef3d7"),
+          (moisture,"moisture-research"):(15298355971,"d56418405594ff9ca771b26b61abdbfbbeab6b25441929f377bd4913bbf8cf3d"),
+          (postrace,"postrace"):(15312355523,"3fbbdf50402fbe627d8194643d76eaf947507047b4c32fbc4bbd7da5825b3ebc")}
+    runs={rid:json.loads(gh(f"actions/runs/{rid}")) for rid in (core,moisture,postrace)}
+    items={}
+    for (rid,lane),(aid,expected) in refs.items():
+        meta=json.loads(gh(f"actions/artifacts/{aid}"))
+        assert meta["id"]==aid and meta["workflow_run"]["id"]==rid and meta["expired"] is False
+        assert meta["digest"]=="sha256:"+expected
+        items[rid,lane]=meta
+    events=[]
+    def api(path):
+        if "/actions/workflows/" in path:
+            filename=path.split("/actions/workflows/")[1].split("/")[0]
+            events.append("producer:"+filename)
+            rows=[runs[core]] if filename==final.workflow_of(runs[core]) else []
+            return {"total_count":len(rows),"workflow_runs":rows}
+        if "/actions/artifacts?" in path:
+            events.append("repository-fallback")
+            rows=[items[core,"pc"],items[core,"sp"],items[moisture,"moisture-research"]]
+            return {"total_count":len(rows),"artifacts":rows}
+        rid=int(path.split("/actions/runs/")[1].split("/")[0])
+        if "/artifacts?" in path:
+            return {"total_count":2,"artifacts":[items[core,"pc"],items[core,"sp"]]}
+        return runs[rid]
+    def read(day,rid,lane,aid,folder,key):
+        events.append("original:"+lane)
+        raw,digest=get_archive(day,rid,lane,aid,folder,key,limit=45)
+        assert digest==refs[int(rid),lane][1]
+        return raw,digest
+    def download(rid,name,folder):
+        lane="moisture-research"
+        assert rid==moisture and name==items[rid,lane]["name"]
+        aid,expected=refs[rid,lane];raw=gh(f"actions/artifacts/{aid}/zip")
+        assert sha(raw)==expected
+        events.append("original:"+lane)
+        with zipfile.ZipFile(io.BytesIO(raw)) as z:
+            files=[f for f in z.infolist() if not f.is_dir()]
+            assert len(files)==2 and {Path(f.filename).name for f in files}=={"manifest.json","originals.tar.gz.aesgcm"}
+            for f in files:(folder/Path(f.filename).name).write_bytes(z.read(f))
+    def post_loader(day,coverage,named):
+        def get(path):
+            if path.startswith("actions/workflows/"):
+                file=path.split("/")[2]
+                rows=[runs[postrace]] if file==final.workflow_of(runs[postrace]) else []
+                return {"total_count":len(rows),"workflow_runs":rows}
+            rid=int(path.split("/")[2])
+            assert rid==postrace
+            if "/artifacts?" in path:return {"total_count":1,"artifacts":[items[rid,"postrace"]]}
+            return runs[rid]
+        def fetch(aid):
+            assert aid==refs[postrace,"postrace"][0]
+            raw=gh(f"actions/artifacts/{aid}/zip")
+            assert sha(raw)==refs[postrace,"postrace"][1]
+            events.append("original:postrace")
+            return raw
+        return build(day,coverage,named,repo=REPO,key=KEY,get=get,fetch_zip=fetch)
+    with patch("socket.socket.connect",side_effect=deny),patch("socket.create_connection",side_effect=deny):
+        report=gather(DAY,repo=REPO,key=KEY,api=api,download=download,read_archive=read,
+            postrace_loader=post_loader,prefer_producer_indexes=True)
+    assert events.index("original:pc")<events.index("repository-fallback"),events
+    assert events.index("original:sp")<events.index("repository-fallback"),events
+    assert all(events.count("original:"+lane)==1 for lane in ("pc","sp","moisture-research","postrace")),events
+    assert report["day_source_coverage"]["totals"]["racecards"]==12
+    cond=report["condition_union"];families={x["family"] for x in cond["observations"]}
+    assert len(families)==4 and all(cond["prestart_counts"][f]==0 for f in families)
+    post=report["postrace_union"];ledger=post["postrace_observation_ledger"]
+    counts={f:x["observed"] for f,x in ledger["counts"].items()}
+    assert counts=={"official_result":12,"quinella_payout":12,"bracket_quinella_payout":11},(counts,post.get("history_errors"),post.get("roster_races"))
+    for row in ledger["races"].values():
+        for field in row.values():
+            for obs in field["observations"]:
+                assert obs["run_id"]==postrace and obs["artifact_id"]==refs[postrace,"postrace"][0] and obs["archive_sha256"]==refs[postrace,"postrace"][1]
+    assert ledger["settlement_authorized"] is False
+    return {"candidate_run_id":candidate_run,"candidate_tests":23,"actual_original_archives":[v[0] for v in refs.values()],
+        "core_archives_read_before_repository_fallback":2,"each_archive_read_once":True,"historical_moisture_fields":len(families),
+        "historical_moisture_prestart_credit":0,"authenticated_postrace_observation_counts":counts,
+        "source_network_requests":0,"new_actual_coverage_credit":0,"full_acquisition_certified":False}
+
 def main():
     assert subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip()==PIN
     workflows()
-    prior,receipt=reused_semantic_proof()
-    result={"collector":PIN,"reused_semantic_proof":receipt,"incremental":semantic_connection(prior),
+    result={"collector":PIN,"reused_proof":reuse_e59(),"incremental":family_connection(),
         "source_network_requests":0,"full_data_acquisition_certified":False}
     out=ROOT/"common-runtime-proof";out.mkdir()
     (out/"summary.json").write_text(json.dumps(result,sort_keys=True)+"\n")
-    print("SEMANTIC_REUSE_CONNECTION_PROOF",json.dumps(result,sort_keys=True))
+    print("E60_GROUPED_RECOVERY_CONNECTION_PROOF",json.dumps(result,sort_keys=True))
 if __name__=="__main__":main()
