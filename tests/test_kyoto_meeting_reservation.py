@@ -169,3 +169,28 @@ class ReservationTests(unittest.TestCase):
         self.assertTrue(result["dispatch_attempted"]);self.assertFalse(result["acquisition_proved"])
 
 if __name__=="__main__":unittest.main()
+
+class HistoricalReportRecovery(unittest.TestCase):
+    def test_previous_day_calendar_error_uses_only_positive_archive_hint(self):
+        calls=[]
+        hint={"state":"POSTRACE_ARCHIVE_DISCOVERY_HINT","day":"20261129","run_id":5,"artifact_id":6,"digest":"sha256:"+"a"*64,"acquisition_proved":False}
+        rows=r.route_opportunities(r.reservation("20261130","handoff","utc-1200"),repo=REPO,
+            calendar=lambda day:{"state":"OTHER_VENUE_ONLY" if day=="20261130" else "UNKNOWN_HTTP"},
+            list_runs=lambda _:[],dispatch=lambda f,i:calls.append((f,i)),prior_meeting=lambda day:hint)
+        self.assertEqual(calls,[(r.SALE_REPORT,{"day":"20261129"})])
+        self.assertEqual(rows[1]["planning_fallback"],hint)
+        self.assertFalse(rows[1]["acquisition_proved"])
+    def test_no_hint_and_positive_other_venue_do_not_dispatch(self):
+        for state,hint in (("UNKNOWN_HTTP",None),("OTHER_VENUE_ONLY",{"state":"POSTRACE_ARCHIVE_DISCOVERY_HINT","day":"20261129","acquisition_proved":False})):
+            x=r.route(r.reservation("20261129","sale-report","next-day-report"),repo=REPO,calendar=lambda _ :{"state":state},list_runs=lambda _:[],dispatch=lambda *_:self.fail("unexpected dispatch"),prior_meeting=lambda _:hint)
+            self.assertFalse(x["dispatch_attempted"])
+    def test_metadata_identity(self):
+        day="20261129";workflow="kyoto-20261128-29-postrace-evidence.yml"
+        row={"id":7,"head_repository":{"full_name":REPO},"head_branch":"main","event":"workflow_dispatch","status":"completed","path":".github/workflows/"+workflow}
+        a={"id":8,"name":"kyoto-postrace-7-"+day,"digest":"sha256:"+"a"*64,"expired":False}
+        def api(path):
+            if "/runs/7/artifacts" in path:return {"artifacts":[a]}
+            return {"workflow_runs":[row] if workflow in path else []}
+        self.assertEqual(r.historical_postrace_hint(day,REPO,api)["artifact_id"],8)
+        a["name"]="kyoto-postrace-7-20261128"
+        self.assertIsNone(r.historical_postrace_hint(day,REPO,api))

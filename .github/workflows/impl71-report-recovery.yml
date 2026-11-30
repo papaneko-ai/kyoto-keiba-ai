@@ -1,0 +1,34 @@
+name: E71 report recovery from historical archive hint
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'diagnostics/kyoto_meeting_reservation.py'
+      - 'diagnostics/impl71_report_recovery_proof.py'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  proof:
+    if: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11.18'
+      - run: python -m unittest -v tests.test_kyoto_meeting_reservation
+      - run: PYTHONPATH=. python diagnostics/impl71_report_recovery_proof.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: impl71-report-recovery-proof
+          path: report-recovery-proof/
+          retention-days: 90
+          if-no-files-found: warn
