@@ -36,4 +36,11 @@ class Moisture(unittest.TestCase):
     def test_duplicate_location_only_rejects_cell(self):
         r=parse_original(fixture(turf='<span class="mg">9.0</span><span class="mg">9.1</span><span class="m4c">9.2</span>'),DAY,URL,STAMP)
         self.assertEqual(len(r["observations"][0]["fields"]),3)
+    def test_original_replay_ignores_stale_interpretation(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)/"raw";r=capture(root,DAY,lambda _:fixture(),lambda:STAMP)
+            p=root/"receipt.json";stored=json.loads(p.read_text())
+            stored["observation"]["observations"]=[]
+            p.write_text(json.dumps(stored))
+            self.assertEqual(replay(root,DAY),r["observation"])
 if __name__=="__main__":unittest.main()

@@ -54,7 +54,7 @@ def inspect_items(*,result_raw,payout_raw,day,race,registered,result_url,result_
         pt=stamp_ok(payout_utc,day,start_utc);b=_text(payout_raw);_identity(b,day)
         ps=sha256(payout_raw).hexdigest()
         if ps==result["sha256"]:raise FinalEvidenceRejected("not_independent_pages")
-        official=_official_sections(result_raw,payout_raw,day,race)
+        official=_official_sections(result_raw,payout_raw,day,race,partial=True)
         if official:a,section=(x.get_text(" ",strip=True) for x in official)
         else:
             a=text;sections=list(re.finditer(r"(?<!\d)(1[0-2]|[1-9])\s*(?:R|レース)(?!\d)",b))

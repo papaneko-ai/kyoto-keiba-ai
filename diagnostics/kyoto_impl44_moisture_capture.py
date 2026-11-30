@@ -104,7 +104,7 @@ def replay(root,day):
     requested=utc(r["requested_at_utc"]);captured=utc(r["captured_at_utc"])
     if requested>captured:raise ValueError("time_order")
     obs=parse_original(raw,day,URL,captured.isoformat())
-    if r["schema"]==SCHEMA and r.get("state")=="ORIGINAL_PARSED" and r.get("observation")!=obs:raise ValueError("receipt_reparse_mismatch")
+    # Original bytes are authoritative; an older interpretation cannot veto replay.
     return obs
 
 def main():

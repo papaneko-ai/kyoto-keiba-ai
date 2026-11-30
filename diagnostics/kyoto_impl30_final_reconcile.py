@@ -60,7 +60,7 @@ def _refunds(text):
             out[market].add((a,b))
     return out
 
-def _official_sections(result_raw,payout_raw,day,race):
+def _official_sections(result_raw,payout_raw,day,race,*,partial=False):
     def soup(raw):
         try:text=raw.decode('cp932','strict')
         except UnicodeDecodeError:text=raw.decode('utf8','strict')
@@ -69,7 +69,13 @@ def _official_sections(result_raw,payout_raw,day,race):
     ra=ar.select('div.race_result_unit div.refund_area')
     units=br.select('ul.hrai_unit_list > li[id^="harai_"]')
     if not ra and not units:return None
-    if len(ra)!=1 or len(units)!=12 or {x.get('id') for x in units}!={f'harai_{i}R' for i in range(1,13)}:raise FinalEvidenceRejected('official_layout_ambiguous')
+    if len(ra)!=1:raise FinalEvidenceRejected('official_layout_ambiguous')
+    if partial:
+        # One independently identified unit suffices for item observation.
+        chosen=[x for x in units if x.get('id')==f'harai_{race}R']
+        if len(chosen)!=1:raise FinalEvidenceRejected('official_race_unit_ambiguous')
+    elif len(units)!=12 or {x.get('id') for x in units}!={f'harai_{i}R' for i in range(1,13)}:
+        raise FinalEvidenceRejected('official_layout_ambiguous')
     heads=[x for x in ar.select('h1') if x.get_text(' ',strip=True).startswith('レース結果')];pheads=[x for x in br.select('h1') if x.get_text(' ',strip=True).startswith('払戻金一覧')]
     if len(heads)!=1 or len(pheads)!=1:raise FinalEvidenceRejected('official_heading_ambiguous')
     h=heads[0].get_text(' ',strip=True);ph=pheads[0].get_text(' ',strip=True)

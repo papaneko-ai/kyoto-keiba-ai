@@ -47,4 +47,11 @@ class Tests(unittest.TestCase):
             self.assertEqual(append_revision(p,updated)['state'],'UNCHANGED')
             f=p/'revision-0001.json';f.write_bytes(f.read_bytes().replace(b'400',b'999'))
             with self.assertRaises(FinalEvidenceRejected):append_revision(p,updated)
+    def test_one_race_unit_survives_missing_siblings(self):
+        from diagnostics.kyoto_impl30_final_reconcile import _official_sections
+        a=html('<h1>レース結果 2026年11月28日 京都 1R</h1><div class="race_result_unit"><div class="refund_area"><h2>払戻金</h2></div></div>')
+        b=html('<h1>払戻金一覧 2026年11月28日 京都</h1><ul class="hrai_unit_list"><li id="harai_1R">2026年11月28日 京都<img alt="1レース"></li></ul>')
+        self.assertEqual(_official_sections(a,b,DAY,1,partial=True)[1]["id"],"harai_1R")
+        with self.assertRaises(FinalEvidenceRejected):_official_sections(a,b,DAY,1)
+        with self.assertRaises(FinalEvidenceRejected):_official_sections(a,b,DAY,2,partial=True)
 if __name__=='__main__':unittest.main()
