@@ -41,6 +41,17 @@ class FixedRiskTests(unittest.TestCase):
   self.assertTrue(all(not r["root_cause_proved"] and not r["source_success_certified"] for r in a["rows"]))
   self.assertEqual(a["independently_closed"],0)
   self.assertEqual(next(r for r in a["rows"] if r["run_id"]==3)["job_id"],5)
+ def test_direct_skip_cause_preserved_not_closed(self):
+  proof={"state":"DIRECT_SKIP_CONDITION_VERIFIED","gate_reasons":["PARENT_HOUR_NOT_APPROVED"],"producer_job_id":6,"artifact_id":7,"source_success_certified":False}
+  w={"cushion-source.yml":{"index_complete":True,"runs":[{"id":4,"artifacts":{"cushion":{"state":"JOB_SKIPPED_NO_ARTIFACT","job_id":6,"ids":[],"trigger_evidence":proof}}}]}}
+  d=continuity_worklist("20261129",w);row=d["rows"][0]
+  self.assertEqual(d["root_causes_identified"],1)
+  self.assertEqual(d["independently_closed"],0)
+  self.assertTrue(row["root_cause_proved"])
+  self.assertFalse(row["source_success_certified"])
+  self.assertEqual(row["state"],"OPEN_REMEDIATION_REQUIRED")
+  proof["producer_job_id"]=9
+  self.assertFalse(continuity_worklist("20261129",w)["rows"][0]["root_cause_proved"])
  def test_index_failure_does_not_assert_absence_and_checkpoint_is_bound(self):
   from diagnostics.kyoto_weekend_closure_review import collect_metadata,write_checkpoint,load_checkpoint
   day="20261128";now=datetime(2026,11,28,13,30,tzinfo=timezone.utc)

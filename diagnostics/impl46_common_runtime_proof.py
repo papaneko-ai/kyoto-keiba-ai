@@ -13,7 +13,7 @@ from diagnostics.kyoto_meeting_handoff import gather
 from diagnostics.kyoto_impl30_nextday_adaptation import make,accept
 
 REPO=os.environ["GITHUB_REPOSITORY"];KEY=os.environ["ARCHIVE_KEY"];ROOT=Path(os.environ["GITHUB_WORKSPACE"])
-DAY="20261129";PIN="e853e176ff9538e26649fc4134ae19bb842e7573"
+DAY="20261129";PIN="bbf752eab7247c3960e164a16764f9e95eb6c58e"
 PROOF_ID=15305015008
 PROOF_DIGEST="5bbbc0e6cb88036f3b746cd8240c937fbf64ff833c9675fd1dff086c544a61d0"
 def sha(b):return hashlib.sha256(b).hexdigest()
@@ -1214,11 +1214,109 @@ def replay_planner_connection():
         assert result["extra_http_requests"]==0
     return {"candidate_run_id":candidate_run,"candidate_tests":39,"source_archive":aid,"eligible_races_preserved":eligible,"planner_failure_simulated":True,"actual_http_requests":0,"cushion_replay_unit_proved":True,"new_live_coverage_credit":0}
 
+def reuse_e64():
+    rid=46347480544;aid=15344732055
+    expected="c93eaa582411173e155362dd3a168d6a6bbc65ce0c650be1fb1611fa9d39cae1"
+    head="fe28deba2556dded837929058950a833dd7c033c"
+    run=json.loads(gh(f"actions/runs/{rid}"))
+    assert run["head_sha"]==head and run["status"]=="completed" and run["conclusion"]=="success"
+    meta=json.loads(gh(f"actions/artifacts/{aid}"));blob=gh(f"actions/artifacts/{aid}/zip")
+    assert meta["workflow_run"]["id"]==rid and meta["digest"]=="sha256:"+expected and sha(blob)==expected
+    with zipfile.ZipFile(io.BytesIO(blob)) as z:prior=json.loads(z.read("summary.json"))
+    assert prior["reused_proof"]["valid_prices"]==785
+    assert prior["incremental"]["eligible_races_preserved"]==list(range(1,13))
+    return {"run_id":rid,"artifact_id":aid,"archive_sha256":expected,"approved_head":head,"recovered_sp_markets":13,"valid_prices":785}
+
+def navigation_continuity():
+    import ast,base64
+    from urllib.parse import urlsplit
+    from diagnostics import jra_one_shot_market_capture as capture
+    from diagnostics import jra_official_market_navigation as navigation
+    from diagnostics.kyoto_nov15_encrypted_evidence import decrypt_evidence
+    from diagnostics.kyoto_weekend_postflight import check_originals
+    run=json.loads(gh("actions/runs/46348047331"))
+    assert run["head_sha"]==PIN and run["status"]=="completed" and run["conclusion"]=="success"
+    oldpin="e853e176ff9538e26649fc4134ae19bb842e7573"
+    def previous(module,name):
+        p="diagnostics/"+module.__name__.split(".")[-1]+".py"
+        raw=base64.b64decode(json.loads(gh(f"contents/{p}?ref={oldpin}"))["content"])
+        tree=ast.parse(raw)
+        nodes=[node for node in tree.body if isinstance(node,ast.FunctionDef) and node.name==name]
+        assert len(nodes)==1
+        scope=dict(vars(module))
+        exec(compile(ast.Module(body=nodes,type_ignores=[]),p,"exec"),scope)
+        return scope[name]
+    before_action=previous(capture,"exact_odds_action")
+    before_links=previous(navigation,"find_market_links")
+    refs=[
+        (46205662799,15288085488,"df34b15f1272f0b1ab5fd37daabab2c01fc73919fe4be87ec67d6912fc7ef3d7"),
+        (46210472820,15290036042,"a146cf3faa6da8e19648f4cda974e464673c2aadf721362a27dbf25a7864576f"),
+        (46214697481,15291820664,"557ab0d494da8d3a88a8ee804cd804b4294f81483d59cfed8bf6845ff1a26763")]
+    def assess(fn,*a,**kw):
+        try:return fn(*a,**kw),None
+        except (ValueError,KeyError,TypeError) as e:return None,str(e)[:100]
+    rows=[]
+    with tempfile.TemporaryDirectory() as td:
+        root=Path(td)
+        for rid,aid,d in refs:
+            cipher=root/f"{rid}-cipher";cipher.mkdir()
+            original_archive(cipher,rid,aid,d,"sp")
+            raw=root/str(rid)
+            decrypt_evidence(cipher,raw,key_hex=KEY,repo=REPO,run_id=str(rid),day=DAY)
+            checked=check_originals(raw,day=DAY,channel="SP")
+            for item in checked["source_rows"]:
+                name=item["filename"]
+                if not name.startswith("r") or not name[1:3].isdigit():continue
+                n=int(name[1:3]);b=(raw/name).read_bytes()
+                assert sha(b)==item["sha256"]
+                rec=json.loads((raw/f"r{n:02d}_sp_receipt.json").read_text())
+                row={"run_id":rid,"race":n,"file":name,"sha256":item["sha256"],"recorded_market_state":rec.get("sp_market_state")}
+                with patch("socket.socket.connect",side_effect=deny),patch("socket.create_connection",side_effect=deny):
+                    if name.endswith("_racecard.html"):
+                        kw={"race_day":DAY,"race_number":n}
+                        old,e=assess(before_action,b,"SP",**kw)
+                        new,f=assess(capture.exact_odds_action,b,"SP",**kw)
+                        if old is not None:assert new==old
+                        row.update(kind="race_action",before=bool(old),after=bool(new),before_error=e,after_error=f)
+                    elif "_odds_menu.html" in name or "_odds_navigation_" in name:
+                        host=urlsplit(rec.get("observed_sp_source_url","")).hostname
+                        if host not in ("sp.jra.jp","app.jra.jp"):continue
+                        kw={"expected_race_day":DAY,"expected_race_number":n,"expected_host":host,"allow_partial":True}
+                        old,e=assess(before_links,b,**kw);new,f=assess(navigation.find_market_links,b,**kw)
+                        oldm=(old or {}).get("markets",{});newm=(new or {}).get("markets",{})
+                        assert all(newm.get(k)==v for k,v in oldm.items())
+                        row.update(kind="market_links",before=sorted(oldm),after=sorted(newm),before_error=e,after_error=f)
+                    else:continue
+                rows.append(row)
+    assert rows and any(x["kind"]=="race_action" for x in rows)
+    out=ROOT/"common-runtime-proof";out.mkdir(exist_ok=True)
+    (out/"morning_navigation_replay.json").write_text(json.dumps(rows,sort_keys=True)+"\n")
+    print("E65_MORNING_NAVIGATION",json.dumps(rows,sort_keys=True))
+    return {"candidate_run_id":46348047331,"candidate_tests":131,"original_archives":[x[1] for x in refs],
+        "racecards_checked":sum(x["kind"]=="race_action" for x in rows),
+        "menu_originals_checked":sum(x["kind"]=="market_links" for x in rows),
+        "additional_race_actions":sum(x["kind"]=="race_action" and not x["before"] and x["after"] for x in rows),
+        "additional_market_links":sum(len(x["after"])-len(x["before"]) for x in rows if x["kind"]=="market_links"),
+        "source_network_requests":0,"new_live_coverage_credit":0}
+
+def reuse_exact_proof(rid,aid,expected,head):
+    run=json.loads(gh(f"actions/runs/{rid}"))
+    assert run["head_sha"]==head and run["status"]=="completed" and run["conclusion"]=="success"
+    meta=json.loads(gh(f"actions/artifacts/{aid}"));blob=gh(f"actions/artifacts/{aid}/zip")
+    assert meta["workflow_run"]["id"]==rid and meta["expired"] is False and meta["digest"]=="sha256:"+expected and sha(blob)==expected
+    with zipfile.ZipFile(io.BytesIO(blob)) as z:return json.loads(z.read("summary.json"))
+
 def main():
     assert subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip()==PIN
     workflows()
-    result={"collector":PIN,"reused_proof":reuse_e63(),"incremental":replay_planner_connection(),"source_network_requests":0,"full_data_acquisition_certified":False}
+    prior=reuse_exact_proof(46348819994,15345476993,"380b51459fe809a3d53e5501f6fd06cb78bf163f9022cff5fcdfd120e725abc5","c70dea150d17068d0a75ddba3e495aea6647e171")
+    assert prior["incremental"]["racecards_checked"]==36 and prior["incremental"]["menu_originals_checked"]==12
+    new=reuse_exact_proof(46359261465,15349382375,"163c743333d4d68ee44c9363d5427d65f45172b69b150c02fb0302f1fed7ffc8",PIN)
+    assert new["historical_action_rejected"]==new["new_action_recovered"]==24
+    assert new["menu_phases"]=={"CURRENT":8,"FINAL":4} and new["simulated_market_requests"]==23
+    assert new["source_network_requests"]==new["new_live_coverage_credit"]==0
+    result={"collector":PIN,"reused_e65":{"run_id":46348819994,"artifact_id":15345476993},"incremental":new,"candidate_run_id":46359261465,"candidate_artifact_id":15349382375,"source_network_requests":0,"full_data_acquisition_certified":False}
     out=ROOT/"common-runtime-proof";out.mkdir(exist_ok=True)
     (out/"summary.json").write_text(json.dumps(result,sort_keys=True)+"\n")
-    print("E64_REPLAY_PLANNER_CONTINUITY_PROOF",json.dumps(result,sort_keys=True))
+    print("E66_INTEGRATED_PROOF",json.dumps(result,sort_keys=True))
 if __name__=="__main__":main()
