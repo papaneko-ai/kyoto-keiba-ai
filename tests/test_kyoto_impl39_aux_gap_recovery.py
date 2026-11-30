@@ -168,16 +168,33 @@ class AuxGap(unittest.TestCase):
                 f.assert_called_once()
 
     def test_exact_prior_pair_skip_and_conflicts(self):
-        item={"verified_start_utc":END}
-        row={"roster_digest":"a","named_roster_digest":"b","start_utc":END}
-        old={**row,"paired_same_slot":True,"markets":{m:{"cancelled_horses":[],"utc":STAMP} for m in ("quinella","bracket_quinella")}}
+        import copy
+        from types import SimpleNamespace
+        item={"verified_start_utc":END,"race_spec":SimpleNamespace(race_day="20261129")}
+        row={"roster_digest":"a","named_roster_digest":"b","start_utc":END,"horses":{"1":{}}}
+        old={**row,"paired_same_slot":True,"markets":{m:{"cancelled_horses":[],"utc":STAMP,
+             "channel":"PC","sha256":"a"*64,"value_digest":"b"*64,"pair_count":1} for m in ("quinella","bracket_quinella")}}
         roster={"1":{"runners":[{"number":1}]}}
+        slot={"day":"20261129","run_id":"7","races":{"1":old}}
         def run(prior,clock=STAMP):
-            return missing_records({1:item},{"1":row},{"slots":[{"races":{"1":prior}}]},roster,lambda:clock)[1]
-        self.assertIsNone(run(old))
-        self.assertIs(run({**old,"paired_same_slot":False}),item)
-        self.assertIs(run({**old,"roster_digest":"different"}),item)
-        self.assertIsNone(run(old,END))
+            return missing_records({1:item},{"1":row},{"slots":[prior]},roster,lambda:clock)[1]
+        self.assertIsNone(run(slot))
+        for mutate in (
+            lambda x:x.update(day="20261128"),
+            lambda x:x.update(run_id="bad"),
+            lambda x:x["races"]["1"].update(roster_digest="different"),
+            lambda x:x["races"]["1"].update(pc_context_state="conflict"),
+            lambda x:x["races"]["1"]["markets"].pop("quinella"),
+            lambda x:x["races"]["1"]["markets"]["quinella"].update(utc="2026-11-29T04:01:00Z"),
+            lambda x:x["races"]["1"]["markets"]["quinella"].update(sha256="bad"),
+            lambda x:x["races"]["1"]["markets"]["quinella"].update(cancelled_horses=[1]),
+        ):
+            bad=copy.deepcopy(slot);mutate(bad)
+            self.assertIs(run(bad),item)
+        # A stale completion flag is not decisive; the actual pair is.
+        noflag=copy.deepcopy(slot);noflag["races"]["1"]["paired_same_slot"]=False
+        self.assertIsNone(run(noflag))
+        self.assertIsNone(run(slot,END))
 
     def test_reuse_same_run_sp_and_complementary_markets_not_cross_run(self):
         import copy

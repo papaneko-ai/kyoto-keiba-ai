@@ -227,40 +227,32 @@ def missing_records(records,current,prior,roster,clock):
             cancelled=sorted(h["number"] for h in roster[str(n)]["runners"] if h.get("cancelled") is True)
         except (ValueError,KeyError,TypeError,AttributeError):
             continue
-        def same(old):
-            if not isinstance(old,dict) or old.get("paired_same_slot") is not True:return False
-            if any(old.get(k)!=row.get(k) for k in ("roster_digest","named_roster_digest","start_utc")):return False
-            try:return all(old["markets"][m]["cancelled_horses"]==cancelled and _utc(old["markets"][m]["utc"])<_utc(row["start_utc"]) for m in MARKETS)
-            except (KeyError,TypeError,ValueError):return False
-        # Legacy exact PC pair remains reusable. Also use the established
-        # same-run union for independently replayed SP or complementary PC/SP
-        # originals. A pair from different runs must not suppress recovery.
-        pc=any(same(s["races"].get(str(n))) for s in prior.get("slots",[]) if isinstance(s,dict) and isinstance(s.get("races"),dict))
-        complete=pc
-        if not complete:
-            try:
-                from diagnostics.kyoto_impl30_day_coverage import same_slot_market_pairs
-                day=item["race_spec"].race_day
-                cutoff=_utc(item["verified_start_utc"]);now=_utc(clock())
-                candidates=[];numbers=sorted(int(x) for x in row["horses"])
-                for slot in [*prior.get("slots",[]),*prior.get("sp_slots",[])]:
-                    try:
-                        if slot["day"]!=day or not str(slot["run_id"]).isdigit() or int(slot["run_id"])<=0:continue
-                        old=slot["races"][str(n)]
-                        if old.get("pc_context_state") or old.get("named_roster_digest")!=row["named_roster_digest"] or _utc(old["start_utc"])!=cutoff:continue
-                        if old.get("roster_digest")!=row["roster_digest"] and old.get("numbers")!=numbers:continue
-                        markets={}
-                        for m in MARKETS:
-                            p=old.get("markets",{}).get(m)
-                            if not isinstance(p,dict):continue
-                            try:
-                                if p.get("channel") not in ("PC","SP") or type(p.get("pair_count")) is not int or p["pair_count"]<=0 or sorted(p["cancelled_horses"])!=cancelled or _utc(p["utc"])>now:continue
-                                markets[m]=p
-                            except (KeyError,TypeError,ValueError,AttributeError):continue
-                        candidates.append((slot["run_id"],{"markets":markets}))
-                    except (KeyError,TypeError,ValueError,AttributeError):continue
-                complete=bool(same_slot_market_pairs(candidates,day,cutoff))
-            except (KeyError,TypeError,ValueError,AttributeError):pass
+        # All lanes use one authenticated, time-bound same-run pair rule.
+        # A legacy PC completion flag alone cannot suppress acquisition.
+        complete=False
+        try:
+            from diagnostics.kyoto_impl30_day_coverage import same_slot_market_pairs
+            day=item["race_spec"].race_day
+            cutoff=_utc(item["verified_start_utc"]);now=_utc(clock())
+            candidates=[];numbers=sorted(int(x) for x in row["horses"])
+            for slot in [*prior.get("slots",[]),*prior.get("sp_slots",[])]:
+                try:
+                    if slot["day"]!=day or not str(slot["run_id"]).isdigit() or int(slot["run_id"])<=0:continue
+                    old=slot["races"][str(n)]
+                    if old.get("pc_context_state") or old.get("named_roster_digest")!=row["named_roster_digest"] or _utc(old["start_utc"])!=cutoff:continue
+                    if old.get("roster_digest")!=row["roster_digest"] and old.get("numbers")!=numbers:continue
+                    markets={}
+                    for m in MARKETS:
+                        p=old.get("markets",{}).get(m)
+                        if not isinstance(p,dict):continue
+                        try:
+                            if p.get("channel") not in ("PC","SP") or type(p.get("pair_count")) is not int or p["pair_count"]<=0 or sorted(p["cancelled_horses"])!=cancelled or _utc(p["utc"])>now:continue
+                            markets[m]=p
+                        except (KeyError,TypeError,ValueError,AttributeError):continue
+                    candidates.append((slot["run_id"],{"markets":markets}))
+                except (KeyError,TypeError,ValueError,AttributeError):continue
+            complete=bool(same_slot_market_pairs(candidates,day,cutoff))
+        except (KeyError,TypeError,ValueError,AttributeError):pass
         result[n]=None if complete else item
     return result
 
