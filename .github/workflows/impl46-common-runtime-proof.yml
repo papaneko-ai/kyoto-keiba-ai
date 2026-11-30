@@ -33,7 +33,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: '8d424bd40829a1298019922d4cba68e170ed6059'
+          ref: '41e327e23df8e7ca911ba3e2e29392f330ad1f98'
           path: verified-collector
           persist-credentials: false
       - uses: actions/setup-python@v5
