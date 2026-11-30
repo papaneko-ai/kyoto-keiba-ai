@@ -928,14 +928,26 @@ def auxiliary_pair_connection():
     candidate_run=46331765486
     run=json.loads(gh(f"actions/runs/{candidate_run}"))
     assert run["head_sha"]==PIN and run["status"]=="completed" and run["conclusion"]=="success"
+    # Earlier three slots have no verified SP market originals. Reuse the
+    # exact prior failed integration's stage evidence rather than replay them.
+    failed_run=46331867545;failed_artifact=15338805272
+    expected="7718524f63e53b4dd6a2d5e60115952f9a1eac55263f95bfd1f6c263beaaa89b"
+    run=json.loads(gh(f"actions/runs/{failed_run}"))
+    assert run["head_sha"]=="99358831444f5a621abfd0b94b021bb7dd8ae44d" and run["conclusion"]=="failure"
+    meta=json.loads(gh(f"actions/artifacts/{failed_artifact}"));blob=gh(f"actions/artifacts/{failed_artifact}/zip")
+    assert meta["workflow_run"]["id"]==failed_run and meta["digest"]=="sha256:"+expected and sha(blob)==expected
+    with zipfile.ZipFile(io.BytesIO(blob)) as z:
+        previous=json.loads(z.read("market_stage_evidence.json"))
+        previous_plans=json.loads(z.read("planner_evidence.json"))
+    assert [x["run_id"] for x in previous]==[46205662799,46210472820,46214697481,46218138450]
+    for x in previous[:3]:
+        assert all(p is None for r in x["stages"] for p in r["sp_raw_markets"].values())
+    assert sum(p=="PRESTART" for r in previous[3]["stages"] for p in r["sp_market_timing"].values())==13
     refs={
-      46205662799:{"pc":(15288175085,"43b70abc77543b28eeecfb67758b314db92dd123930e744783647afb6997954f"),"sp":(15288085488,"df34b15f1272f0b1ab5fd37daabab2c01fc73919fe4be87ec67d6912fc7ef3d7")},
-      46210472820:{"pc":(15289746344,"732f0e641fccf6e7ecbe2a82639f1ee090f793177aaaa0220c36c51eb6d3e68e"),"sp":(15290036042,"a146cf3faa6da8e19648f4cda974e464673c2aadf721362a27dbf25a7864576f")},
-      46214697481:{"pc":(15291810468,"1b70ef59db7de90258ae4636dcfbf3feeac71eb9a5425b5a66f25f5c949ad04d"),"sp":(15291820664,"557ab0d494da8d3a88a8ee804cd804b4294f81483d59cfed8bf6845ff1a26763")},
       46218138450:{"pc":(15293191028,"43639b09126e5b41dbd5dc570960d549719bc71c7324a48b87808e6fae0691b6"),"sp":(15292758159,"49de026887b88b582665f80f8b2c3c0729a7a343ace78c8a8831d4d1471dac0b")}}
-    summaries=[]
+    summaries=previous_plans[:3]
     out=ROOT/"common-runtime-proof";out.mkdir(exist_ok=True)
-    details=[]
+    details=previous[:3]
     with tempfile.TemporaryDirectory() as td:
         root=Path(td)
         for rid,lanes in refs.items():
@@ -950,7 +962,36 @@ def auxiliary_pair_connection():
                 pc=extract_slot(paths["pc"],DAY,rid)
                 post=check_originals(paths["sp"],day=DAY,channel="SP")
                 rosters=assess_checked(paths["sp"],DAY,post)
-                sp=assess(paths["sp"],DAY,rid,post,rosters,context([pc],DAY))
+                # Trace only the existing SP replay function on the one slot
+                # with actual prestart originals. No secrets, values, URLs or
+                # arbitrary exception text leave the encrypted replay scope.
+                import sys,linecache,re
+                trace_rows={}
+                def trace(frame,event,arg):
+                    if frame.f_code is not assess.__code__:return None
+                    race=frame.f_locals.get("n")
+                    if not isinstance(race,str) or race not in map(str,range(1,13)):return trace
+                    row=trace_rows.setdefault(race,{"lines":[],"exceptions":[]})
+                    if event=="line":
+                        lineno=frame.f_lineno
+                        if len(row["lines"])<2000:row["lines"].append(lineno)
+                    elif event=="exception":
+                        typ,exc,_=arg
+                        message=str(exc)
+                        reason=message if re.fullmatch(r"[a-z][a-z0-9_]{0,100}",message) else None
+                        row["exceptions"].append({"line":frame.f_lineno,"class":typ.__name__,"reason":reason})
+                    return trace
+                saved_trace=sys.gettrace()
+                try:
+                    sys.settrace(trace)
+                    sp=assess(paths["sp"],DAY,rid,post,rosters,context([pc],DAY))
+                finally:
+                    sys.settrace(saved_trace)
+                    for v in trace_rows.values():
+                        v["lines"]=list(dict.fromkeys(v["lines"]))
+                    trace_evidence={"run_id":rid,"collector":PIN,"function":assess.__name__,"races":trace_rows}
+                    (out/"sp_replay_trace.json").write_text(json.dumps(trace_evidence,sort_keys=True)+"\n")
+                    print("E61_SP_REPLAY_TRACE",json.dumps(trace_evidence,sort_keys=True),flush=True)
                 # Retain source-stage evidence even if the positive integration
                 # assertion fails; never publish names, links or raw pages.
                 stages=[]
