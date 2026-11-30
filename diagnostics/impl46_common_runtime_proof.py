@@ -13,7 +13,7 @@ from diagnostics.kyoto_meeting_handoff import gather
 from diagnostics.kyoto_impl30_nextday_adaptation import make,accept
 
 REPO=os.environ["GITHUB_REPOSITORY"];KEY=os.environ["ARCHIVE_KEY"];ROOT=Path(os.environ["GITHUB_WORKSPACE"])
-DAY="20261129";PIN="5944854bbca54df9c2a973aed1ebd27a98e12bc3"
+DAY="20261129";PIN="8d424bd40829a1298019922d4cba68e170ed6059"
 PROOF_ID=15305015008
 PROOF_DIGEST="5bbbc0e6cb88036f3b746cd8240c937fbf64ff833c9675fd1dff086c544a61d0"
 def sha(b):return hashlib.sha256(b).hexdigest()
@@ -925,7 +925,7 @@ def auxiliary_pair_connection():
     from diagnostics.kyoto_impl31_sp_saved_roster_audit import assess_checked
     from diagnostics.kyoto_impl39_sp_market_union import assess,context
     from diagnostics.kyoto_impl39_aux_gap_recovery import missing_records,_utc,MARKETS
-    candidate_run=46331765486
+    candidate_run=46334237693
     run=json.loads(gh(f"actions/runs/{candidate_run}"))
     assert run["head_sha"]==PIN and run["status"]=="completed" and run["conclusion"]=="success"
     # Earlier three slots have no verified SP market originals. Reuse the
@@ -962,36 +962,44 @@ def auxiliary_pair_connection():
                 pc=extract_slot(paths["pc"],DAY,rid)
                 post=check_originals(paths["sp"],day=DAY,channel="SP")
                 rosters=assess_checked(paths["sp"],DAY,post)
-                # Trace only the existing SP replay function on the one slot
-                # with actual prestart originals. No secrets, values, URLs or
-                # arbitrary exception text leave the encrypted replay scope.
-                import sys,linecache,re
-                trace_rows={}
-                def trace(frame,event,arg):
-                    if frame.f_code is not assess.__code__:return None
-                    race=frame.f_locals.get("n")
-                    if not isinstance(race,str) or race not in map(str,range(1,13)):return trace
-                    row=trace_rows.setdefault(race,{"lines":[],"exceptions":[]})
-                    if event=="line":
-                        lineno=frame.f_lineno
-                        if len(row["lines"])<2000:row["lines"].append(lineno)
-                    elif event=="exception":
-                        typ,exc,_=arg
-                        message=str(exc)
-                        reason=message if re.fullmatch(r"[a-z][a-z0-9_]{0,100}",message) else None
-                        row["exceptions"].append({"line":frame.f_lineno,"class":typ.__name__,"reason":reason})
-                    return trace
-                saved_trace=sys.gettrace()
-                try:
-                    sys.settrace(trace)
-                    sp=assess(paths["sp"],DAY,rid,post,rosters,context([pc],DAY))
-                finally:
-                    sys.settrace(saved_trace)
-                    for v in trace_rows.values():
-                        v["lines"]=list(dict.fromkeys(v["lines"]))
-                    trace_evidence={"run_id":rid,"collector":PIN,"function":assess.__name__,"races":trace_rows}
-                    (out/"sp_replay_trace.json").write_text(json.dumps(trace_evidence,sort_keys=True)+"\n")
-                    print("E61_SP_REPLAY_TRACE",json.dumps(trace_evidence,sort_keys=True),flush=True)
+                sp=assess(paths["sp"],DAY,rid,post,rosters,context([pc],DAY))
+                # Reuse the original-bound observations for actual structure
+                # research. Export only tags/classes/shape, never raw prices.
+                from diagnostics.jra_odds_matrix_parser import observe_market_original
+                import re
+                layouts=[]
+                def cell_shape(cell):
+                    text=cell["text"]
+                    tokens=re.findall(r"[0-9]+(?:[,.][0-9]+)*|[^0-9\s]+",text)
+                    def token_shape(t):
+                        if re.fullmatch(r"[0-9]+(?:,[0-9]+)*\.[0-9]+",t):return "DECIMAL"
+                        if re.fullmatch(r"[0-9]+",t):return "INTEGER"
+                        if t in ("-","--","---","取消","発売なし","対象外","未発売","枠連","馬連","枠","馬","オッズ","人気"):return t
+                        return "OTHER"
+                    return {"tag":cell["tag"],"classes":cell["classes"],"rowspan":cell["rowspan"],"colspan":cell["colspan"],"tokens":[token_shape(t) for t in tokens]}
+                observations=sp.get("market_original_observations",[])
+                for obs in observations:
+                    raw=(paths["sp"]/obs["filename"]).read_bytes()
+                    assert sha(raw)==obs["source_sha256"]
+                    tables=observe_market_original(raw,obs["market"])["tables"]
+                    layout={"race":obs["race"],"market":obs["market"],"source_sha256":obs["source_sha256"],"tables":[]}
+                    for t in tables:
+                        rows=t["rows"]
+                        shapes=[ [cell_shape(c) for c in r] for r in rows ]
+                        unique={}
+                        for r in shapes:
+                            k=json.dumps(r,sort_keys=True,ensure_ascii=False)
+                            unique[k]=unique.get(k,0)+1
+                        layout["tables"].append({"classes":t["classes"],"row_count":len(rows),"patterns":[{"cells":json.loads(k),"count":v} for k,v in sorted(unique.items())]})
+                    layouts.append(layout)
+                (out/"sp_market_layouts.json").write_text(json.dumps(layouts,sort_keys=True,ensure_ascii=False)+"\n")
+                (out/"sp_market_observations.json").write_text(json.dumps(observations,sort_keys=True)+"\n")
+                # Only representative structural patterns in the log; all
+                # thirteen source structures are retained in the artifact.
+                for layout in layouts:
+                    if layout["race"] in (6,12):
+                        print("E62_SP_LAYOUT",json.dumps(layout,sort_keys=True,ensure_ascii=False),flush=True)
+                assert len(observations)==13 and all(x["cell_count"]>0 for x in observations), "market original research observation incomplete"
                 # Retain source-stage evidence even if the positive integration
                 # assertion fails; never publish names, links or raw pages.
                 stages=[]
@@ -1056,7 +1064,7 @@ def auxiliary_pair_connection():
                     "secondary_coverage_failure_kept_races":fallback})
     (out/"planner_evidence.json").write_text(json.dumps(summaries,sort_keys=True)+"\n")
     assert sum(x["sp_market_rows"] for x in summaries)>0, "no eligible SP market row; inspect retained stage and planner evidence"
-    return {"candidate_run_id":candidate_run,"candidate_tests":5,"samples":summaries,
+    return {"candidate_run_id":candidate_run,"candidate_tests":16,"samples":summaries,
         "additional_reuse_races_in_sample":sum(len(x["additional_reuse_races"]) for x in summaries),
         "eligible_records_kept_after_coverage_loss":sum(len(x["secondary_coverage_failure_kept_races"]) for x in summaries),
         "source_network_requests":0,"actual_http_savings_measured":False,"new_actual_coverage_credit":0,"full_acquisition_certified":False}
