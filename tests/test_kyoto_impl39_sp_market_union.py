@@ -41,6 +41,12 @@ class SPUnion(unittest.TestCase):
                 result=replay()
                 # Same local meeting, 08:30 JST, but preceding UTC date.
                 early="2026-11-28T23:30:00Z"
+                discovery=p/"sp_discovery_receipt.json"
+                original_discovery=discovery.read_text()
+                def discovery_time(stamp):
+                    data=json.loads(original_discovery);data["attempts"][0]["captured_at_utc"]=stamp
+                    discovery.write_text(json.dumps(data))
+                discovery_time(early)
                 for key in ("racecard","sp_odds_menu","sp_quinella","sp_bracket_quinella"):
                     rec[key+"_captured_at_utc"]=early
                 emit()
@@ -51,6 +57,7 @@ class SPUnion(unittest.TestCase):
                     rec[key+"_captured_at_utc"]="2026-11-28T14:59:59Z"
                 emit()
                 self.assertEqual(replay()["races"],{})
+                discovery.write_text(original_discovery)
                 for key in ("racecard","sp_odds_menu","sp_quinella","sp_bracket_quinella"):
                     rec[key+"_captured_at_utc"]=STAMP
                 emit()
