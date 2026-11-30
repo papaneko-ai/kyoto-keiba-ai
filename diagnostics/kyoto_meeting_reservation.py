@@ -191,7 +191,41 @@ def active_match(rows,title,repo,workflow):
             and str(r.get("path","")).split("@",1)[0]==".github/workflows/"+workflow
             and (r.get("display_title") or r.get("name"))==title and r.get("status") in active]
 
-def route(request, *, repo, calendar, list_runs, dispatch, from_source_completion=False):
+def historical_postrace_hint(day,repo,api):
+    """Positive archive metadata is a discovery hint, never source certification.
+    A past programme outage must not prevent acquiring a report for a known
+    postrace archive. No JRA request is made here.
+    """
+    d=datetime.strptime(meeting_day(day),"%Y%m%d").date().isoformat()
+    if repo!="papaneko-ai/kyoto-keiba-ai":return None
+    paths=(SOURCE,"kyoto-20261128-29-postrace-evidence.yml")
+    for workflow in paths:
+        try:
+            index=api(f"repos/{repo}/actions/workflows/{workflow}/runs?branch=main&created={d}&per_page=100")
+            rows=index["workflow_runs"]
+        except Exception:continue
+        if not isinstance(rows,list):continue
+        for row in rows:
+            try:
+                rid=row["id"];title=row.get("display_title") or row.get("name","")
+                if (type(rid) is not int or rid<=0 or row["head_repository"]["full_name"]!=repo
+                    or row["head_branch"]!="main" or row["status"]!="completed"
+                    or row["event"] not in ("workflow_dispatch","schedule")
+                    or row["path"].split("@",1)[0]!=".github/workflows/"+workflow):continue
+                if workflow==SOURCE and not re.fullmatch(r"kyoto-meeting:"+day+r":postrace(?::[A-Za-z0-9_-]{1,64})?",title):continue
+                inv=api(f"repos/{repo}/actions/runs/{rid}/artifacts?per_page=100")
+                for a in inv["artifacts"]:
+                    if (a.get("name")!=f"kyoto-postrace-{rid}-{day}" or a.get("expired") is not False
+                        or type(a.get("id")) is not int or a["id"]<=0
+                        or not re.fullmatch(r"sha256:[0-9a-f]{64}",a.get("digest",""))):continue
+                    wr=a.get("workflow_run")
+                    if wr is not None and (not isinstance(wr,dict) or wr.get("id")!=rid):continue
+                    return {"state":"POSTRACE_ARCHIVE_DISCOVERY_HINT","day":day,"run_id":rid,"artifact_id":a["id"],"digest":a["digest"],"acquisition_proved":False}
+            except (KeyError,TypeError,ValueError,AttributeError):continue
+            except Exception:continue
+    return None
+
+def route(request, *, repo, calendar, list_runs, dispatch, from_source_completion=False, prior_meeting=None):
     workflow,inputs,title=request_target(request)
     receipt={"schema":"kyoto_meeting_reservation.v1","request":request,
              "workflow":workflow,"expected_run_title":title,"acquisition_proved":False,
@@ -203,8 +237,16 @@ def route(request, *, repo, calendar, list_runs, dispatch, from_source_completio
         except Exception as exc:observed={"state":"UNKNOWN_CALENDAR_ERROR","error_class":type(exc).__name__}
         receipt["calendar"]=observed
         if observed.get("state")!="KYOTO_PLANNED":
-            receipt["state"]="NO_KYOTO_PLANNED" if observed.get("state")=="OTHER_VENUE_ONLY" else "CALENDAR_UNRESOLVED"
-            return receipt
+            hint=None
+            if (request["phase"]=="sale-report" and observed.get("state")!="OTHER_VENUE_ONLY" and prior_meeting is not None):
+                try:hint=prior_meeting(request["race_day"])
+                except Exception as exc:receipt["issues"].append({"stage":"PRIOR_MEETING_HINT","error_class":type(exc).__name__})
+            if (isinstance(hint,dict) and hint.get("state")=="POSTRACE_ARCHIVE_DISCOVERY_HINT"
+                and hint.get("day")==request["race_day"] and hint.get("acquisition_proved") is False):
+                receipt["planning_fallback"]=hint
+            else:
+                receipt["state"]="NO_KYOTO_PLANNED" if observed.get("state")=="OTHER_VENUE_ONLY" else "CALENDAR_UNRESOLVED"
+                return receipt
     else:
         receipt["calendar"]={"state":"NOT_REQUIRED_FOR_ARCHIVE_REPLAY"}
     try:
@@ -223,7 +265,7 @@ def route(request, *, repo, calendar, list_runs, dispatch, from_source_completio
         receipt.update(state="DISPATCH_FAILED",error_class=type(exc).__name__)
     return receipt
 
-def route_opportunities(request, *, repo, calendar, list_runs, dispatch, from_source_completion=False):
+def route_opportunities(request, *, repo, calendar, list_runs, dispatch, from_source_completion=False, prior_meeting=None):
     # The eight existing daytime/auxiliary opportunities also make the two
     # course-level source families available. No previous run or primary
     # dispatch failure vetoes the condition dispatch, or vice versa.
@@ -235,7 +277,7 @@ def route_opportunities(request, *, repo, calendar, list_runs, dispatch, from_so
         return observed[day]
     def one(req):
         return route(req,repo=repo,calendar=once,list_runs=list_runs,dispatch=dispatch,
-                     from_source_completion=from_source_completion)
+                     from_source_completion=from_source_completion,prior_meeting=prior_meeting)
     receipts=[one(request)]
     # Completed postrace (even failure) opens both independent archive paths.
     # A final-market completion opens a fresh handoff, never a dispatch loop.
@@ -277,7 +319,7 @@ def main():
         receipts=route_opportunities(request,repo=repo,calendar=observe_calendar,
             list_runs=lambda f:gh_api(f"repos/{repo}/actions/workflows/{f}/runs?branch=main&per_page=100")["workflow_runs"],
             dispatch=lambda f,i:gh_api(f"repos/{repo}/actions/workflows/{f}/dispatches",payload={"ref":"main","inputs":i}),
-            from_source_completion=event_name=="workflow_run")
+            from_source_completion=event_name=="workflow_run",prior_meeting=lambda day:historical_postrace_hint(day,repo,gh_api))
         receipt=receipts[0]
         receipt["independent_opportunities"]=receipts[1:]
     receipt["router_run_id"]=os.environ.get("GITHUB_RUN_ID")
