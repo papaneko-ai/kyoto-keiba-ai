@@ -18,7 +18,7 @@ from diagnostics.kyoto_impl30_profile_resume import candidates
 from diagnostics.jra_prior_form_offline import parse_horse_history
 from diagnostics.kyoto_g05_conditions import _race_fields,_body_weights
 from diagnostics.kyoto_g06_nested_bundle import verify_bundle
-from diagnostics.kyoto_g06_item_level_recovery import recover_saved_markets
+from diagnostics.kyoto_g06_item_level_recovery import recover_saved_markets,observe_saved_market_originals
 from bs4 import BeautifulSoup
 
 MARKETS=("quinella","bracket_quinella")
@@ -73,10 +73,9 @@ def extract_slot(root,day,run_id,*,market_planning_only=False,planning_checkpoin
         verified=verify_partial(root,expected_day=day)["verified_race_numbers"]
         g03=json.loads((root/"g03_receipt.json").read_text(encoding="utf8"))
     except (OSError,ValueError,KeyError,TypeError):
-        if not track:raise
-        # Track evidence survives an unrelated racecard failure. No roster
-        # or race coverage is inferred from the course-level page.
-        return {"day":day,"run_id":str(run_id),"races":{},"independent_track":track}
+        # A missing roster is not a veto on independent market research.
+        # No certified roster or prediction cutoff is inferred.
+        verified=[];g03={"races":{}}
     # Market authorization/sales timing is not a condition for the other
     # independently authenticated fields in the same original.
     market_input_error=None
@@ -171,13 +170,16 @@ def extract_slot(root,day,run_id,*,market_planning_only=False,planning_checkpoin
                             dest=work/member.name
                             dest.parent.mkdir(parents=True,exist_ok=True)
                             dest.write_bytes(archive.extractfile(member).read(1_500_001))
+                if not market_planning_only:
+                    for n in range(1,13):
+                        market_observations.extend({"race":n,"run_id":str(run_id),**v}
+                            for v in observe_saved_market_originals(work/f"r{n:02d}"))
                 for key,row in output.items():
                     item=records.get(int(key))
                     if item is None:continue
                     try:
                         verified=recover_saved_markets(work/f"r{int(key):02d}",race_spec=item["race_spec"],
-                            active_runners=item["active_runners"],verified_start_utc=item["verified_start_utc"])
-                        market_observations.extend({"race":int(key),"run_id":str(run_id),**v} for v in verified.get("market_original_observations",[]))
+                            active_runners=item["active_runners"],verified_start_utc=item["verified_start_utc"],observe=False)
                         for market in MARKETS:
                             selected=verified["markets"][market]["selected"]
                             if selected:

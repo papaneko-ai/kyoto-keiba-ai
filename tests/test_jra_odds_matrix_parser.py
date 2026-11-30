@@ -51,4 +51,21 @@ class MarketResearchObservation(unittest.TestCase):
         self.assertNotIn("tables",ref)
         self.assertEqual(ref,market_observation_reference(raw,"quinella",channel="SP",stamp="2026-11-29T03:00:00Z"))
 
+    def test_saved_market_without_roster_or_menu(self):
+        import tempfile,json
+        from pathlib import Path
+        from hashlib import sha256
+        from diagnostics.kyoto_g06_item_level_recovery import observe_saved_market_originals
+        raw='<table><tr><th>1</th><th>2</th><td>4.2</td></tr></table>'.encode()
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);p=root/"sp";p.mkdir()
+            (p/"quinella_original.html").write_bytes(raw)
+            step={"step":"quinella","bytes":len(raw),"sha256":sha256(raw).hexdigest(),"captured_at_utc":"2026-11-29T03:00:00Z"}
+            (p/"receipt.json").write_text(json.dumps({"channel":"SP","race_id":"sample","request_receipts":[step,{"step":"bracket_quinella"},step]}))
+            got=observe_saved_market_originals(root)
+            self.assertEqual(len(got),1)
+            self.assertEqual(got[0]["cell_count"],3)
+            self.assertFalse(got[0]["numeric_credit"])
+            self.assertEqual(got,observe_saved_market_originals(root))
+
 if __name__=="__main__":unittest.main()

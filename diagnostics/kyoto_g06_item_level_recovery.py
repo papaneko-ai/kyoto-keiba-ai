@@ -120,14 +120,43 @@ def observed_market_origin(directory,steps,race_spec,cutoff,channel):
             return saved_sunday_sp_navigation(directory,steps,race_spec,cutoff),True
     return host,False
 
-def recover_saved_markets(folder, *, race_spec,active_runners,verified_start_utc):
+def observe_saved_market_originals(folder, *, race_id=None):
+    """Replay individually bound bytes without requiring roster, menu or cutoff.
+    This output is research evidence, never an odds certification.
+    """
+    from diagnostics.jra_odds_matrix_parser import market_observation_reference
+    folder=Path(folder);observations=[]
+    for channel,subdirectory in (("PC","pc"),("SP","sp"),("PC","pc_recovery"),("SP","sp_recovery")):
+        directory=folder/subdirectory;receipt=directory/"receipt.json"
+        try:
+            if receipt.is_symlink() or not receipt.is_file():continue
+            rec=json.loads(receipt.read_text(encoding="utf8"))
+            if rec.get("channel")!=channel or (race_id is not None and rec.get("race_id")!=race_id):continue
+            rows=rec.get("request_receipts")
+            if not isinstance(rows,list):continue
+            for market in MARKETS:
+                claims={}
+                for step in rows:
+                    if not isinstance(step,dict) or step.get("step")!=market:continue
+                    try:
+                        raw=_read_verified(directory,FILES[market],step)
+                        stamp=_utc(step["captured_at_utc"]).isoformat()
+                        obs=market_observation_reference(raw,market,channel=channel,stamp=stamp)
+                        claims[(obs["source_sha256"],stamp)]={"subdirectory":subdirectory,"filename":FILES[market],
+                            "receipt_race_id":rec.get("race_id"),**obs}
+                    except (ValueError,KeyError,TypeError,OSError,AttributeError):continue
+                # Retain competing observed times; only exact duplicates collapse.
+                observations.extend(claims[k] for k in sorted(claims))
+        except (ValueError,KeyError,TypeError,OSError,AttributeError):continue
+    return observations
+
+def recover_saved_markets(folder, *, race_spec,active_runners,verified_start_utc,observe=True):
     """Keep individually verified market and time, never equate cross-channel quotes."""
     folder=Path(folder)
     cutoff=_utc(verified_start_utc)
     verified={}
     blocked=[]
-    observations=[]
-    from diagnostics.jra_odds_matrix_parser import market_observation_reference
+    observations=observe_saved_market_originals(folder,race_id=race_spec.race_id) if observe else []
     for channel,subdirectory in (("PC","pc"),("SP","sp"),
                                  ("PC","pc_recovery"),("SP","sp_recovery")):
         directory=folder/subdirectory
@@ -138,19 +167,6 @@ def recover_saved_markets(folder, *, race_spec,active_runners,verified_start_utc
             rec=json.loads(receipt_file.read_text(encoding="utf-8"))
             if rec.get("race_id")!=race_spec.race_id or rec.get("channel")!=channel:
                 raise ValueError("receipt_race_channel_mismatch")
-            # Open each individually bound market before any shared
-            # navigation or full-market validation. Preserve partial data.
-            for market in MARKETS:
-                try:
-                    claims={json.dumps(x,sort_keys=True):x for x in rec.get("request_receipts",[])
-                        if isinstance(x,dict) and x.get("step")==market}
-                    if len(claims)!=1:continue
-                    step=next(iter(claims.values()))
-                    raw=_read_verified(directory,FILES[market],step)
-                    stamp=_utc(step["captured_at_utc"]).isoformat()
-                    observations.append({"subdirectory":subdirectory,"filename":FILES[market],
-                        **market_observation_reference(raw,market,channel=channel,stamp=stamp)})
-                except (ValueError,KeyError,TypeError,OSError,AttributeError):continue
             if rec.get("state") in ("REJECT_FINAL_ODDS","OFFICIAL_NOT_PUBLISHED","CUTOFF_PASSED_NO_HTTP","WAIT_FOR_OFFICIAL_SALES"):
                 raise ValueError("unsafe_market_phase")
             steps,conflicts,invalid=index_request_steps(rec)
