@@ -555,7 +555,10 @@ def attach_cushion_trigger(state,r,job_doc,artifact_doc):
     if state.get("state")!="JOB_SKIPPED_NO_ARTIFACT" or job_doc is None:return
     if not any(a.get("name")==f"kyoto-cushion-trigger-{r['id']}" for a in artifact_doc["artifacts"]):return
     try:
-        from diagnostics.kyoto_cushion_trigger_evidence import read_and_verify
+        if __package__:
+            from .kyoto_cushion_trigger_evidence import read_and_verify
+        else:
+            from kyoto_cushion_trigger_evidence import read_and_verify
         exact=exact_trigger_run(r["id"])
         if exact["id"]!=r["id"] or exact["head_sha"]!=r["head_sha"]:raise ValueError("trigger_run_identity")
         def read_parent(path):
