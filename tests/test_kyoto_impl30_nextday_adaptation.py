@@ -194,4 +194,21 @@ class MeetingIndependentAdaptation(unittest.TestCase):
         with patch("diagnostics.kyoto_impl30_nextday_adaptation.subprocess.check_output",side_effect=OSError):
             self.assertEqual(recover("20270105",repo=REPO,collector_sha=SHA,key=KEY),("BASELINE","NO_AUTHENTICATED_TARGET_HANDOFF"))
 
+
+class IndependentMarketRecovery(unittest.TestCase):
+    def test_complementary_markets_and_explicit_nonoffer_do_not_trigger_redundant_recovery(self):
+        r=saturday(paired=0)
+        r.update(schema="kyoto_meeting_handoff.v1",recovery_basis="INDEPENDENT_MARKET_FAMILIES_V1")
+        for row in r["day_source_coverage"]["races"].values():
+            row["markets"]={m:{"state":"SOURCE_VERIFIED"} for m in ("quinella","bracket_quinella")}
+        r["day_source_coverage"]["races"]["9"]["markets"]["bracket_quinella"]={"state":"MISSING"}
+        self.assertEqual(derive(r)["independent_market_gaps"],[{"race":9,"market":"bracket_quinella"}])
+        r["postrace_union"]={"market_applicability":{"races":{"9":{"bracket_quinella":{"state":"OFFICIAL_NOT_OFFERED"}}}}}
+        self.assertEqual(derive(r)["mode"],"BASELINE")
+        self.assertEqual(derive(r)["independent_market_gaps"],[])
+        d=sign(r)
+        self.assertEqual(accept(d,r,repo=REPO,run_id=101,collector_sha=SHA,key=KEY),"BASELINE")
+        r.pop("recovery_basis")
+        self.assertEqual(derive(r)["mode"],"MARKET_OR_ROSTER_RECOVERY")
+
 if __name__=="__main__":unittest.main()

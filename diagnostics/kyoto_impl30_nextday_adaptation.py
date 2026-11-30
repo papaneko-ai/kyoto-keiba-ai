@@ -203,13 +203,30 @@ def derive(report):
               "registered_horses_known":horses,"profile":profiles,"prior_form":history}
     if any(type(t.get(k)) is not int or t[k]!=v for k,v in observed.items()):
         return incomplete("COVERAGE_COUNTS_DISAGREE")
-    if roster<12 or paired<12:
+    # Independently observed market families inform acquisition recovery.
+    # Same-slot alignment remains a distinct research attribute.
+    # Keep historical signed policy recomputation unchanged.
+    independent=generic and report.get("recovery_basis")=="INDEPENDENT_MARKET_FAMILIES_V1"
+    if independent:
+        applicability=report.get("postrace_union",{}).get("market_applicability",{}).get("races",{})
+        gaps=[]
+        for n,r in sorted(races.items(),key=lambda p:int(p[0])):
+            markets=r.get("markets",{})
+            for market in ("quinella","bracket_quinella"):
+                if markets.get(market,{}).get("state")=="SOURCE_VERIFIED":continue
+                if market=="bracket_quinella" and applicability.get(n,{}).get(market,{}).get("state")=="OFFICIAL_NOT_OFFERED":continue
+                gaps.append({"race":int(n),"market":market})
+        market_gap=bool(gaps)
+    else:
+        market_gap=paired<12
+    if roster<12 or market_gap:
         mode="MARKET_OR_ROSTER_RECOVERY";reason=label+"_MARKET_OR_ROSTER_GAP"
     elif horses and (profiles<horses or history<horses):
         mode="PROFILE_RECOVERY";reason=label+"_PROFILE_OR_HISTORY_GAP"
     else:
         mode="BASELINE";reason="NO_SUPPORTED_ADAPTATION_NEEDED"
     decision={"mode":mode,"reason":reason,"counts":observed}
+    if independent:decision["independent_market_gaps"]=gaps
     if generic:
         decision["coverage_scope"]="DISCOVERED_ARCHIVE_OBSERVATIONS_ONLY"
         decision["all_archives_screened"]=report.get("all_run_metadata_screened") is True

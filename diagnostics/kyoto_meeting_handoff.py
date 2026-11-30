@@ -213,6 +213,7 @@ def gather(day,*,repo,key,api,download,next_day=None,clock=time.monotonic,deadli
         try:workout_union=workout_loader(day,coverage,named_candidates)
         except Exception as exc:workout_union={"state":"LOCAL_REPLAY_FAILURE","error_class":type(exc).__name__,"full_data_acquisition_certified":False}
     return {"schema":"kyoto_meeting_handoff.v1","day":day,"next_day":next_day,
+        "recovery_basis":"INDEPENDENT_MARKET_FAMILIES_V1",
         "github_run_listing_complete":index_complete,
         "producer_index_preferred":prefer_producer_indexes,
         "all_run_metadata_screened":index_complete and not errors,
