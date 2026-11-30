@@ -11,6 +11,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import unicodedata
 from datetime import datetime, timedelta, timezone
 from html.parser import HTMLParser
@@ -265,34 +266,70 @@ def route(request, *, repo, calendar, list_runs, dispatch, from_source_completio
         receipt.update(state="DISPATCH_FAILED",error_class=type(exc).__name__)
     return receipt
 
-def route_opportunities(request, *, repo, calendar, list_runs, dispatch, from_source_completion=False, prior_meeting=None):
+def route_opportunities(request, *, repo, calendar, list_runs, dispatch, from_source_completion=False, prior_meeting=None, checkpoint=None):
     # The eight existing daytime/auxiliary opportunities also make the two
     # course-level source families available. No previous run or primary
     # dispatch failure vetoes the condition dispatch, or vice versa.
     observed={}
+    receipts=[]
     def once(day):
         if day not in observed:
-            try:observed[day]=calendar(day)
-            except Exception as exc:observed[day]={"state":"UNKNOWN_CALENDAR_ERROR","error_class":type(exc).__name__}
+            try:result=calendar(day)
+            except Exception as exc:result={"state":"UNKNOWN_CALENDAR_ERROR","error_class":type(exc).__name__}
+            # Do not propagate a transient transport failure to an independent
+            # existing opportunity. Preserve HTTP refusal/rate-limit, redirects,
+            # unknown HTML, and positive programme decisions without extra HTTP.
+            transient=(result.get("state") in ("UNKNOWN_TRANSPORT","UNKNOWN_CALENDAR_ERROR")
+                       and result.get("error_class") in ("TimeoutError","URLError","OSError",
+                           "ConnectionError","ConnectionResetError","ConnectionAbortedError",
+                           "ConnectionRefusedError","RemoteDisconnected","BrokenPipeError"))
+            if not transient:observed[day]=result
+            return result
         return observed[day]
     def one(req):
-        return route(req,repo=repo,calendar=once,list_runs=list_runs,dispatch=dispatch,
+        receipt=route(req,repo=repo,calendar=once,list_runs=list_runs,dispatch=dispatch,
                      from_source_completion=from_source_completion,prior_meeting=prior_meeting)
-    receipts=[one(request)]
+        receipts.append(receipt)
+        if checkpoint is not None:
+            try:checkpoint(tuple(receipts))
+            except Exception as exc:
+                receipt["issues"].append({"stage":"ROUTER_CHECKPOINT","error_class":type(exc).__name__})
+        return receipt
+    one(request)
     # Completed postrace (even failure) opens both independent archive paths.
     # A final-market completion opens a fresh handoff, never a dispatch loop.
     if from_source_completion and request["phase"]=="handoff" and re.fullmatch(r"source-[1-9][0-9]*",request["slot_id"]):
-        receipts.append(one(reservation(request["race_day"],"final-odds",request["slot_id"])))
+        one(reservation(request["race_day"],"final-odds",request["slot_id"]))
     if request["phase"] in ("daytime","auxiliary") and not from_source_completion:
-        receipts.append(one(reservation(request["race_day"],"condition",request["slot_id"])))
+        one(reservation(request["race_day"],"condition",request["slot_id"]))
     # Reuse the existing evening opportunity, without a new provider timer.
     # Today's non-Kyoto status or failed handoff must not suppress yesterday's
     # completed-meeting official report. Publication and identity are
     # independently established by the report collector.
     if (not from_source_completion and request["phase"]=="handoff" and request["slot_id"]=="utc-1200"):
         previous=(datetime.strptime(request["race_day"],"%Y%m%d")-timedelta(days=1)).strftime("%Y%m%d")
-        receipts.append(one(reservation(previous,"sale-report","next-day-report")))
+        one(reservation(previous,"sale-report","next-day-report"))
     return receipts
+
+def write_route_checkpoint(out, receipts):
+    # Separate partial receipt: never mistaken for the complete router report.
+    # Atomic replacement retains the preceding checkpoint if a write is interrupted.
+    out=Path(out)
+    tmp=None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w",encoding="utf8",dir=out,
+                                         prefix=".route-",delete=False) as f:
+            tmp=Path(f.name)
+            json.dump({"schema":"kyoto_router_opportunity_checkpoint.v1",
+                       "router_run_id":os.environ.get("GITHUB_RUN_ID"),
+                       "state":"PARTIAL_OPPORTUNITIES","acquisition_proved":False,
+                       "receipts":list(receipts)},f,ensure_ascii=False,sort_keys=True)
+            f.write("\n")
+            f.flush()
+            os.fsync(f.fileno())
+        tmp.replace(out/"opportunity_checkpoint.json")
+    finally:
+        if tmp is not None:tmp.unlink(missing_ok=True)
 
 def gh_api(path, *, payload=None):
     args=["gh","api",path]
@@ -319,7 +356,8 @@ def main():
         receipts=route_opportunities(request,repo=repo,calendar=observe_calendar,
             list_runs=lambda f:gh_api(f"repos/{repo}/actions/workflows/{f}/runs?branch=main&per_page=100")["workflow_runs"],
             dispatch=lambda f,i:gh_api(f"repos/{repo}/actions/workflows/{f}/dispatches",payload={"ref":"main","inputs":i}),
-            from_source_completion=event_name=="workflow_run",prior_meeting=lambda day:historical_postrace_hint(day,repo,gh_api))
+            from_source_completion=event_name=="workflow_run",prior_meeting=lambda day:historical_postrace_hint(day,repo,gh_api),
+            checkpoint=lambda rows:write_route_checkpoint(out,rows))
         receipt=receipts[0]
         receipt["independent_opportunities"]=receipts[1:]
     receipt["router_run_id"]=os.environ.get("GITHUB_RUN_ID")

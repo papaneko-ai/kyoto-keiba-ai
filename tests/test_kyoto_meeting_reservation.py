@@ -194,3 +194,55 @@ class HistoricalReportRecovery(unittest.TestCase):
         self.assertEqual(r.historical_postrace_hint(day,REPO,api)["artifact_id"],8)
         a["name"]="kyoto-postrace-7-20261128"
         self.assertIsNone(r.historical_postrace_hint(day,REPO,api))
+
+class IndependentCalendarRecovery(unittest.TestCase):
+    def test_transport_failure_does_not_veto_condition(self):
+        requests=[];calls=[]
+        def calendar(day):
+            requests.append(day)
+            return {"state":"UNKNOWN_TRANSPORT","error_class":"TimeoutError"} if len(requests)==1 else {"state":"KYOTO_PLANNED"}
+        rows=r.route_opportunities(r.reservation("20270104","daytime","utc-0015"),
+            repo=REPO,calendar=calendar,list_runs=lambda _:[],dispatch=lambda f,i:calls.append(f))
+        self.assertEqual(requests,["20270104","20270104"])
+        self.assertEqual(calls,[r.CONDITION])
+        self.assertEqual([x["state"] for x in rows],["CALENDAR_UNRESOLVED","DISPATCH_ACCEPTED_NOT_RUN_PROOF"])
+        self.assertTrue(all(not x["acquisition_proved"] for x in rows))
+    def test_refusal_unknown_structure_and_other_venue_are_not_retried(self):
+        for obs in ({"state":"UNKNOWN_HTTP","http_status":429,"retry_after":"120"},
+                    {"state":"UNKNOWN_HTTP","http_status":403},
+                    {"state":"UNKNOWN_PROGRAMME_STRUCTURE"},
+                    {"state":"UNKNOWN_TRANSPORT","error_class":"ValueError"},
+                    {"state":"OTHER_VENUE_ONLY"}):
+            calls=[]
+            def calendar(day):
+                calls.append(day)
+                return obs
+            rows=r.route_opportunities(r.reservation("20270104","daytime","utc-0015"),
+                repo=REPO,calendar=calendar,list_runs=lambda _:[],dispatch=lambda *_:self.fail("dispatch forbidden"))
+            self.assertEqual(calls,["20270104"])
+            self.assertEqual(len(rows),2)
+    def test_checkpoint_survives_interruption_after_first_dispatch(self):
+        import tempfile,json
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as d:
+            calls=[]
+            def dispatch(f,i):
+                calls.append(f)
+                if f==r.CONDITION:raise KeyboardInterrupt()
+            with self.assertRaises(KeyboardInterrupt):
+                r.route_opportunities(r.reservation("20270104","daytime","utc-0015"),
+                    repo=REPO,calendar=lambda _:{"state":"KYOTO_PLANNED"},list_runs=lambda _:[],
+                    dispatch=dispatch,checkpoint=lambda rows:r.write_route_checkpoint(d,rows))
+            saved=json.loads((Path(d)/"opportunity_checkpoint.json").read_text())
+            self.assertEqual(calls,[r.SOURCE,r.CONDITION])
+            self.assertEqual(len(saved["receipts"]),1)
+            self.assertEqual(saved["receipts"][0]["workflow"],r.SOURCE)
+            self.assertFalse(saved["acquisition_proved"])
+    def test_checkpoint_failure_does_not_stop_other_dispatch(self):
+        calls=[]
+        def broken(_):raise OSError()
+        rows=r.route_opportunities(r.reservation("20270104","daytime","utc-0015"),
+            repo=REPO,calendar=lambda _:{"state":"KYOTO_PLANNED"},list_runs=lambda _:[],
+            dispatch=lambda f,i:calls.append(f),checkpoint=broken)
+        self.assertEqual(calls,[r.SOURCE,r.CONDITION])
+        self.assertTrue(all(x["issues"][-1]["stage"]=="ROUTER_CHECKPOINT" for x in rows))
