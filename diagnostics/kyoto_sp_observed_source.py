@@ -10,7 +10,7 @@ from pathlib import Path
 import json,time
 from diagnostics.jra_pc_sp_benchmark import observed_sp_race_links_from_saved_navigation
 from diagnostics.jra_one_shot_market_capture import http_fetch, RequestPacer, LIMIT
-from diagnostics.jra_odds_phase import source_final_odds_detected,source_not_published_detected
+from diagnostics.jra_odds_phase import source_odds_phase
 
 class SPSourceError(ValueError):
     pass
@@ -147,9 +147,12 @@ def _capture_sp_observed_markets(root, opener, racecard, referer,
     from diagnostics.jra_official_market_navigation import (
         find_market_links,MarketNavigationError)
     receipt["sp_odds_originals_verified"]=False
+    receipt["sp_market_stage"]="RACECARD_ACTION"
+    receipt["sp_market_phase_history"]=[]
     try:
         token=exact_odds_action(racecard,"SP",race_day=day,race_number=number)
         seen={token}
+        receipt["sp_market_stage"]="MENU_HTTP"
         receipt["network_requests_started"]+=1
         page=http_fetch(opener,"SP",f"https://{source_host}/JRADB/accessO.html",
                         cname=token,referer=referer,pacer=pacer)
@@ -161,27 +164,33 @@ def _capture_sp_observed_markets(root, opener, racecard, referer,
         links=None
         spec=SimpleNamespace(race_day=day,race_number=number)
         for idx in range(3):
-            if source_final_odds_detected(menu) or source_not_published_detected(menu):
-                receipt["sp_market_state"]="FINAL_OR_UNPUBLISHED"
-                return
+            receipt["sp_market_stage"]="MENU_LINK_DISCOVERY"
+            phase=source_odds_phase(menu)
+            receipt["sp_market_phase_history"].append({"page_index":idx,"phase":phase})
+            # A menu phase is not a certification of either individual market.
+            # Retain and follow exact independently observed links as raw evidence.
+            # The separate prestart bridge still checks each original and timestamp.
             try:
                 links=find_market_links(
                     menu,expected_race_day=day,
                     expected_race_number=number,expected_host=source_host,allow_partial=True)
-                if links["source_final_odds_detected"]:
-                    receipt["sp_market_state"]="FINAL_ODDS"
-                    return
                 receipt["sp_market_link_states"]=links["market_link_states"]
+                receipt["sp_observed_market_action_sha256"]={m:v["cname_sha256"] for m,v in links["markets"].items()}
                 break
             except MarketNavigationError:
+                if phase in ("FINAL","NOT_PUBLISHED"):
+                    receipt["sp_market_state"]="FINAL_OR_UNPUBLISHED"
+                    return
                 if idx==2:
                     receipt["sp_market_state"]="NAVIGATION_NOT_OBSERVED"
                     return
+                receipt["sp_market_stage"]="NEXT_MENU_ACTION"
                 token=observed_next_market_action(menu,"SP",spec,step=idx)
                 if token in seen:
                     receipt["sp_market_state"]="CYCLE_REJECTED"
                     return
                 seen.add(token)
+                receipt["sp_market_stage"]="NEXT_MENU_HTTP"
                 receipt["network_requests_started"]+=1
                 page=http_fetch(opener,"SP",f"https://{source_host}/JRADB/accessO.html",
                                 cname=token,referer=f"https://{source_host}/JRADB/accessO.html",
@@ -200,6 +209,7 @@ def _capture_sp_observed_markets(root, opener, racecard, referer,
         for market in order:
             if market not in links["markets"]:continue
             item=links["markets"][market]
+            receipt["sp_market_stage"]="MARKET_HTTP:"+market
             receipt["network_requests_started"]+=1
             try:
                 page=http_fetch(opener,"SP",item["official_post_url"],
@@ -211,9 +221,11 @@ def _capture_sp_observed_markets(root, opener, racecard, referer,
                 from urllib.error import HTTPError, URLError
                 transient=(isinstance(exc,HTTPError) and exc.code in (404,408,500,502,503,504)) or isinstance(exc,(TimeoutError,ConnectionError)) or (isinstance(exc,URLError) and not isinstance(exc,HTTPError) and isinstance(exc.reason,(TimeoutError,ConnectionError)))
                 receipt[f"sp_{market}_error_class"]=type(exc).__name__
+                if isinstance(exc,HTTPError):
+                    receipt[f"sp_{market}_http_status"]=exc.code
                 if not transient:
-                    receipt["sp_market_state"]="MARKET_PATH_UNAVAILABLE"
-                    return
+                    receipt["sp_market_terminal_stage"]=receipt["sp_market_stage"]
+                    break
                 # A different, independently observed market remains eligible.
                 # No retry of this action and no bypass of refusal/rate limit.
                 continue
@@ -221,11 +233,19 @@ def _capture_sp_observed_markets(root, opener, racecard, referer,
             receipt[f"sp_{market}_sha256"]=page["sha256"]
             receipt[f"sp_{market}_captured_at_utc"]=page["captured_at_utc"]
             receipt[f"sp_{market}_action"]=item["cname"]
+            try:
+                receipt[f"sp_{market}_source_phase"]=source_odds_phase(page["raw"])
+            except (ValueError,TypeError,AttributeError):
+                receipt[f"sp_{market}_source_phase"]="PHASE_UNVERIFIED"
+        receipt["sp_market_stage"]="RAW_COLLECTION_COMPLETE"
         n=sum(f"sp_{m}_sha256" in receipt for m in ("quinella","bracket_quinella"))
         receipt["sp_market_state"]=("BOTH_RAW_MARKET_ORIGINALS_CAPTURED_UNVALIDATED" if n==2 else "PARTIAL_RAW_MARKET_ORIGINALS_CAPTURED_UNVALIDATED" if n==1 else "MARKET_PATH_UNAVAILABLE")
     except Exception as exc:
         receipt["sp_market_state"]="MARKET_PATH_UNAVAILABLE"
         receipt["sp_market_error_class"]=type(exc).__name__
+        receipt["sp_market_error_stage"]=receipt["sp_market_stage"]
+        if isinstance(exc,SourceChainError) and __import__("re").fullmatch(r"[a-z0-9_]{1,120}",str(exc)):
+            receipt["sp_market_error_code"]=str(exc)
 
 
 def compare_saved_pc_sp(originals, *, race_day):

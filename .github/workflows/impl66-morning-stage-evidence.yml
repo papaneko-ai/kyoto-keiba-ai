@@ -1,0 +1,37 @@
+name: E66 historical stage evidence and raw market continuity
+on:
+  push:
+    branches: ['candidate/impl57-morning-stage-evidence']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      KYOTO_TARGET_DAY: '20261129'
+      GH_TOKEN: ${{ github.token }}
+      ARCHIVE_KEY: ${{ secrets.KYOTO_JRA_ARCHIVE_AES256_HEX }}
+      KYOTO_WEEKEND_HTTP_APPROVED: 'NO'
+      KYOTO_AUX_HTTP_APPROVED: 'NO'
+      KYOTO_POSTRACE_HTTP_APPROVED: 'NO'
+      KYOTO_FINAL_ODDS_HTTP_APPROVED: 'NO'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11.18'
+      - run: python -m pip install --no-deps beautifulsoup4==4.15.0 soupsieve==4.1.3 typing-extensions==4.16.0 cryptography==46.0.7 cffi==2.1.1 pycparser==3.12 PyYAML==6.0.2
+      - run: python -m unittest -v tests.test_impl66_morning_stage tests.test_kyoto_sp_observed_source tests.test_kyoto_sp_all12_observed_capture tests.test_impl43_actual_odds_phase
+      - run: PYTHONPATH=. python diagnostics/impl66_morning_stage_proof.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: impl66-morning-stage-proof
+          path: morning-stage-proof/
+          retention-days: 90
+          if-no-files-found: warn
