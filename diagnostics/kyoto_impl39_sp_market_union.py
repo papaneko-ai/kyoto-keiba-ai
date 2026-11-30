@@ -135,6 +135,22 @@ def assess(root,day,run_id,post,rosters,pc_context):
     out={"day":day,"run_id":str(run_id),"races":{},"network_requests":0,"sp_card_weight_observations":{}}
     if not valid_meeting_day(day) or post.get("day")!=day or post.get("channel")!="SP":return out
     verified={x["filename"]:x for x in post.get("source_rows",[])}
+    # Research observation precedes roster, navigation and complete-matrix
+    # recognition. A failed certificate cannot suppress readable originals.
+    from diagnostics.jra_odds_matrix_parser import market_observation_reference
+    observations=[]
+    for n in map(str,range(1,13)):
+        for market in MARKETS:
+            name=f"r{int(n):02d}_official_sp_{market}_odds.html"
+            try:
+                meta=verified[name];p=root/name
+                if p.is_symlink() or not p.is_file():continue
+                raw=p.read_bytes()
+                if sha256(raw).hexdigest()!=meta["sha256"]:continue
+                obs=market_observation_reference(raw,market,channel="SP",stamp=meta["captured_at_utc"])
+                observations.append({"race":int(n),"run_id":str(run_id),"filename":name,**obs})
+            except (KeyError,ValueError,TypeError,OSError,AttributeError):continue
+    if observations:out["market_original_observations"]=observations
     for n in map(str,range(1,13)):
         pc=pc_context.get(n)
         pc_context_state="PC_ROSTER_CONFLICT" if pc and pc.get("conflict") else None

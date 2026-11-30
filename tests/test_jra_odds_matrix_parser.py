@@ -35,4 +35,20 @@ class MatrixTests(unittest.TestCase):
  def test_1_0_is_valid_market_value(self):
   d=parse_matrix(html("quinella",["1 2 1.0"]),"quinella")
   self.assertEqual(d["pairs"][0]["odds"],"1.0")
+
+class MarketResearchObservation(unittest.TestCase):
+    def test_partial_unknown_layout_preserves_cells(self):
+        from diagnostics.jra_odds_matrix_parser import observe_market_original,market_observation_reference,parse_matrix,OddsMatrixError
+        raw='<html><title>馬連オッズ</title><table class="mobile"><tr><th rowspan="2">1</th><th>2</th><td>4.2</td></tr><tr><th>3</th><td>---</td></tr></table></html>'.encode("cp932")
+        with self.assertRaises(OddsMatrixError):parse_matrix(raw,"quinella")
+        obs=observe_market_original(raw,"quinella")
+        self.assertEqual(obs["acquisition"],"ORIGINAL_OBSERVED")
+        self.assertFalse(obs["numeric_credit"])
+        self.assertEqual(obs["tables"][0]["rows"][0][-1]["text"],"4.2")
+        self.assertEqual(obs["tables"][0]["rows"][1][-1]["text"],"---")
+        ref=market_observation_reference(raw,"quinella",channel="SP",stamp="2026-11-29T03:00:00Z")
+        self.assertEqual(ref["cell_count"],5)
+        self.assertNotIn("tables",ref)
+        self.assertEqual(ref,market_observation_reference(raw,"quinella",channel="SP",stamp="2026-11-29T03:00:00Z"))
+
 if __name__=="__main__":unittest.main()

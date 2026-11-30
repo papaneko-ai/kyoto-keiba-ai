@@ -179,7 +179,7 @@ def gather(day,*,repo,key,api,download,next_day=None,clock=time.monotonic,deadli
                 post=check_originals(raw,day=day,channel="SP")
                 if post.get("state")=="SP_PROVENANCE_REJECTED":raise ValueError("sp_provenance")
                 slot=assess(raw,day,rid,post,assess_checked(raw,day,post),pc_context)
-                if slot.get("races") or slot.get("sp_card_weight_observations"):sp_entries[ident]=slot
+                if slot.get("races") or slot.get("sp_card_weight_observations") or slot.get("market_original_observations"):sp_entries[ident]=slot
                 raw_entries[ident]=(raw,info)
                 receipt_entries[ident]={**info,"replayed_races":len(slot.get("races",{}))}
                 named_entries[ident]=named_rows(raw,lane,slot)
@@ -218,6 +218,7 @@ def gather(day,*,repo,key,api,download,next_day=None,clock=time.monotonic,deadli
         "all_run_metadata_screened":index_complete and not errors,
         "archive_receipts":receipts,"archive_errors":errors,
         "day_source_coverage":coverage,"weight_semantic_union":semantic_weight,
+        "market_original_observations":[v for slot in [*slots,*sp_slots] for v in slot.get("market_original_observations",[])],
         "condition_sources":conditions,"condition_union":condition_union,"postrace_union":postrace_union,"workout_union":workout_union,
         "source_only":True,"source_network_requests":0,"full_data_acquisition_certified":False}
 

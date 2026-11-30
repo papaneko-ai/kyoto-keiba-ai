@@ -158,6 +158,7 @@ def extract_slot(root,day,run_id,*,market_planning_only=False,planning_checkpoin
         from copy import deepcopy
         planning_checkpoint({"day":day,"run_id":str(run_id),"races":deepcopy(output),
             "market_planning_only":True,"market_replay_complete":False})
+    market_observations=[]
     bundle=root/"g06_source_bundle.tar.gz"
     if bundle.is_file() and not bundle.is_symlink():
         try:
@@ -176,6 +177,7 @@ def extract_slot(root,day,run_id,*,market_planning_only=False,planning_checkpoin
                     try:
                         verified=recover_saved_markets(work/f"r{int(key):02d}",race_spec=item["race_spec"],
                             active_runners=item["active_runners"],verified_start_utc=item["verified_start_utc"])
+                        market_observations.extend({"race":int(key),"run_id":str(run_id),**v} for v in verified.get("market_original_observations",[]))
                         for market in MARKETS:
                             selected=verified["markets"][market]["selected"]
                             if selected:
@@ -185,7 +187,7 @@ def extract_slot(root,day,run_id,*,market_planning_only=False,planning_checkpoin
                         row["paired_same_slot"]=verified["both_markets_verified"]
                     except (ValueError,TypeError,KeyError,OSError):continue
         except (ValueError,TypeError,KeyError,OSError,tarfile.TarError):pass
-    return {"day":day,"run_id":str(run_id),"races":output,**({"market_planning_only":True} if market_planning_only else {}),**({"independent_track":track} if track else {}),**({"market_input_error":market_input_error} if market_input_error else {})}
+    return {"day":day,"run_id":str(run_id),"races":output,**({"market_original_observations":market_observations} if market_observations else {}),**({"market_planning_only":True} if market_planning_only else {}),**({"independent_track":track} if track else {}),**({"market_input_error":market_input_error} if market_input_error else {})}
 
 def _valid_source_proof(p,day,cutoff):
     """Accept source-bound proof, never caller-supplied completion flags."""

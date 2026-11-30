@@ -126,6 +126,8 @@ def recover_saved_markets(folder, *, race_spec,active_runners,verified_start_utc
     cutoff=_utc(verified_start_utc)
     verified={}
     blocked=[]
+    observations=[]
+    from diagnostics.jra_odds_matrix_parser import market_observation_reference
     for channel,subdirectory in (("PC","pc"),("SP","sp"),
                                  ("PC","pc_recovery"),("SP","sp_recovery")):
         directory=folder/subdirectory
@@ -136,6 +138,19 @@ def recover_saved_markets(folder, *, race_spec,active_runners,verified_start_utc
             rec=json.loads(receipt_file.read_text(encoding="utf-8"))
             if rec.get("race_id")!=race_spec.race_id or rec.get("channel")!=channel:
                 raise ValueError("receipt_race_channel_mismatch")
+            # Open each individually bound market before any shared
+            # navigation or full-market validation. Preserve partial data.
+            for market in MARKETS:
+                try:
+                    claims={json.dumps(x,sort_keys=True):x for x in rec.get("request_receipts",[])
+                        if isinstance(x,dict) and x.get("step")==market}
+                    if len(claims)!=1:continue
+                    step=next(iter(claims.values()))
+                    raw=_read_verified(directory,FILES[market],step)
+                    stamp=_utc(step["captured_at_utc"]).isoformat()
+                    observations.append({"subdirectory":subdirectory,"filename":FILES[market],
+                        **market_observation_reference(raw,market,channel=channel,stamp=stamp)})
+                except (ValueError,KeyError,TypeError,OSError,AttributeError):continue
             if rec.get("state") in ("REJECT_FINAL_ODDS","OFFICIAL_NOT_PUBLISHED","CUTOFF_PASSED_NO_HTTP","WAIT_FOR_OFFICIAL_SALES"):
                 raise ValueError("unsafe_market_phase")
             steps,conflicts,invalid=index_request_steps(rec)
@@ -214,6 +229,7 @@ def recover_saved_markets(folder, *, race_spec,active_runners,verified_start_utc
         blocked.append({"channel":None,"market":None,"reason":"cross_market_cancellation_conflict"})
     return {"schema":"kyoto_g06_item_level_recovery.v1","race_id":race_spec.race_id,
         "markets":attempts,"blocked_evidence":blocked,"both_markets_verified":good,
+        **({"market_original_observations":observations} if observations else {}),
         "cancellation_conflict":conflict,
         "mixed_channel":good and len({x["channel"] for x in selected})>1,
         "simultaneous_snapshot_asserted":False,"prediction_ready":False,

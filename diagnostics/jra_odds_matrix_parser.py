@@ -55,3 +55,55 @@ def parse_matrix(raw,market,*,expected_runners=None):
        "source_bytes":len(raw),"matrix_dimension":n,"pair_count":len(pairs),
        "pairs":pairs,"historical_final_detected":source_final_odds_detected(raw),
        "pre_race_quote_accepted":False,"training_ready":False,"prediction_ready":False}
+
+
+def observe_market_original(raw,market):
+    """Extract actual table cells without a complete-matrix precondition.
+    
+    This is a research observation, not a certified quote matrix. A table
+    may be PC, SP, incomplete, or unfamiliar. Preserve the explicit cell
+    boundaries, headers and spans; never guess a pair or fabricate a price.
+    Callers bind the source SHA and time independently.
+    """
+    from unicodedata import normalize
+    from diagnostics.kyoto_semantic_data import status,Interpretation,digest
+    result={"market":market,"source_sha256":sha256(raw).hexdigest(),
+            "tables":[],"source_bytes":len(raw),"numeric_credit":False}
+    result.update(status(Interpretation.UNKNOWN))
+    result["acquisition"]="ORIGINAL_OBSERVED"
+    for encoding in ("utf-8-sig","cp932"):
+        try:
+            decoded=raw.decode(encoding);break
+        except UnicodeError:continue
+    else:
+        result["interpretation"]="PARSE_FAILED"
+        return result
+    soup=BeautifulSoup(decoded,"html.parser")
+    for table in soup.find_all("table"):
+        rows=[]
+        for tr in table.find_all("tr"):
+            if tr.find_parent("table") is not table:continue
+            cells=[]
+            for cell in tr.find_all(["th","td"],recursive=False):
+                text=normalize("NFKC",cell.get_text(" ",strip=True))
+                # Role and content are independent. Do not classify an
+                # unlabeled number as odds merely because it is numeric.
+                cells.append({"tag":cell.name,"text":text,
+                    "classes":sorted(cell.get("class",[])),
+                    "rowspan":str(cell.get("rowspan","1")),
+                    "colspan":str(cell.get("colspan","1"))})
+            if cells:rows.append(cells)
+        if rows:result["tables"].append({"classes":sorted(table.get("class",[])),"rows":rows})
+    result["interpretation"]="UNKNOWN" if result["tables"] else "PARSE_FAILED"
+    return result
+
+def market_observation_reference(raw,market,*,channel,stamp):
+    """Persist a replayable reference without publishing plaintext originals."""
+    from diagnostics.kyoto_semantic_data import digest
+    observed=observe_market_original(raw,market)
+    tables=observed.pop("tables")
+    return {**observed,"channel":channel,"utc":stamp,
+            "table_count":len(tables),"row_count":sum(len(t["rows"]) for t in tables),
+            "cell_count":sum(len(r) for t in tables for r in t["rows"]),
+            "structure_sha256":digest(tables),
+            "research_replay_available":True}
