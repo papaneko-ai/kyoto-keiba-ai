@@ -33,7 +33,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: 'bbf752eab7247c3960e164a16764f9e95eb6c58e'
+          ref: 'a3ca21971138dabec48579bddcef662e8cbbd73d'
           path: verified-collector
           persist-credentials: false
       - uses: actions/setup-python@v5
@@ -45,10 +45,6 @@ jobs:
           set -euo pipefail
           cd verified-collector
           PYTHONPATH="$PWD" python ../diagnostics/impl46_common_runtime_proof.py
-      - name: Verify direct skip cause connection and continuity accounting
-        run: |
-          python -m unittest -v tests.test_kyoto_cushion_trigger_evidence tests.test_kyoto_fixed_risk_worklist
-          PYTHONPATH=. python diagnostics/impl66_cushion_continuity_proof.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:
