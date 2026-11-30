@@ -102,8 +102,101 @@ def market_observation_reference(raw,market,*,channel,stamp):
     from diagnostics.kyoto_semantic_data import digest
     observed=observe_market_original(raw,market)
     tables=observed.pop("tables")
-    return {**observed,"channel":channel,"utc":stamp,
+    mobile=mobile_market_cells(raw,market)
+    # Persist count and digest; actual numeric cells are replayable from the
+    # same encrypted originals, even when another cell is unresolved.
+    return {**observed,"observed_pair_cells":len(mobile["cells"]),
+            "observed_numeric_cells":sum(c["state"]=="VALID" for c in mobile["cells"]),
+            "unresolved_pair_rows":mobile["unresolved_rows"],"pair_cells_sha256":digest(mobile["cells"]),"channel":channel,"utc":stamp,
             "table_count":len(tables),"row_count":sum(len(t["rows"]) for t in tables),
             "cell_count":sum(len(r) for t in tables for r in t["rows"]),
             "structure_sha256":digest(tables),
             "research_replay_available":True}
+
+
+def mobile_market_cells(raw,market):
+    """Read observed SP pair and price roles independently of completeness.
+
+    Quinella rows carry both horse numbers in th.kumiNo. Bracket rows
+    carry the second frame in th and the first frame in the enclosing
+    outside cell's printed heading. Never infer it from table order.
+    Unrecognized rows do not erase other cells.
+    """
+    import re
+    from unicodedata import normalize
+    from bs4 import NavigableString
+    result={"cells":[],"unresolved_rows":0,"recognized":False}
+    for encoding in ("utf-8-sig","cp932"):
+        try:doc=BeautifulSoup(raw.decode(encoding),"html.parser");break
+        except UnicodeError:continue
+    else:return result
+    label={"quinella":"馬連オッズ","bracket_quinella":"枠連オッズ"}.get(market)
+    if not label or not doc.title or label not in doc.title.get_text(" ",strip=True):return result
+    def norm(t):return normalize("NFKC",t).strip().replace("−","-")
+    for table in doc.find_all("table"):
+        outer=table.find_parent("td",class_="outside")
+        base=None
+        if market=="bracket_quinella" and outer is not None:
+            prefix=[]
+            for node in outer.descendants:
+                if node is table:break
+                if isinstance(node,NavigableString) and str(node).strip():prefix.append(str(node).strip())
+            head=norm(" ".join(prefix))
+            m=re.fullmatch(r"([1-8])\s*(?:枠)?",head)
+            if m:base=int(m[1])
+        for tr in table.find_all("tr"):
+            if tr.find_parent("table") is not table:continue
+            heads=tr.find_all("th",recursive=False)
+            tds=tr.find_all("td",recursive=False)
+            if market=="quinella":
+                keys=[h for h in heads if "kumiNo" in h.get("class",[])]
+                prices=[d for d in tds if set(d.get("class",[]))&{"oz","irr"}]
+                if not keys and not prices:continue
+                result["recognized"]=True
+                m=re.fullmatch(r"(\d{1,2})\s*-\s*(\d{1,2})",norm(keys[0].get_text(" ",strip=True))) if len(keys)==1 else None
+                pair=tuple(map(int,m.groups())) if m else None
+            else:
+                prices=[d for d in tds if set(d.get("class",[]))&{"tdoz","tdoz_irr"}]
+                if not prices:continue
+                result["recognized"]=True
+                text=norm(heads[0].get_text(" ",strip=True)) if len(heads)==1 else ""
+                pair=(base,int(text)) if base is not None and re.fullmatch(r"[1-8]",text) else None
+            limit=18 if market=="quinella" else 8
+            if pair is None or len(prices)!=1 or not 1<=pair[0]<=pair[1]<=limit or (market=="quinella" and pair[0]==pair[1]):
+                result["unresolved_rows"]+=1
+                continue
+            value=prices[0].get_text(" ",strip=True)
+            cell=classify_odds_cell(value)
+            result["cells"].append({"pair":list(pair),"original":value,"state":cell.state,
+                "odds":str(cell.odds) if cell.odds is not None else None})
+    return result
+
+def complete_mobile_market(raw,market,registered,active,cancelled):
+    """Only certification needs a full eligible matrix; research cells survive."""
+    from itertools import combinations
+    from collections import Counter
+    obs=mobile_market_cells(raw,market)
+    if not obs["recognized"]:return None
+    if market=="quinella":
+        expected=set(combinations(sorted(n for n,f in active),2))
+        universe=set(combinations(sorted(n for n,f in registered),2))
+    else:
+        counts=Counter(f for n,f in active);frames=sorted({f for n,f in registered})
+        expected=set(combinations(sorted(counts),2))|{(f,f) for f in counts if counts[f]>=2}
+        universe=set(combinations(frames,2))|{(f,f) for f in frames}
+    seen={};excluded=[];pairs=[]
+    for cell in obs["cells"]:
+        pair=tuple(cell["pair"])
+        if pair in seen or pair not in universe:raise OddsMatrixError("mobile_pair_conflict")
+        seen[pair]=cell
+        if pair in expected:
+            if cell["state"]!="VALID" or classify_odds_cell(cell["original"]).odds<1:raise OddsMatrixError("mobile_eligible_quote_unavailable")
+            pairs.append({"pair":list(pair),"odds":cell["odds"]})
+        else:
+            if cell["state"] not in ("CANCELLED","UNAVAILABLE"):raise OddsMatrixError("mobile_ineligible_pair_priced")
+            excluded.append(cell)
+    if obs["unresolved_rows"] or {tuple(p["pair"]) for p in pairs}!=expected:raise OddsMatrixError("mobile_market_incomplete")
+    return {"schema":"jra_sp_market_matrix.v1","market":market,"source_sha256":sha256(raw).hexdigest(),
+        "source_bytes":len(raw),"pair_count":len(pairs),"pairs":sorted(pairs,key=lambda p:p["pair"]),
+        "excluded_pairs":excluded,"cancelled_horses":sorted(cancelled),
+        "historical_final_detected":source_final_odds_detected(raw),"prediction_ready":False}

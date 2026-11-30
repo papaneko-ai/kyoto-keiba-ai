@@ -68,4 +68,28 @@ class MarketResearchObservation(unittest.TestCase):
             self.assertFalse(got[0]["numeric_credit"])
             self.assertEqual(got,observe_saved_market_originals(root))
 
+
+    def test_real_mobile_roles_and_partial_rows(self):
+        from diagnostics.jra_odds_matrix_parser import mobile_market_cells,complete_mobile_market
+        roster=((1,1),(2,2),(3,2))
+        q=('<html><title>馬連オッズ</title><table><tr><th class="kumiNo">1-2</th><td class="oz">4.2</td></tr>'
+           '<tr><th class="kumiNo">1-3</th><td class="oz">5.1</td></tr>'
+           '<tr><th class="kumiNo">2-3</th><td class="oz">8.1</td></tr></table></html>').encode("cp932")
+        self.assertEqual(complete_mobile_market(q,"quinella",roster,roster,[])["pair_count"],3)
+        partial=q.replace(b"8.1",b"---")
+        self.assertEqual(sum(x["state"]=="VALID" for x in mobile_market_cells(partial,"quinella")["cells"]),2)
+        with self.assertRaises(OddsMatrixError):complete_mobile_market(partial,"quinella",roster,roster,[])
+        cancelled=q.replace(b'class="oz">5.1',b'class="irr">'+ "取消".encode("cp932")).replace(b'class="oz">8.1',b'class="irr">'+ "取消".encode("cp932"))
+        self.assertEqual(complete_mobile_market(cancelled,"quinella",roster,roster[:2],[3])["pair_count"],1)
+        b=('<html><title>枠連オッズ</title><table><tr>'
+           '<td class="outside"><div>2</div><table><tr><th>2</th><td class="tdoz">8.1</td></tr></table></td>'
+           '<td class="outside"><div>1</div><table><tr><th>1</th><td class="tdoz_irr"></td></tr>'
+           '<tr><th>2</th><td class="tdoz">4.2</td></tr></table></td></tr></table></html>').encode("cp932")
+        self.assertEqual(complete_mobile_market(b,"bracket_quinella",roster,roster,[])["pairs"],
+                         [{"pair":[1,2],"odds":"4.2"},{"pair":[2,2],"odds":"8.1"}])
+        self.assertEqual(complete_mobile_market(b.replace(b"8.1",b""),"bracket_quinella",roster,roster[:2],[3])["pair_count"],1)
+        unknown=b.replace(b"<div>1</div>",b"<div>?</div>")
+        self.assertEqual(len(mobile_market_cells(unknown,"bracket_quinella")["cells"]),1)
+        with self.assertRaises(OddsMatrixError):complete_mobile_market(unknown,"bracket_quinella",roster,roster,[])
+
 if __name__=="__main__":unittest.main()

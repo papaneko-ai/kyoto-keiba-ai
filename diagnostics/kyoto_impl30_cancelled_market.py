@@ -9,7 +9,7 @@ from itertools import combinations
 from bs4 import BeautifulSoup
 from diagnostics.jra_odds_phase import source_final_odds_detected
 from diagnostics.kyoto_cancel_odds_classifier import classify_odds_cell,CANCELLED
-from diagnostics.jra_odds_matrix_parser import OddsMatrixError,parse_matrix
+from diagnostics.jra_odds_matrix_parser import OddsMatrixError,parse_matrix,complete_mobile_market
 from diagnostics.kyoto_g06_roster_aware_bracket import parse_bracket_with_roster
 from diagnostics.jra_market_integrity_gate import utc
 
@@ -61,6 +61,8 @@ def parse_current_market(raw,market,registered,*,racecard=None,racecard_utc=None
                     cancelled.update(n for n,tr in enumerate(mobile,1) if tr.select_one("td.uban").get_text(" ",strip=True) in CANCELLED)
                     mobile_cancellation=True
     if not cancelled:
+        mobile=complete_mobile_market(raw,market,registered,active,cancelled)
+        if mobile is not None:return mobile,active
         data=parse_matrix(raw,market,expected_runners=len(registered)) if market=='quinella' else parse_bracket_with_roster(raw,registered)
         return data,active
     # Existing parser checks official date/race and complete numbered/frame roster.
@@ -73,6 +75,10 @@ def parse_current_market(raw,market,registered,*,racecard=None,racecard_utc=None
             raise OddsMatrixError('cancellation_roster_not_verified')
     active=tuple(x for x in registered if x[0] not in cancelled)
     if len(active)<2 or not cancelled.issubset({n for n,f in registered}): raise OddsMatrixError('insufficient_active_roster')
+    mobile=complete_mobile_market(raw,market,registered,active,cancelled)
+    if mobile is not None:
+        mobile["roster_sha256"]=sha256(racecard).hexdigest()
+        return mobile,active
     if market=='quinella':
         dimension=len(registered); expected=set(combinations([n for n,f in active],2)); label='馬連オッズ'; selector='table.basic.narrow-xy.umaren'; total=dimension-1
     elif market=='bracket_quinella':
