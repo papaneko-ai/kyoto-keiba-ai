@@ -13,7 +13,7 @@ from diagnostics.kyoto_meeting_handoff import gather
 from diagnostics.kyoto_impl30_nextday_adaptation import make,accept
 
 REPO=os.environ["GITHUB_REPOSITORY"];KEY=os.environ["ARCHIVE_KEY"];ROOT=Path(os.environ["GITHUB_WORKSPACE"])
-DAY="20261129";PIN="5b6bd4aedb15e27ebedef523dc03c9b3161b5a01"
+DAY="20261129";PIN="14ecb9db3271330a51fb43bcacaa7607b3429eb8"
 PROOF_ID=15305015008
 PROOF_DIGEST="5bbbc0e6cb88036f3b746cd8240c937fbf64ff833c9675fd1dff086c544a61d0"
 def sha(b):return hashlib.sha256(b).hexdigest()
@@ -900,12 +900,168 @@ def family_connection():
         "historical_moisture_prestart_credit":0,"authenticated_postrace_observation_counts":counts,
         "source_network_requests":0,"new_actual_coverage_credit":0,"full_acquisition_certified":False}
 
+def reuse_e60():
+    rid=46325799878;aid=15335957168
+    expected="7e7c06109cad0ca5bdfcdccbbac3c3411a71fcc69ecdb64d37089f57c3f78e20"
+    head="8e56f3e06a97fcde2bf7bdd63caa5a06c244ef84"
+    run=json.loads(gh(f"actions/runs/{rid}"))
+    assert run["head_sha"]==head and run["status"]=="completed" and run["conclusion"]=="success"
+    meta=json.loads(gh(f"actions/artifacts/{aid}"));blob=gh(f"actions/artifacts/{aid}/zip")
+    assert meta["workflow_run"]["id"]==rid and meta["digest"]=="sha256:"+expected and sha(blob)==expected
+    with zipfile.ZipFile(io.BytesIO(blob)) as z:
+        assert z.namelist()==["summary.json"];prior=json.loads(z.read("summary.json"))
+    assert prior["collector"]=="5b6bd4aedb15e27ebedef523dc03c9b3161b5a01" and prior["source_network_requests"]==0
+    assert prior["incremental"]["authenticated_postrace_observation_counts"]=={"official_result":12,"quinella_payout":12,"bracket_quinella_payout":11}
+    return {"run_id":rid,"artifact_id":aid,"archive_sha256":expected,"approved_head":head}
+
+def auxiliary_pair_connection():
+    """Only the changed recovery planner is evaluated on historical original cards.
+    A per-race as-of clock replays the available evidence before that race starts;
+    it is not a claim about a later live dispatch or measured HTTP savings."""
+    from diagnostics.kyoto_nov15_encrypted_evidence import decrypt_evidence
+    from diagnostics.kyoto_impl30_day_coverage import extract_slot,same_slot_market_pairs
+    from diagnostics.kyoto_g03_to_g06_input_adapter import records_from_g03
+    from diagnostics.kyoto_weekend_postflight import check_originals
+    from diagnostics.kyoto_impl31_sp_saved_roster_audit import assess_checked
+    from diagnostics.kyoto_impl39_sp_market_union import assess,context
+    from diagnostics.kyoto_impl39_aux_gap_recovery import missing_records,_utc,MARKETS
+    candidate_run=46345086467
+    run=json.loads(gh(f"actions/runs/{candidate_run}"))
+    assert run["head_sha"]==PIN and run["status"]=="completed" and run["conclusion"]=="success"
+    # Earlier three slots have no verified SP market originals. Reuse the
+    # exact prior failed integration's stage evidence rather than replay them.
+    failed_run=46331867545;failed_artifact=15338805272
+    expected="7718524f63e53b4dd6a2d5e60115952f9a1eac55263f95bfd1f6c263beaaa89b"
+    run=json.loads(gh(f"actions/runs/{failed_run}"))
+    assert run["head_sha"]=="99358831444f5a621abfd0b94b021bb7dd8ae44d" and run["conclusion"]=="failure"
+    meta=json.loads(gh(f"actions/artifacts/{failed_artifact}"));blob=gh(f"actions/artifacts/{failed_artifact}/zip")
+    assert meta["workflow_run"]["id"]==failed_run and meta["digest"]=="sha256:"+expected and sha(blob)==expected
+    with zipfile.ZipFile(io.BytesIO(blob)) as z:
+        previous=json.loads(z.read("market_stage_evidence.json"))
+        previous_plans=json.loads(z.read("planner_evidence.json"))
+    assert [x["run_id"] for x in previous]==[46205662799,46210472820,46214697481,46218138450]
+    for x in previous[:3]:
+        assert all(p is None for r in x["stages"] for p in r["sp_raw_markets"].values())
+    assert sum(p=="PRESTART" for r in previous[3]["stages"] for p in r["sp_market_timing"].values())==13
+    refs={
+      46218138450:{"pc":(15293191028,"43639b09126e5b41dbd5dc570960d549719bc71c7324a48b87808e6fae0691b6"),"sp":(15292758159,"49de026887b88b582665f80f8b2c3c0729a7a343ace78c8a8831d4d1471dac0b")}}
+    summaries=previous_plans[:3]
+    out=ROOT/"common-runtime-proof";out.mkdir(exist_ok=True)
+    details=previous[:3]
+    with tempfile.TemporaryDirectory() as td:
+        root=Path(td)
+        for rid,lanes in refs.items():
+            paths={}
+            for lane,(aid,expected) in lanes.items():
+                cipher=root/f"{rid}-{lane}-cipher";cipher.mkdir()
+                original_archive(cipher,rid,aid,expected,lane)
+                raw=root/f"{rid}-{lane}"
+                decrypt_evidence(cipher,raw,key_hex=KEY,repo=REPO,run_id=str(rid),day=DAY)
+                paths[lane]=raw
+            with patch("socket.socket.connect",side_effect=deny),patch("socket.create_connection",side_effect=deny):
+                pc=extract_slot(paths["pc"],DAY,rid)
+                post=check_originals(paths["sp"],day=DAY,channel="SP")
+                rosters=assess_checked(paths["sp"],DAY,post)
+                sp=assess(paths["sp"],DAY,rid,post,rosters,context([pc],DAY))
+                # The real source layout was established in run46341530547.
+                # Reuse it; now measure numeric recovery on the affected slot.
+                observations=sp.get("market_original_observations",[])
+                numeric=[]
+                # Keep the successful quinella baseline, rather than treating
+                # a bracket issue as a failure of those seven markets.
+                for obs in observations:
+                    certified=sp["races"].get(str(obs["race"]),{}).get("markets",{}).get(obs["market"])
+                    numeric.append({"race":obs["race"],"market":obs["market"],"source_sha256":obs["source_sha256"],
+                        "observed_pair_cells":obs["observed_pair_cells"],"observed_numeric_cells":obs["observed_numeric_cells"],
+                        "unresolved_pair_rows":obs["unresolved_pair_rows"],"unassigned_numeric_cells":obs.get("unassigned_numeric_cells",0),
+                        "certified_pairs":certified["pair_count"] if certified else 0,
+                        "certified_market":bool(certified)})
+                (out/"sp_market_observations.json").write_text(json.dumps(observations,sort_keys=True)+"\n")
+                (out/"sp_numeric_recovery.json").write_text(json.dumps(numeric,sort_keys=True)+"\n")
+                print("E62_SP_NUMERIC_RECOVERY",json.dumps(numeric,sort_keys=True),flush=True)
+                assert len(observations)==13 and all(x["cell_count"]>0 for x in observations), "market original research observation incomplete"
+                # The previous real-original proof established these seven
+                # quinella counts. This comparison guards existing success.
+                previous_q={6:91,7:105,8:78,9:28,10:78,11:66,12:136}
+                assert {v["race"]:v["certified_pairs"] for v in numeric if v["market"]=="quinella"}==previous_q
+                # Bracket results are reported individually without suppressing
+                # the positive quinella or research observations.
+
+                # Retain source-stage evidence even if the positive integration
+                # assertion fails; never publish names, links or raw pages.
+                stages=[]
+                for n in map(str,range(1,13)):
+                    row=pc["races"].get(n,{})
+                    mobile=sp["races"].get(n,{})
+                    prefix=f"r{int(n):02d}_"
+                    raw_markets={m:next(({"utc":r["captured_at_utc"],"sha256":r["sha256"]}
+                        for r in post.get("source_rows",[]) if r["filename"]==prefix+f"official_sp_{m}_odds.html"),None) for m in MARKETS}
+                    start=row.get("start_utc") or mobile.get("start_utc")
+                    timing={m:("NO_VERIFIED_ORIGINAL" if p is None else "UNKNOWN_START" if start is None
+                        else "PRESTART" if _utc(p["utc"])<_utc(start) else "AT_OR_AFTER_START") for m,p in raw_markets.items()}
+                    stages.append({"race":n,"pc_start_utc":row.get("start_utc"),"pc_card_utc":row.get("racecard",{}).get("utc"),
+                        "pc_markets":sorted(row.get("markets",{})),"sp_integrity":post.get("sp_race_integrity",{}).get(n,{}).get("state"),
+                        "sp_roster_state":rosters["races"][n]["state"],"sp_card_utc":rosters["races"][n].get("captured_at_utc"),
+                        "sp_raw_markets":raw_markets,"sp_market_timing":timing,"sp_accepted_markets":sorted(mobile.get("markets",{})),
+                        "sp_context_state":mobile.get("pc_context_state")})
+                details.append({"run_id":rid,"stages":stages})
+                (out/"market_stage_evidence.json").write_text(json.dumps(details,sort_keys=True)+"\n")
+                print("E61_MARKET_STAGE_EVIDENCE",json.dumps(details[-1],sort_keys=True),flush=True)
+                records=records_from_g03(paths["pc"],day=DAY,skip_invalid_races=True)
+                roster=json.loads((paths["pc"]/"g03_receipt.json").read_text())["races"]
+                checked=[];baseline=[];after=[];reused=[];fallback=[];sp_rows=0
+                for n,item in records.items():
+                    row=pc["races"].get(str(n))
+                    if item is None or row is None:continue
+                    start=_utc(item["verified_start_utc"]);stamps=[_utc(row["racecard"]["utc"])]
+                    mobile=sp["races"].get(str(n),{})
+                    for src in (row,mobile):
+                        for p in src.get("markets",{}).values():
+                            try:
+                                stamp=_utc(p["utc"])
+                                if stamp<start:stamps.append(stamp)
+                            except (KeyError,ValueError,TypeError,AttributeError):continue
+                    now=max(stamps)
+                    if now>=start:continue
+                    current={str(n):row};one={n:item};clock=lambda:now.isoformat()
+                    control={"slots":[pc],"sp_slots":[]}
+                    combined={"slots":[pc],"sp_slots":[sp]}
+                    b=missing_records(one,current,control,roster,clock)[n]
+                    v=missing_records(one,current,combined,roster,clock)[n]
+                    assert b is None or b is item
+                    assert v is None or v is item
+                    assert not (b is None and v is not None)
+                    assert missing_records(one,{},combined,roster,clock)[n] is item
+                    checked.append(n);fallback.append(n)
+                    if mobile.get("markets"):sp_rows+=1
+                    if b is not None:baseline.append(n)
+                    if v is not None:after.append(n)
+                    if b is not None and v is None:
+                        assert mobile["named_roster_digest"]==row["named_roster_digest"]
+                        assert _utc(mobile["start_utc"])==start
+                        pairs=same_slot_market_pairs([(rid,row),(rid,mobile)],DAY,start)
+                        assert pairs
+                        cancelled=sorted(h["number"] for h in roster[str(n)]["runners"] if h.get("cancelled") is True)
+                        assert any(all(sorted(pair["markets"][m]["cancelled_horses"])==cancelled and _utc(pair["markets"][m]["utc"])<=now for m in MARKETS) for pair in pairs)
+                        reused.append(n)
+                assert checked and fallback==checked
+                assert sorted(set(baseline)-set(after))==sorted(reused)
+                summaries.append({"run_id":rid,"archive_ids":[v[0] for v in lanes.values()],"eligible_races":checked,"sp_market_rows":sp_rows,
+                    "pc_only_recovery_targets":baseline,"combined_recovery_targets":after,"additional_reuse_races":reused,
+                    "secondary_coverage_failure_kept_races":fallback})
+    (out/"planner_evidence.json").write_text(json.dumps(summaries,sort_keys=True)+"\n")
+    assert sum(x["sp_market_rows"] for x in summaries)>0, "no eligible SP market row; inspect retained stage and planner evidence"
+    return {"candidate_run_id":candidate_run,"candidate_tests":18,"samples":summaries,"sp_numeric_recovery":numeric,
+        "additional_reuse_races_in_sample":sum(len(x["additional_reuse_races"]) for x in summaries),
+        "eligible_records_kept_after_coverage_loss":sum(len(x["secondary_coverage_failure_kept_races"]) for x in summaries),
+        "source_network_requests":0,"actual_http_savings_measured":False,"new_actual_coverage_credit":0,"full_acquisition_certified":False}
+
 def main():
     assert subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip()==PIN
     workflows()
-    result={"collector":PIN,"reused_proof":reuse_e59(),"incremental":family_connection(),
+    result={"collector":PIN,"reused_proof":reuse_e60(),"incremental":auxiliary_pair_connection(),
         "source_network_requests":0,"full_data_acquisition_certified":False}
-    out=ROOT/"common-runtime-proof";out.mkdir()
+    out=ROOT/"common-runtime-proof";out.mkdir(exist_ok=True)
     (out/"summary.json").write_text(json.dumps(result,sort_keys=True)+"\n")
-    print("E60_GROUPED_RECOVERY_CONNECTION_PROOF",json.dumps(result,sort_keys=True))
+    print("E61_AUXILIARY_PAIR_CONNECTION_PROOF",json.dumps(result,sort_keys=True))
 if __name__=="__main__":main()
