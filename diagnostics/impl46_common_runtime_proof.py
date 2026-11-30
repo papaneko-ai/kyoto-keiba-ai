@@ -13,7 +13,7 @@ from diagnostics.kyoto_meeting_handoff import gather
 from diagnostics.kyoto_impl30_nextday_adaptation import make,accept
 
 REPO=os.environ["GITHUB_REPOSITORY"];KEY=os.environ["ARCHIVE_KEY"];ROOT=Path(os.environ["GITHUB_WORKSPACE"])
-DAY="20261129";PIN="6259eb3085c9e68427107b894930f7d37ba2ea8a"
+DAY="20261129";PIN="e853e176ff9538e26649fc4134ae19bb842e7573"
 PROOF_ID=15305015008
 PROOF_DIGEST="5bbbc0e6cb88036f3b746cd8240c937fbf64ff833c9675fd1dff086c544a61d0"
 def sha(b):return hashlib.sha256(b).hexdigest()
@@ -1169,12 +1169,56 @@ def condition_postrace_connection():
         "historical_moisture_prestart_credit":0,"authenticated_postrace_observation_counts":counts,
         "independent_market_gaps":decision["independent_market_gaps"],"adaptive_mode":decision["mode"],"source_network_requests":0,"new_actual_coverage_credit":0,"full_acquisition_certified":False}
 
+def reuse_e63():
+    rid=46346447657;aid=15344093086
+    expected="b5db8f3b6924bb9a525aa3a020b5d900499c5acd28747b6d62a0a70ca5408d5b"
+    head="2890f9726b11cbab966775b6c3937603088776f3"
+    run=json.loads(gh(f"actions/runs/{rid}"))
+    assert run["head_sha"]==head and run["status"]=="completed" and run["conclusion"]=="success"
+    meta=json.loads(gh(f"actions/artifacts/{aid}"));blob=gh(f"actions/artifacts/{aid}/zip")
+    assert meta["workflow_run"]["id"]==rid and meta["digest"]=="sha256:"+expected and sha(blob)==expected
+    with zipfile.ZipFile(io.BytesIO(blob)) as z:
+        prior=json.loads(z.read("summary.json"))
+    assert prior["reused_proof"]["valid_prices"]==785 and prior["reused_proof"]["recovered_sp_markets"]==13
+    assert prior["incremental"]["authenticated_postrace_observation_counts"]=={"official_result":12,"quinella_payout":12,"bracket_quinella_payout":11}
+    assert prior["incremental"]["historical_moisture_fields"]==4
+    return {"run_id":rid,"artifact_id":aid,"archive_sha256":expected,"approved_head":head,"recovered_sp_markets":13,"valid_prices":785}
+
+def replay_planner_connection():
+    from diagnostics.kyoto_nov15_encrypted_evidence import decrypt_evidence
+    from diagnostics.kyoto_g03_to_g06_input_adapter import records_from_g03
+    from diagnostics import kyoto_impl39_aux_gap_recovery as aux
+    from types import SimpleNamespace
+    candidate_run=46347332864
+    run=json.loads(gh(f"actions/runs/{candidate_run}"))
+    assert run["head_sha"]==PIN and run["status"]=="completed" and run["conclusion"]=="success"
+    rid=46205662799;aid=15288175085
+    with tempfile.TemporaryDirectory() as td:
+        root=Path(td);cipher=root/"cipher";cipher.mkdir()
+        original_archive(cipher,rid,aid,"43b70abc77543b28eeecfb67758b314db92dd123930e744783647afb6997954f","pc")
+        decrypt_evidence(cipher,root/"pc",key_hex=KEY,repo=REPO,run_id=rid,day=DAY)
+        raw=root/"pc"
+        records=records_from_g03(raw,day=DAY,skip_invalid_races=True)
+        starts=[aux._utc(x["verified_start_utc"]) for x in records.values() if x]
+        assert starts
+        from datetime import timedelta
+        now=(min(starts)-timedelta(seconds=1)).isoformat()
+        eligible=sorted(n for n,x in records.items() if x and aux._utc(x["verified_start_utc"])>aux._utc(now))
+        transport=SimpleNamespace(state={"refused":False,"requests":0},initial=0,pacer=None,market_end=1000,monotonic=lambda:0,end=1000)
+        prior={"slots":[],"sp_slots":[],"errors":[],"profiles":{}}
+        with patch("socket.socket.connect",side_effect=deny),patch("socket.create_connection",side_effect=deny),patch.object(aux,"missing_records",side_effect=RuntimeError("simulated planner error")),patch.object(aux,"plan_profile_reserve",return_value={}),patch("diagnostics.kyoto_g06_all12_capture.run_twelve",return_value={"verified_dual_market_races":0}) as capture,patch("diagnostics.kyoto_g04_all_horse_profiles.capture",return_value={"profile_verified_count":0,"profiles_reused_count":0}):
+            result=aux.repair(raw,day=DAY,prior=prior,transport=transport,clock=lambda:now)
+        assert result["market_target_races"]==eligible and result["market_planning_error_class"]=="RuntimeError",result
+        assert capture.call_count==1
+        assert sorted(n for n,x in capture.call_args.kwargs["records"].items() if x)==eligible
+        assert result["extra_http_requests"]==0
+    return {"candidate_run_id":candidate_run,"candidate_tests":39,"source_archive":aid,"eligible_races_preserved":eligible,"planner_failure_simulated":True,"actual_http_requests":0,"cushion_replay_unit_proved":True,"new_live_coverage_credit":0}
+
 def main():
     assert subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip()==PIN
     workflows()
-    result={"collector":PIN,"reused_proof":reuse_e62(),"incremental":condition_postrace_connection(),
-        "source_network_requests":0,"full_data_acquisition_certified":False}
+    result={"collector":PIN,"reused_proof":reuse_e63(),"incremental":replay_planner_connection(),"source_network_requests":0,"full_data_acquisition_certified":False}
     out=ROOT/"common-runtime-proof";out.mkdir(exist_ok=True)
     (out/"summary.json").write_text(json.dumps(result,sort_keys=True)+"\n")
-    print("E63_CONDITION_POSTRACE_RECOVERY_PROOF",json.dumps(result,sort_keys=True))
+    print("E64_REPLAY_PLANNER_CONTINUITY_PROOF",json.dumps(result,sort_keys=True))
 if __name__=="__main__":main()

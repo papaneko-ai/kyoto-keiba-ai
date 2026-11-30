@@ -1,0 +1,3 @@
+# E64 replay and planner continuity
+
+Base 5f632246fe586eac2a164f26f5e8c63965e65343; candidate e853e176ff9538e26649fc4134ae19bb842e7573, run46347332864/job141612620593 39/39. Authenticated cushion originals may be replayed after older parser failure; reject raw hash/identity/time mismatch, not stale summaries. Preserve verified unstarted inputs even if reuse planner crashes. Reuse E63 proof and exercise changed planner on archived actual G03 inputs with simulated planner failure, no live source HTTP. Cushion candidate tests are fixtures; no new actual cushion observation or new live acquisition is claimed. Existing timer, reservation, Secrets and Turso unchanged.
