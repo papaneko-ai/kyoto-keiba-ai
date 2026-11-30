@@ -13,7 +13,7 @@ from diagnostics.kyoto_meeting_handoff import gather
 from diagnostics.kyoto_impl30_nextday_adaptation import make,accept
 
 REPO=os.environ["GITHUB_REPOSITORY"];KEY=os.environ["ARCHIVE_KEY"];ROOT=Path(os.environ["GITHUB_WORKSPACE"])
-DAY="20261129";PIN="050f0d24bc5feb0174350c321a085e142db16be0"
+DAY="20261129";PIN="0680524b2ab6f19eccd8043d927574aa35e0e22a"
 PROOF_ID=15305015008
 PROOF_DIGEST="5bbbc0e6cb88036f3b746cd8240c937fbf64ff833c9675fd1dff086c544a61d0"
 def sha(b):return hashlib.sha256(b).hexdigest()
@@ -1309,16 +1309,19 @@ def reuse_exact_proof(rid,aid,expected,head):
 def main():
     assert subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip()==PIN
     workflows()
-    prior=reuse_exact_proof(46361755713,15350726381,"a4e0964f710c7a80d7b8793820bd8270cec4d110c7fcec766b1654f38298b64a","ed4e84ddc73e5baf01fb35d6ec1bd886a63ecf76")
-    assert prior["collector"]=="a3ca21971138dabec48579bddcef662e8cbbd73d" and prior["incremental"]["priority_condition_archives"]==4
-    assert prior["source_network_requests"]==0 and prior["incremental"]["prestart_moisture_credit"]==0
-    new=reuse_exact_proof(46363877311,15350928637,"f7f6d2721a4d1726a35e55b7609b0e3996bb827dd68c6cebd4f4af0710d24fba",PIN)
-    assert new["actual_chains_preserved"]==36 and new["actual_state_changes"]==[]
-    assert new["new_source_http_requests"]==new["new_finality_credit"]==0 and new["settlement_authorized"] is False
-    routing=reuse_exact_proof(46363524607,15351107980,"53d82d22d0c589a51216c9b64d63b8cf8eb852d71099f156a6af93e3e7b1c66d","e94a3c9601172b5d31dc452b157f99bd3b183519")
-    assert routing["fixed_rows"]==routing["unchanged_cell_ids"]==89 and routing["verified_bound_cells"]==799
-    result={"collector":PIN,"reused_e67":{"run_id":46361755713,"artifact_id":15350726381},"reused_e69":{"run_id":46363524607,"artifact_id":15351107980},"incremental":new,"candidate_run_id":46363877311,"candidate_artifact_id":15350928637,"source_network_requests":0,"full_data_acquisition_certified":False}
+    prior=reuse_exact_proof(46364006904,15350704333,"8d98ab0ed1c2f3f156af5d55dd51fb76d80fc2435a5166f80ab6c65aef8eba1d","3bf120edc83663197ebe392238adad878d93b8f3")
+    assert prior["collector"]=="050f0d24bc5feb0174350c321a085e142db16be0" and prior["incremental"]["actual_chains_preserved"]==36
+    assert prior["source_network_requests"]==0 and prior["incremental"]["new_finality_credit"]==0
+    report=reuse_exact_proof(46364480297,15351004265,"60a3f616040ce627ac94b52c2453fba9eb87e8899d68b96dad019742faf4d7e6","5e9f6a5bca3e7a7c8e5abb8a12ac226579308837")
+    assert report["actual_dispatches"]==report["new_acquisition_credit"]==0 and report["simulated_dispatches"]==1
+    run=json.loads(gh("actions/runs/46364906054"))
+    assert run["head_sha"]==PIN and run["status"]=="completed" and run["conclusion"]=="success"
+    from diagnostics.kyoto_acquisition_context import observed_meeting_day
+    from datetime import datetime,timezone
+    assert observed_meeting_day(datetime(2026,11,28,23,30,tzinfo=timezone.utc))=="20261129"
+    assert observed_meeting_day(datetime(2026,11,28,14,59,tzinfo=timezone.utc))=="20261128"
+    result={"collector":PIN,"reused_e70":{"run_id":46364006904,"artifact_id":15350704333},"reused_e71":{"run_id":46364480297,"artifact_id":15351004265},"incremental":{"candidate_tests":17,"meeting_clock":"Asia/Tokyo","chronology_clock":"UTC","early_0830_fixture_verified":True},"candidate_run_id":46364906054,"source_network_requests":0,"full_data_acquisition_certified":False}
     out=ROOT/"common-runtime-proof";out.mkdir(exist_ok=True)
     (out/"summary.json").write_text(json.dumps(result,sort_keys=True)+"\n")
-    print("E70_INTEGRATED_PROOF",json.dumps(result,sort_keys=True))
+    print("E72_INTEGRATED_PROOF",json.dumps(result,sort_keys=True))
 if __name__=="__main__":main()
