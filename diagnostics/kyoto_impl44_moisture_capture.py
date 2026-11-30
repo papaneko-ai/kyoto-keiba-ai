@@ -73,7 +73,7 @@ def parse_original(raw,day,source_url,captured_at_utc):
                                      "fields":fields,"missing_fields":missing})
     return out
 
-def capture(root,day,fetch,clock):
+def capture(root,day,fetch,clock,*,checkpoint=None):
     require_meeting_day(day)
     root=Path(root);root.mkdir()
     before=utc(clock());receipt={"schema":SCHEMA,"day":day,"source_url":URL,
@@ -83,6 +83,13 @@ def capture(root,day,fetch,clock):
         if type(raw) is not bytes or not 0<len(raw)<=MAX:raise ValueError("source_size")
         (root/ORIGINAL).write_bytes(raw)
         receipt.update(state="ORIGINAL_SAVED",captured_at_utc=stamp.isoformat(),source_sha256=sha256(raw).hexdigest(),bytes=len(raw))
+        # Preserve the captured original independently of semantic parsing.
+        if checkpoint is not None:
+            try:
+                (root/"receipt.json").write_text(json.dumps(receipt,ensure_ascii=False,sort_keys=True)+"\n",encoding="utf8")
+                checkpoint(root)
+            except Exception as exc:
+                receipt["checkpoint_error_class"]=type(exc).__name__
         if stamp<before:raise ValueError("time_order")
         receipt["observation"]=parse_original(raw,day,URL,stamp.isoformat())
         receipt["state"]="ORIGINAL_PARSED"
@@ -110,6 +117,7 @@ def replay(root,day):
 def main():
     p=argparse.ArgumentParser()
     p.add_argument("--day",required=True,type=require_meeting_day);p.add_argument("--out",type=Path)
+    p.add_argument("--checkpoint-out",type=Path)
     p.add_argument("--replay-cipher",type=Path);p.add_argument("--source-run-id")
     a=p.parse_args();repo=os.environ.get("GITHUB_REPOSITORY",REPO);key=os.environ.get("ARCHIVE_KEY","")
     if repo!=REPO or DAY!=a.day or not re.fullmatch(r"[a-fA-F0-9]{64}",key):raise ValueError("source_environment")
@@ -131,7 +139,10 @@ def main():
             with build_opener(NoRedirect()).open(req,timeout=20) as r:
                 if r.geturl()!=url or r.status!=200 or "html" not in r.headers.get("Content-Type","").lower():raise ValueError("response_identity")
                 return r.read(MAX+1)
-        r=capture(raw,a.day,fetch,lambda:now().isoformat())
+        if a.checkpoint_out is not None and a.checkpoint_out.resolve()==a.out.resolve():
+            raise ValueError("condition_checkpoint_destination_conflict")
+        checkpoint=(lambda root:encrypt_evidence(root,a.checkpoint_out,key_hex=key,repo=repo,run_id=rid,day=a.day)) if a.checkpoint_out is not None else None
+        r=capture(raw,a.day,fetch,lambda:now().isoformat(),checkpoint=checkpoint)
         encrypt_evidence(raw,a.out,key_hex=key,repo=repo,run_id=rid,day=a.day)
         print(json.dumps({"day":a.day,"state":r["state"],"http_attempts":1,"prediction_ready":False}))
 if __name__=="__main__":main()

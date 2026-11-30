@@ -24,7 +24,7 @@ def window(day,stamp):
     utc(stamp)
     return valid_meeting_day(day)
 
-def capture(root,day,fetch,clock):
+def capture(root,day,fetch,clock,*,checkpoint=None):
     root=Path(root)
     before=utc(clock()).isoformat()
     if not window(day,before) or root.exists() or root.is_symlink():
@@ -40,6 +40,13 @@ def capture(root,day,fetch,clock):
             raise ValueError("raw_size")
         (root/ORIGINAL).write_bytes(raw)
         receipt.update(source_sha256=sha256(raw).hexdigest(),bytes=len(raw),state="RAW_SAVED_NOT_PARSED")
+        # Preserve the captured original independently of semantic parsing.
+        if checkpoint is not None:
+            try:
+                (root/"receipt.json").write_text(json.dumps(receipt,ensure_ascii=False,sort_keys=True)+"\n",encoding="utf8")
+                checkpoint(root)
+            except Exception as exc:
+                receipt["checkpoint_error_class"]=type(exc).__name__
         if not window(day,stamp) or utc(stamp)<utc(before):
             raise ValueError("capture_window_or_time_order")
         receipt["observation"]=parse_official(raw,day,URL,stamp)
@@ -73,6 +80,7 @@ def main():
     p=argparse.ArgumentParser()
     p.add_argument("--day",required=True,type=require_meeting_day)
     p.add_argument("--out",required=True,type=Path)
+    p.add_argument("--checkpoint-out",type=Path)
     a=p.parse_args()
     repo=os.environ.get("GITHUB_REPOSITORY","");rid=os.environ.get("GITHUB_RUN_ID","");key=os.environ.get("ARCHIVE_KEY","")
     now=lambda:datetime.now(timezone.utc).isoformat()
@@ -84,7 +92,10 @@ def main():
     client=build_opener(NoRedirect())
     with tempfile.TemporaryDirectory(prefix="kyoto_cushion_") as d:
         raw=Path(d)/"raw"
-        r=capture(raw,a.day,lambda url:_read(client,url),now)
+        if a.checkpoint_out is not None and a.checkpoint_out.resolve()==a.out.resolve():
+            raise ValueError("condition_checkpoint_destination_conflict")
+        checkpoint=(lambda root:encrypt_evidence(root,a.checkpoint_out,key_hex=key,repo=repo,run_id=rid,day=a.day)) if a.checkpoint_out is not None else None
+        r=capture(raw,a.day,lambda url:_read(client,url),now,checkpoint=checkpoint)
         encrypt_evidence(raw,a.out,key_hex=key,repo=repo,run_id=rid,day=a.day)
     print(json.dumps({"day":a.day,"state":r["state"],"requests":r["request_count"],"prediction_ready":False}))
 if __name__=="__main__":main()
