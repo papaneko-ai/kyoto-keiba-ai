@@ -204,8 +204,10 @@ class IndependentCalendarRecovery(unittest.TestCase):
         rows=r.route_opportunities(r.reservation("20270104","daytime","utc-0015"),
             repo=REPO,calendar=calendar,list_runs=lambda _:[],dispatch=lambda f,i:calls.append(f))
         self.assertEqual(requests,["20270104","20270104"])
-        self.assertEqual(calls,[r.CONDITION])
-        self.assertEqual([x["state"] for x in rows],["CALENDAR_UNRESOLVED","DISPATCH_ACCEPTED_NOT_RUN_PROOF"])
+        self.assertEqual(calls,[r.CONDITION,r.SOURCE])
+        self.assertEqual([x["state"] for x in rows],["DISPATCH_ACCEPTED_NOT_RUN_PROOF","DISPATCH_ACCEPTED_NOT_RUN_PROOF"])
+        self.assertEqual(rows[0]["recovered_from_calendar_receipt"]["state"],"CALENDAR_UNRESOLVED")
+        self.assertFalse(rows[0]["recovered_from_calendar_receipt"]["dispatch_attempted"])
         self.assertTrue(all(not x["acquisition_proved"] for x in rows))
     def test_refusal_unknown_structure_and_other_venue_are_not_retried(self):
         for obs in ({"state":"UNKNOWN_HTTP","http_status":429,"retry_after":"120"},
@@ -246,3 +248,48 @@ class IndependentCalendarRecovery(unittest.TestCase):
             dispatch=lambda f,i:calls.append(f),checkpoint=broken)
         self.assertEqual(calls,[r.SOURCE,r.CONDITION])
         self.assertTrue(all(x["issues"][-1]["stage"]=="ROUTER_CHECKPOINT" for x in rows))
+
+class UnattemptedSourceRecovery(unittest.TestCase):
+    def test_positive_calendar_recovers_primary_even_if_condition_dispatch_fails(self):
+        calls=[];cal=[];snapshots=[]
+        def calendar(day):
+            cal.append(day)
+            if len(cal)==1:raise TimeoutError()
+            return {"state":"KYOTO_PLANNED","sha256":"a"*64}
+        def dispatch(f,i):
+            calls.append((f,i))
+            if f==r.CONDITION:raise OSError()
+        rows=r.route_opportunities(r.reservation("20270104","auxiliary","utc-0330"),
+            repo=REPO,calendar=calendar,list_runs=lambda _:[],dispatch=dispatch,
+            checkpoint=lambda rs:snapshots.append(tuple(x["state"] for x in rs)))
+        self.assertEqual(cal,["20270104"]*2)
+        self.assertEqual([f for f,_ in calls],[r.CONDITION,r.SOURCE])
+        self.assertEqual(calls[1][1],{"race_day":"20270104","phase":"auxiliary","slot_id":"utc-0330"})
+        self.assertEqual([x["state"] for x in rows],["DISPATCH_ACCEPTED_NOT_RUN_PROOF","DISPATCH_FAILED"])
+        self.assertEqual(rows[0]["calendar"],rows[1]["calendar"])
+        self.assertEqual(snapshots,[("CALENDAR_UNRESOLVED",),("CALENDAR_UNRESOLVED","DISPATCH_FAILED"),("DISPATCH_ACCEPTED_NOT_RUN_PROOF","DISPATCH_FAILED")])
+    def test_second_transport_failure_or_other_venue_never_dispatches(self):
+        for second in ({"state":"UNKNOWN_TRANSPORT","error_class":"TimeoutError"},
+                       {"state":"OTHER_VENUE_ONLY"},{"state":"UNKNOWN_HTTP","http_status":429}):
+            observations=iter([{"state":"UNKNOWN_TRANSPORT","error_class":"TimeoutError"},second])
+            rows=r.route_opportunities(r.reservation("20270104","daytime","utc-0015"),
+                repo=REPO,calendar=lambda _:next(observations),list_runs=lambda _:[],
+                dispatch=lambda *_:self.fail("unverified meeting dispatched"))
+            self.assertFalse(rows[0]["dispatch_attempted"])
+            self.assertFalse(rows[1]["dispatch_attempted"])
+            self.assertNotIn("recovered_from_calendar_receipt",rows[0])
+    def test_recovered_primary_respects_exact_active_slot(self):
+        req=r.reservation("20270104","daytime","utc-0015")
+        f,_,title=r.request_target(req)
+        active={"id":9,"head_repository":{"full_name":REPO},"head_branch":"main",
+                "event":"workflow_dispatch","path":".github/workflows/"+f,
+                "display_title":title,"status":"in_progress"}
+        observations=iter([{"state":"UNKNOWN_TRANSPORT","error_class":"TimeoutError"},{"state":"KYOTO_PLANNED"}])
+        calls=[]
+        rows=r.route_opportunities(req,repo=REPO,calendar=lambda _:next(observations),
+            list_runs=lambda workflow:[active] if workflow==r.SOURCE else [],
+            dispatch=lambda workflow,i:calls.append(workflow))
+        self.assertEqual(calls,[r.CONDITION])
+        self.assertEqual(rows[0]["state"],"EXACT_SLOT_ALREADY_ACTIVE")
+        self.assertFalse(rows[0]["dispatch_attempted"])
+        self.assertEqual(rows[0]["active_run_ids"],[9])
