@@ -41,22 +41,40 @@ def replay_reports(day,now,key,*,get=api,download=zip_bytes,read=review):
         # recovery may publish later; authenticate the target day, not run date.
         begin=d.isoformat()
         end=now.date().isoformat()
-        runs=complete(get(f"actions/workflows/{WORKFLOW}/runs?created={begin}..{end}&per_page=100"),"workflow_runs")
-        seen=set();candidates=[]
-        for r in runs:
-            rid=r["id"]
-            if (type(rid) is not int or rid<=0 or rid in seen or
-                r.get("head_repository",{}).get("full_name")!=REPO or r.get("head_branch")!="main" or
-                str(r.get("path","")).split("@",1)[0]!=".github/workflows/"+WORKFLOW):raise ValueError("run_identity")
-            seen.add(rid)
-            if r.get("event") not in ("schedule","workflow_dispatch"):continue
-            if r.get("status")!="completed":
-                out["errors"].append({"run_id":rid,"state":"RUN_NOT_COMPLETE"});continue
-            candidates.append(r)
-        if len(candidates)>MAX_RUNS:raise ValueError("archive_bound")
-        out["index_complete"]=True
+        seen=set();candidates=[];page=1
+        # Do not let PR test runs (which never produce source originals)
+        # invalidate the source inventory. Scope to main, and retain earlier
+        # valid candidates when a later page or individual row is defective.
+        while True:
+            endpoint=f"actions/workflows/{WORKFLOW}/runs?branch=main&created={begin}..{end}&per_page=100"+(f"&page={page}" if page>1 else "")
+            doc=get(endpoint);rows=doc["workflow_runs"];total=doc["total_count"]
+            if not isinstance(rows,list) or type(total) is not int or total<0 or len(rows)>100:raise ValueError("report_index_schema")
+            new=0
+            for r in rows:
+                if not isinstance(r,dict):
+                    out["errors"].append({"stage":"RUN_IDENTITY","error_class":"ValueError"});continue
+                if r.get("event")=="pull_request":continue
+                if r.get("event") not in ("schedule","workflow_dispatch"):continue
+                rid=r.get("id")
+                if (type(rid) is not int or rid<=0 or
+                    not isinstance(r.get("head_repository"),dict) or r["head_repository"].get("full_name")!=REPO or r.get("head_branch")!="main" or
+                    str(r.get("path","")).split("@",1)[0]!=".github/workflows/"+WORKFLOW):
+                    out["errors"].append({"stage":"RUN_IDENTITY","error_class":"ValueError"});continue
+                if rid in seen:continue
+                seen.add(rid);new+=1
+                title=r.get("display_title") or r.get("name","")
+                if r["event"]=="workflow_dispatch" and re.fullmatch(r"kyoto-market-sale-report:[0-9]{8}",title) and title!="kyoto-market-sale-report:"+day:continue
+                if r.get("status")!="completed":
+                    out["errors"].append({"run_id":rid,"state":"RUN_NOT_COMPLETE"});continue
+                candidates.append(r)
+            if page*100>=total:break
+            if not rows or len(rows)<100:raise ValueError("report_index_incomplete")
+            page+=1
+        out["index_complete"]=not any(e.get("stage")=="RUN_IDENTITY" for e in out["errors"])
     except Exception as exc:
-        out["errors"].append({"error_class":type(exc).__name__});return out
+        out["errors"].append({"stage":"RUN_INDEX","error_class":type(exc).__name__,"detail":str(exc) if isinstance(exc,ValueError) else ""})
+        # Still replay every independently identified earlier source.
+        if not locals().get("candidates"):return out
     for r in sorted(candidates,key=lambda x:x["id"]):
         rid=r["id"]
         try:
@@ -90,7 +108,7 @@ def replay_reports(day,now,key,*,get=api,download=zip_bytes,read=review):
                 if v.get("replay_error_class"):raise ValueError("source_parse_unavailable")
                 out["reports"].append({"run_id":rid,"artifact_id":aid,"archive_sha256":digest[7:],"replayed":v})
         except Exception as exc:out["errors"].append({"run_id":rid,"error_class":type(exc).__name__})
-    out["state"]="REPLAY_COMPLETE" if not out["errors"] else "REPLAY_PARTIAL"
+    out["state"]="REPLAY_COMPLETE" if out["index_complete"] and not out["errors"] else "REPLAY_PARTIAL"
     return out
 
 def apply(coverage,raw_coverage,replay,day,*,postrace_items=None):

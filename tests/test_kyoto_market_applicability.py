@@ -62,3 +62,21 @@ class MarketApplicabilityTests(unittest.TestCase):
         result=replay_reports(DAY,datetime(2026,11,29,5,tzinfo=timezone.utc),"unused",get=denied,download=denied)
         self.assertEqual(result["state"],"NOT_DUE")
 if __name__=="__main__":unittest.main()
+
+class ReportIndexContinuity(unittest.TestCase):
+    def test_pr_test_run_is_not_a_source_failure(self):
+        rows=[{"id":1,"event":"pull_request","head_branch":"candidate","head_repository":{"full_name":"papaneko-ai/kyoto-keiba-ai"}}]
+        out=replay_reports(DAY,datetime(2026,11,30,5,tzinfo=timezone.utc),"unused",get=lambda p:{"total_count":1,"workflow_runs":rows})
+        self.assertTrue(out["index_complete"]);self.assertEqual(out["errors"],[]);self.assertEqual(out["state"],"REPLAY_COMPLETE")
+    def test_unrelated_manual_target_does_not_block(self):
+        row={"id":2,"event":"workflow_dispatch","head_branch":"main","head_repository":{"full_name":"papaneko-ai/kyoto-keiba-ai"},"path":".github/workflows/kyoto-official-market-sale-report.yml","display_title":"kyoto-market-sale-report:20261128","status":"completed"}
+        calls=[]
+        def get(p):
+            calls.append(p)
+            return {"total_count":1,"workflow_runs":[row]}
+        out=replay_reports(DAY,datetime(2026,11,30,5,tzinfo=timezone.utc),"unused",get=get)
+        self.assertTrue(out["index_complete"]);self.assertEqual(out["errors"],[]);self.assertEqual(len(calls),1)
+    def test_bad_source_identity_not_silently_certified(self):
+        row={"id":2,"event":"workflow_dispatch","head_branch":"wrong"}
+        out=replay_reports(DAY,datetime(2026,11,30,5,tzinfo=timezone.utc),"unused",get=lambda p:{"total_count":1,"workflow_runs":[row]})
+        self.assertFalse(out["index_complete"]);self.assertEqual(out["errors"][0]["stage"],"RUN_IDENTITY")
