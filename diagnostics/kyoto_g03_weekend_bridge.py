@@ -11,7 +11,7 @@ from diagnostics.kyoto_g03_all_races import acquire_all, CoverageRejected
 from diagnostics.kyoto_nov15_two_original_observer import _read
 from diagnostics.jra_one_shot_market_capture import RequestPacer
 
-def collect_after_observer(*,original_root,day,opener,pacer=None):
+def collect_after_observer(*,original_root,day,opener,pacer=None,market_seed_cache=None):
     root=Path(original_root)
     meeting=root/"official_meeting.html"
     observer_receipt=root/"receipt.json"
@@ -43,6 +43,13 @@ def collect_after_observer(*,original_root,day,opener,pacer=None):
         count+=1
         raw=_read(opener,url)
         last_utc=datetime.now(timezone.utc).isoformat()
+        # _read has validated exact URL, status 200, HTML and byte limits.
+        # Same-process, same-opener only; never persist this cache or renew
+        # the timestamp. G06 rechecks the saved roster and action.
+        if market_seed_cache is not None:
+            market_seed_cache[url]=(opener,{"raw":raw,"sha256":sha256(raw).hexdigest(),"bytes":len(raw),
+                "captured_at_utc":last_utc,"http_status":200,"method":"GET","requested_url":url,
+                "response_url":url,"observed_action_token":None,"post_body_sha256":None,"post_body_size":0})
         return raw
     staging=root/"g03_tmp"
     try:

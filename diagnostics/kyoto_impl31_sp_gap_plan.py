@@ -89,7 +89,10 @@ def plan_from_pc(pc,day,rid,now,previous=None):
     if mode=="GAP_FIRST":
         races=order(gaps)+unknown+order({n:v for n,v in future.items() if n not in gaps})+expired
     elif mode=="START_FIRST":races=order(future)+unknown+expired
-    else:races=RACES.copy()
+    else:
+        # Reverting the experimental gap strategy must not revert the
+        # independently verified elapsed-race ordering. Retain all 12 lanes.
+        races=[n for n in RACES if n not in expired]+expired
     if urgent:
         first=order(urgent)
         races=first+[n for n in races if n not in urgent]

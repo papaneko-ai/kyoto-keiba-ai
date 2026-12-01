@@ -138,9 +138,11 @@ def capture(day: str, channel: str, output: str, *, live: bool,
             out["pc_meeting_saved"]=bool(result.get("meeting_sha256"))
             # A failed G03 link acquisition does not invalidate independent
             # saved observer originals or the separately observed Kyoto track.
+            market_seed_cache={} if live and os.getenv("GITHUB_EVENT_NAME")=="workflow_dispatch" else None
             try:
                 g03=collect_after_observer(original_root=root / "pc_originals",
-                                           day=day,opener=pc_client,pacer=pc_pacer)
+                                           day=day,opener=pc_client,pacer=pc_pacer,
+                                           **({"market_seed_cache":market_seed_cache} if market_seed_cache is not None else {}))
             except Exception as exc:
                 g03={"complete":False,"network_requests_started":0}
                 out["g03_capture_state"]="G03_EXCEPTION_PRESERVE_OTHER_SOURCES"
@@ -204,6 +206,7 @@ def capture(day: str, channel: str, output: str, *, live: bool,
                             monotonic_clock=time.monotonic,
                             authorized_live_http=live,
                             request_pacer=pc_pacer,**route_options,
+                            **({"market_seed_cache":market_seed_cache} if market_seed_cache is not None else {}),
                             **claim_options)
                         # Configuration is not evidence of a completed remote lease.
                         out["g06_shared_claim_state"]=(

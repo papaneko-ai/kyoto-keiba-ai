@@ -425,9 +425,34 @@ def isolated_market_failure(exc):
     if isinstance(exc,URLError):return isinstance(exc.reason,(TimeoutError,ConnectionResetError,ConnectionAbortedError))
     return False
 
+def same_session_racecard(seed,*,opener,spec,active_runners,expected_named_runners,start,now):
+    """Optional latency optimization, not a collection gate.
+    Accept only the exact current process's verified GET, with original UTC.
+    If not fresh enough for reuse, use the existing fresh GET instead.
+    Never treat reuse as a second independent observation."""
+    try:
+        owner,page=seed
+        if owner is not opener or not isinstance(page,dict):return None
+        raw=page["raw"];source=spec.pc_racecard_url
+        if (not isinstance(raw,bytes) or not 0<len(raw)<=LIMIT
+            or page["sha256"]!=sha256(raw).hexdigest() or page["bytes"]!=len(raw)
+            or page["requested_url"]!=source or page["response_url"]!=source
+            or page["method"]!="GET" or page["http_status"]!=200
+            or page["observed_action_token"] is not None
+            or page["post_body_sha256"] is not None or page["post_body_size"]!=0):return None
+        captured=aware_utc(page["captured_at_utc"])
+        if not captured<=now<start or (now-captured).total_seconds()>90:return None
+        verify_live_racecard_roster(raw,"PC",spec,active_runners,expected_named_runners,
+            captured_at_utc=page["captured_at_utc"],observed_utc=now.isoformat(),verified_start_utc=start.isoformat())
+        exact_odds_action(raw,"PC",race_day=spec.race_day,race_number=spec.race_number)
+        return {**page,"same_session_g03_original_reused":True}
+    except Exception:
+        # Cache failure never vetoes the original fresh request path.
+        return None
+
 def capture(out,*,channel,verified_start_utc,active_runners,now_utc=None,opener=None,
             race_spec=None,authorized_live_http=False,pacer=None,
-            expected_named_runners=None,auto_repair_broken_pc_link=False,requested_markets=MARKET_FAMILIES):
+            expected_named_runners=None,auto_repair_broken_pc_link=False,requested_markets=MARKET_FAMILIES,racecard_seed=None):
     if not isinstance(requested_markets,(tuple,list)) or not requested_markets or len(set(requested_markets))!=len(requested_markets) or not set(requested_markets)<=set(MARKET_FAMILIES):raise SourceChainError('invalid_requested_markets')
     spec=(race_spec or DEFAULT_RACE_SPEC).validate(require_channels=(channel,))
     folder=prepare_empty_original_directory(out)
@@ -469,7 +494,15 @@ def capture(out,*,channel,verified_start_utc,active_runners,now_utc=None,opener=
     host=urlsplit(source).hostname
     try:
         try:
-            racecard=http_fetch(opener,channel,source,pacer=pacer)
+            racecard=(same_session_racecard(racecard_seed,opener=opener,spec=spec,active_runners=active_runners,
+                expected_named_runners=expected_named_runners,start=start,now=datetime.now(timezone.utc))
+                if authorized_live_http and channel=="PC" and racecard_seed is not None else None)
+            if racecard is None:
+                racecard=http_fetch(opener,channel,source,pacer=pacer)
+            else:
+                result["same_session_g03_original_reused"]=True
+                result["racecard_gets_avoided"]=1
+                result["independent_racecard_observations_added"]=0
         except Exception as broken:
             # Strict opt-in: only an HTTP 404/410 on the PC racecard link
             # may trigger a bounded official-page rediscovery. Never repair
@@ -634,7 +667,7 @@ def capture(out,*,channel,verified_start_utc,active_runners,now_utc=None,opener=
 def capture_hybrid(out, *, primary_channel, verified_start_utc, active_runners,
                    race_spec, authorized_live_http=False, now_utc=None,
                    openers=None, capture_fn=None, expected_named_runners=None,
-                   independent_crosscheck=False,shared_pacer=None,market_primary=None,sp_resolver=None):
+                   independent_crosscheck=False,shared_pacer=None,market_primary=None,sp_resolver=None,racecard_seed=None):
     """Use the existing official PC/SP capturer; try other source once on error.
 
     Source-only diagnostic: never allows wagers, prediction promotion or
@@ -708,6 +741,8 @@ def capture_hybrid(out, *, primary_channel, verified_start_utc, active_runners,
                   now_utc=now_utc)
         if capture_fn is None:
             args["expected_named_runners"]=expected_named_runners
+            if channel=="PC" and racecard_seed is not None and not independent_crosscheck:
+                args["racecard_seed"]=racecard_seed
             if targets is not None:args["requested_markets"]=tuple(targets)
         if shared_pacer is not None and capture_fn is None:
             args["pacer"]=shared_pacer

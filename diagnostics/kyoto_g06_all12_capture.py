@@ -69,7 +69,7 @@ def run_twelve(root, *, records, authorized_live_http=False, runner=None,
                request_pacer=None,openers=None,claim_client=None,claim_slot=None,
                claim_owner=None,claim_now_epoch=None,claim_clock=None,
                capture_deadline_monotonic=None,monotonic_clock=None,before_race=None,
-               market_primary_by_race=None,sp_resolver=None):
+               market_primary_by_race=None,sp_resolver=None,market_seed_cache=None):
     """records: 12 entries indexed 1..12; missing links explicitly None.
 
     Requires a fresh output directory. Every valid record carries an existing
@@ -186,12 +186,16 @@ def run_twelve(root, *, records, authorized_live_http=False, runner=None,
             family_primary=(market_primary_by_race or {}).get(race)
             if family_primary is not None:
                 entry["market_primary"]=dict(family_primary)
+            seed=None
+            if (market_seed_cache is not None and runner is None and authorized_live_http
+                and item["primary_channel"]=="PC" and family_primary is None):
+                seed=market_seed_cache.pop(spec.pc_racecard_url,None)
             receipt=collector(output,primary_channel=item["primary_channel"],
                 verified_start_utc=item["verified_start_utc"],
                 active_runners=item["active_runners"],race_spec=spec,
                 authorized_live_http=authorized_live_http,
                 expected_named_runners=item["expected_named_runners"],
-                **({"shared_pacer":request_pacer,"openers":openers,**({"market_primary":family_primary} if family_primary is not None else {}),**({"sp_resolver":sp_resolver} if sp_resolver is not None else {})} if runner is None else {}))
+                **({"shared_pacer":request_pacer,"openers":openers,**({"market_primary":family_primary} if family_primary is not None else {}),**({"sp_resolver":sp_resolver} if sp_resolver is not None else {}),**({"racecard_seed":seed} if seed is not None else {})} if runner is None else {}))
             entry["state"]=receipt.get("state","UNKNOWN")
             entry["selected_channel"]=receipt.get("selected_channel")
             if entry["selected_channel"] in ("PC","SP"):
