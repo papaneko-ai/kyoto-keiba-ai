@@ -12,6 +12,8 @@ import json
 ACT="recent_90day_date_count";REST="last_observed_prior_race_days_ago"
 MASS="body_weight_kg";DELTA="body_weight_change_kg"
 DATE=(ACT,REST);EXTENDED=(ACT,REST,MASS,DELTA)
+WORK_COUNT="workout_observed_record_count_14d";WORK_REST="days_since_latest_workout";WORK_SPEED="workout_comparable_speed_relative"
+WORKOUT=EXTENDED+(WORK_COUNT,WORK_REST,WORK_SPEED)
 def canonical(o):return json.dumps(o,sort_keys=True,ensure_ascii=False,separators=(",",":"),allow_nan=False).encode()
 def digest(o):return sha256(canonical(o)).hexdigest()
 def require(ok,why):
@@ -34,9 +36,18 @@ def transform(k,v):
     if k==DELTA:
         require(type(v) is int and -99<=v<=99,"mass change range")
         return v/20
+    if k==WORK_COUNT:
+        require(type(v) is int and 1<=v<=300,"workout count")
+        return log1p(v)/log(10)
+    if k==WORK_REST:
+        require(type(v) is int and 0<=v<=14,"workout recency")
+        return 7/(7+v)
+    if k==WORK_SPEED:
+        require(-1<=v<=1,"workout speed relative")
+        return v*10
     raise ValueError("unknown feature")
 def matrix(card,features):
-    require(tuple(features) in (DATE,EXTENDED),"feature contract")
+    require(tuple(features) in (DATE,EXTENDED,WORKOUT),"feature contract")
     rows=sorted((r for r in card["rows"] if not r["cancelled"]),key=lambda r:r["number"])
     nums=[r["number"] for r in rows];frames={r["number"]:r["frame"] for r in rows}
     require(2<=len(nums)<=18 and len(set(nums))==len(nums) and all(type(n) is int and 1<=n<=18 for n in nums),"runner identity")

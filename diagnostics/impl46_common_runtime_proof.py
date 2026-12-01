@@ -48,6 +48,12 @@ def workflows():
     assert {f["filename"] for f in market_delta["files"]}==set([".github/workflows/impl89-profile-continuity.yml","diagnostics/impl89_actual_g04_recovery.py","diagnostics/kyoto_g03_independent_partial.py","diagnostics/kyoto_g04_all_horse_profiles.py","diagnostics/kyoto_impl30_day_coverage.py","diagnostics/kyoto_impl30_profile_resume.py","diagnostics/kyoto_meeting_handoff.py","tests/test_impl89_profile_continuity.py","tests/test_kyoto_impl31_independent_track_union.py"])
     market_run=json.loads(gh("actions/runs/46565086691"))
     assert market_run["head_sha"]==market_pin and market_run["status"]=="completed" and market_run["conclusion"]=="success"
+    handoff_pin="aead605246ef5df22754cb9d2a198a97e8fae0e9"
+    handoff_delta=json.loads(gh(f"compare/{market_pin}...{handoff_pin}"))
+    assert handoff_delta["behind_by"]==0 and handoff_delta["ahead_by"]==2
+    assert {f["filename"] for f in handoff_delta["files"]}=={"diagnostics/kyoto_meeting_weight_adapter.py","diagnostics/kyoto_semantic_data.py","diagnostics/kyoto_sp_weight_union.py","tests/test_impl96_generic_weight_cancellation.py"}
+    handoff_run=json.loads(gh("actions/runs/46570215485"))
+    assert handoff_run["head_sha"]=="6ef2b9ddf26daf0f51d28e9e36a6f8f655e52394" and handoff_run["status"]=="completed" and handoff_run["conclusion"]=="success"
     for doc in (live,h,condition,final,workout):
         assert set(doc["on"])=={"workflow_dispatch"}
         assert doc["on"]["workflow_dispatch"]["inputs"]["race_day"]["type"]=="string"
@@ -55,7 +61,7 @@ def workflows():
         assert doc["concurrency"]["cancel-in-progress"]=="false"
         for name,job in doc["jobs"].items():
             assert "refs/heads/main" in job["if"] and "workflow_dispatch" in job["if"]
-            assert job["env"]["COLLECTOR_SHA"]==(CONDITION_PIN if doc is condition else "8c5e76e1bc31e4de67e12ad7980e5e36421453ed" if doc is final else market_pin if (doc is h or doc is live and name in ("pc","sp","auxiliary")) else PIN)
+            assert job["env"]["COLLECTOR_SHA"]==(CONDITION_PIN if doc is condition else "8c5e76e1bc31e4de67e12ad7980e5e36421453ed" if doc is final else handoff_pin if doc is h else market_pin if (doc is live and name in ("pc","sp","auxiliary")) else PIN)
             assert job["env"]["KYOTO_TARGET_DAY"]=="${{ inputs.race_day }}"
             assert any(s.get("with",{}).get("ref")=="${{ env.COLLECTOR_SHA }}" for s in job["steps"])
             assert any("require_meeting_day" in s.get("run","") for s in job["steps"])

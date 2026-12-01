@@ -1,0 +1,53 @@
+name: E96 actual generic weight applicability repair proof
+on:
+  pull_request:
+    branches: [main]
+    paths: ['diagnostics/impl96_actual_generic_cancellation_proof.py','.github/workflows/impl96-generic-cancellation-proof.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  generic-weight:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      GH_TOKEN: ${{ github.token }}
+      KYOTO_WEEKEND_HTTP_APPROVED: 'NO'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 'aead605246ef5df22754cb9d2a198a97e8fae0e9'
+          path: candidate-collector
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 'e3a71dbee061fab57ec489aeaddddf7ea81bd410'
+          path: previous-collector
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11.18'
+      - run: python -m pip install --no-deps beautifulsoup4==4.15.0 soupsieve==4.1.3 typing-extensions==4.16.0 cryptography==46.0.7 cffi==2.1.1 pycparser==3.12
+      - run: |
+          for dst in candidate-collector previous-collector; do
+            cp diagnostics/impl89_actual_prestart_features.py diagnostics/impl90_actual_p3_replay.py diagnostics/impl96_actual_generic_cancellation_proof.py "$dst/diagnostics/"
+          done
+          cd candidate-collector
+          python -m unittest -v tests.test_impl96_generic_weight_cancellation tests.test_impl55_semantic_reuse_connection
+      - run: |
+          cd candidate-collector
+          python -m diagnostics.impl96_actual_generic_cancellation_proof
+        env:
+          ARCHIVE_KEY: ${{ secrets.KYOTO_JRA_ARCHIVE_AES256_HEX }}
+          OLD_COLLECTOR: ${{ github.workspace }}/previous-collector
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kyoto-e96-actual-generic-weight-proof
+          path: e96-cancellation/summary.json
+          if-no-files-found: error
+          retention-days: 90

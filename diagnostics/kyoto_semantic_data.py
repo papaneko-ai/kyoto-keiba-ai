@@ -150,7 +150,7 @@ def apply_first_starts(coverage,proofs,day,allowed,raw_coverage,conflicts=()):
             if not isinstance(n,int) or base["state"]!="ROSTER_VERIFIED" or h not in base["horses"]:raise ValueError("roster")
             if (n,h) in conflicts or base["horses"][h].get("body_weight_change_kg",{}).get("state") not in (None,"MISSING"):raise ValueError("change_conflict")
             if (p["day"]!=day or str(p["run_id"]) not in allowed or p["named_roster_digest"]!=base["named_roster_digest"] or p["start_utc"]!=base["start_utc"]
-                or utc(p["utc"])>=utc(base["start_utc"]) or utc(p["utc"]).strftime("%Y%m%d")!=day
+                or utc(p["utc"])>=utc(base["start_utc"]) or (utc(p["utc"])+timedelta(hours=9)).strftime("%Y%m%d")!=day
                 or not sha(p["sha256"]) or not sha(p["archive_sha256"]) or type(p["artifact_id"]) is not int or p["artifact_id"]<=0):raise ValueError("source_identity")
             parsed=weight_semantics(p["observed_text"])
             if parsed["state"]!="FIRST_START" or p["value_digest"]!=digest(parsed["mass"]):raise ValueError("first_start_not_proved")

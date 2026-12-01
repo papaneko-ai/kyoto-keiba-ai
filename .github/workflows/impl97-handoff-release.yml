@@ -1,0 +1,40 @@
+name: E97 exact handoff-only deployment gate
+on:
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/kyoto-meeting-handoff.yml','diagnostics/impl97_handoff_release.py','.github/workflows/impl97-handoff-release.yml']
+  push:
+    branches: [main]
+    paths: ['.github/workflows/kyoto-meeting-handoff.yml','diagnostics/impl97_handoff_release.py','.github/workflows/impl97-handoff-release.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      KYOTO_WEEKEND_HTTP_APPROVED: 'NO'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 'aead605246ef5df22754cb9d2a198a97e8fae0e9'
+          path: handoff-collector
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 'e3a71dbee061fab57ec489aeaddddf7ea81bd410'
+          path: old-collector
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11.18'
+      - run: python -m pip install --no-deps beautifulsoup4==4.15.0 soupsieve==2.8.3 typing-extensions==4.16.0 cryptography==46.0.7 cffi==2.0.0 pycparser==3.0 PyYAML==6.0.2 pymupdf==1.26.5
+      - run: python -m diagnostics.impl97_handoff_release
