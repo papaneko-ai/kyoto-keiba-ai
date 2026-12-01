@@ -33,6 +33,12 @@ def main():
                        if lo<=a<lo+110 and y0-2.6<=(b+d)/2<=y1+2.6]
                 sample.append({"text":row["text"][:75],"bbox":row["bbox"],"left_words":sorted(words)})
             cov=next(r for r in baseline["coverage"]["races"] if r["race"]==n)
+            cols=[]
+            for span in pg.get_texttrace():
+                cc=[c for c in span["chars"] if lo<=c[2][0]<lo+(anchor["heading_bbox"][0]-lo+2.1) and top<c[2][1]<bottom]
+                if cc:cols.append({"font":span["font"],"chars":[[c[0],c[1],round(c[2][0]-lo,2),round(c[2][1],2)] for c in cc]})
+            print("RANK_TRACE "+json.dumps({"race":n,"registered":cov["registered_horses"],"trace":cols,
+                "card":[x for x in cov["bound_evidence"] if x["family"]=="racecard"],"weight_cancel":cov.get("weight_not_applicable")},ensure_ascii=False))
             print("RESULT_STRUCTURE "+json.dumps({"race":n,"page":page,"side":side,"rows":sample,
                 "coverage_keys":list(cov),"coverage_roster":{k:v for k,v in cov.items() if "roster" in k or "cancel" in k or "horse_numbers" in k},
                 "result_chain":baseline["postrace_isolated_replay"]["item_chains"]["races"][str(n)]["official_result"]},ensure_ascii=False))
