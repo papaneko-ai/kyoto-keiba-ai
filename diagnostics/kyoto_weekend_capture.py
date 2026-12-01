@@ -259,8 +259,13 @@ def capture(day: str, channel: str, output: str, *, live: bool,
             finally:
                 # Even setup/market failures cannot suppress remaining
                 # racecard acquisition; finish the same stream, no repeat GET.
-                while stream is not None:
-                    advance()
+                import sys
+                active_error=sys.exc_info()[0]
+                if active_error is not None and not issubclass(active_error,Exception):
+                    if stream is not None:stream.close()
+                else:
+                    while stream is not None:
+                        advance()
             out.setdefault("g06_individual_race_inputs_usable",0)
             out["g03_all_race_originals_observed"]=bool(g03.get("complete"))
             out["g03_network_requests_started"]=g03.get("network_requests_started",0)
@@ -533,6 +538,18 @@ def _preserve_interrupted_originals(src: Path, day: str) -> None:
             raise ValueError("unknown_interrupted_stage")
         dirs.append(child)
         for item in sorted(child.iterdir()):
+            if child.name=="pc_originals" and item.name=="g03_tmp" and item.is_dir() and not item.is_symlink():
+                dirs.insert(0,item)
+                for member in sorted(item.iterdir()):
+                    name="g03_"+member.name
+                    if (member.is_symlink() or not member.is_file() or name not in FILES
+                            or member.stat().st_size>_file_cap(name)):
+                        raise ValueError("unsafe_interrupted_g03_member")
+                    target=src/name
+                    if target.exists() or target.is_symlink() or target in targets:
+                        raise ValueError("interrupted_original_collision")
+                    targets.add(target);moves.append((member,target))
+                continue
             if item.is_symlink() or not item.is_file():raise ValueError("unsafe_interrupted_stage_entry")
             if child.name=="pc_originals":
                 name="observer_partial_receipt.json" if item.name=="receipt.json" else item.name

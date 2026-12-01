@@ -75,13 +75,14 @@ class WeekendCaptureTests(unittest.TestCase):
         self.assertTrue(check["authentication_tag_verified"])
         self.assertEqual((decoded/"official_selection.html").read_bytes(),b"<html>fake only</html>")
 
-    def test_seal_not_started_records_zero_http_safe_stop(self):
+    def test_seal_missing_directory_does_not_claim_zero_http(self):
         p=self.root/"stop"
         seal("20261121",str(self.root/"missing"),str(p),key="",
              repo="papaneko-ai/kyoto-keiba-ai",run_id="1")
         receipt=json.loads((p/"safe_stop.json").read_text())
         self.assertFalse(receipt["JRA_success"])
-        self.assertEqual(receipt["actual_jra_http_requests"],0)
+        self.assertEqual(receipt["actual_jra_http_requests"],"UNKNOWN")
+        self.assertEqual(receipt["state"],"NO_SOURCE_HTTP_UNVERIFIED")
 
     def test_seal_existing_destination_cannot_overwrite(self):
         source=self.root/"source"

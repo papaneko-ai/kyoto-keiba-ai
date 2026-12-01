@@ -64,6 +64,9 @@ def salvage(source,destination,*,day,key,repo,run_id,strict_error):
         if p.name not in ("pc_originals","sp_discovery") and not stage:
             reject(p,"UNKNOWN_STAGE");continue
         for item in sorted(p.iterdir()):
+            if p.name=="pc_originals" and item.name=="g03_tmp" and item.is_dir() and not item.is_symlink():
+                for member in sorted(item.iterdir()):add(member,"g03_"+member.name)
+                continue
             if p.name=="pc_originals":name="observer_partial_receipt.json" if item.name=="receipt.json" else item.name
             elif p.name=="sp_discovery":
                 name=item.name

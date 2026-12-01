@@ -41,3 +41,19 @@ class Interleave(unittest.TestCase):
                 record_supplier=lambda n:calls.append(n),expected_day=DAY,capture_deadline_monotonic=1,monotonic_clock=lambda:2)
             self.assertEqual(calls,list(range(1,13)))
             self.assertEqual(report["time_budget_reserved_for_sealing_races"],12)
+
+    def test_interrupted_nested_g03_preserves_bytes_without_success_claim(self):
+        import json,os
+        from diagnostics.kyoto_weekend_capture import seal
+        from diagnostics.kyoto_nov15_encrypted_evidence import decrypt_evidence
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as tmp,patch.dict(os.environ,{"KYOTO_TARGET_DAY":DAY}):
+            root=Path(tmp);raw=root/"raw";stage=raw/"pc_originals"/"g03_tmp";stage.mkdir(parents=True)
+            (stage/"official_racecard_01.html").write_bytes(b"first original")
+            (stage/"g03_receipt.json").write_text('{"complete":false,"races":{}}')
+            out=root/"sealed";restored=root/"restored"
+            seal(DAY,str(raw),str(out),key="ab"*32,repo="papaneko-ai/kyoto-keiba-ai",run_id="42")
+            decrypt_evidence(out,restored,key_hex="ab"*32,repo="papaneko-ai/kyoto-keiba-ai",run_id="42")
+            self.assertEqual((restored/"g03_official_racecard_01.html").read_bytes(),b"first original")
+            self.assertFalse(json.loads((restored/"g03_g03_receipt.json").read_text())["complete"])
+            self.assertFalse(json.loads((restored/"receipt.json").read_text())["source_verified"])
