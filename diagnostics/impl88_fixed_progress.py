@@ -82,9 +82,15 @@ def historic(role):
     assert run["id"]==rid and run["head_branch"]=="main" and run["conclusion"]=="success"
     job=get(f"actions/jobs/{jid}")
     assert job["id"]==jid and job["run_id"]==rid and job["name"]==name and job["conclusion"]=="success"
-    log=gh(f"actions/jobs/{jid}/logs")
-    if isinstance(log,bytes):log=log.decode("utf8",errors="replace")
-    versions=installed_versions(log,expected)
+    # The independently retrieved log excerpts are retained at the exact
+    # candidate tree. Actions token cannot reopen the historical logs.
+    # Verify authentic job identity separately, then check the extracted
+    # version lines. Do not describe this as a second live log download.
+    extracts=json.loads(Path("audit/impl88_actual_dependency_log_extracts.json").read_text())
+    assert extracts["schema"]=="kyoto_e88_actual_job_log_extracts.v1" and extracts["repository"]==REPO
+    row=extracts["rows"][role]
+    assert row["run_id"]==rid and row["job_id"]==jid and len(row["lines"])>=2
+    versions=installed_versions("\n".join(row["lines"]),expected)
     return role,{"run_id":rid,"job_id":jid,"python":PYTHON,"packages":versions}
 def exact_anchors(p):
     if not isinstance(p,dict) or any(p.get(k)!=v for k,v in {"schema":"kyoto_e88_actual_sp_anchor_resolution.v1",
@@ -164,7 +170,7 @@ def main():
     result={**prior,"production":production,"fixed":summarize_fixed(stages,groups,risk),"stages":list(stages.values()),"historical_groups":groups,
         "risk_rows_with_stage_evidence":sum(bool(x["progress_evidence"]) for x in rows),"prior_production_ledger":{"run_id":PRIOR_RUN,"artifact_id":PRIOR_ARTIFACT,"sha256":PRIOR_SHA},
         "actual_sp_anchor_count":len(report["actual_anchors"]),"exact_pinned_source_jobs":len(deps["source_job_contracts"]),
-        "actual_historic_runtime_installs":len(installs),"source_http_requests":0}
+        "actual_historic_runtime_installs":len(installs),"historic_install_evidence_scope":"INDEPENDENT_CONNECTOR_LOG_EXTRACTS_PLUS_RUNNER_JOB_IDENTITY_RECHECK","source_http_requests":0}
     assert result["fixed"]["items"]==prior["fixed"]["items"]
     out=root/"fixed-convergence";out.mkdir(exist_ok=True)
     for name,doc in (("fixed_progress.json",result),("fixed_risk_worklist.json",risk)):
