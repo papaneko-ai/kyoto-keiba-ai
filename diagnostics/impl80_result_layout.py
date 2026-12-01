@@ -21,7 +21,7 @@ def main():
             p=inspect_panel(rows,DAY,meta["meeting"],meta["meeting_day"])
             if p is None:continue
             n,anchor=p
-            if n not in (1,9,12):continue
+            if n!=11:continue
             pg=doc[page-1];lo=0 if side=="LEFT" else pg.rect.width/2
             top=anchor["heading_bbox"][1];bottom=anchor["turnover_bbox"][1]
             sample=[]
@@ -39,7 +39,7 @@ def main():
                 if cc:cols.append({"font":span["font"],"chars":[[c[0],c[1],round(c[2][0]-lo,2),round(c[2][1],2)] for c in cc]})
             print("RANK_TRACE "+json.dumps({"race":n,"registered":cov["registered_horses"],"trace":cols,
                 "card":[x for x in cov["bound_evidence"] if x["family"]=="racecard"],"weight_cancel":cov.get("weight_not_applicable")},ensure_ascii=False))
-            print("RESULT_STRUCTURE "+json.dumps({"race":n,"page":page,"side":side,"rows":sample,
+            print("RESULT_STRUCTURE "+json.dumps({"race":n,"page":page,"side":side,"rows":sample,"special_rows":[v for v in rows if any(k in v["text"] for k in ("同着","失格","競走中止","降着","訂正","確定"))],
                 "coverage_keys":list(cov),"coverage_roster":{k:v for k,v in cov.items() if "roster" in k or "cancel" in k or "horse_numbers" in k},
                 "result_chain":baseline["postrace_isolated_replay"]["item_chains"]["races"][str(n)]["official_result"]},ensure_ascii=False))
 if __name__=="__main__":main()
