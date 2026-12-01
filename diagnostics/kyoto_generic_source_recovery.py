@@ -5,7 +5,7 @@ import argparse,hashlib,io,json,os,re,socket,subprocess,sys,tempfile,time,zipfil
 from datetime import datetime
 from pathlib import Path
 REPO="papaneko-ai/kyoto-keiba-ai"
-READER="162377d6be654569fbbf05c6669a1d5b4d549852"
+READER="2ea08cd5e60fac718390b3c3228ec2b5f297ab6c"
 SOURCE="kyoto-meeting-source.yml"
 CONDITION="kyoto-meeting-condition-source.yml"
 PHASES={"daytime":("pc","sp"),"PC":("pc",),"SP":("sp",),"auxiliary":("auxiliary",)}
@@ -47,10 +47,54 @@ def exact_inventory(doc,rid,day,lanes):
             errors[lane]="ARTIFACT_IDENTITY_UNESTABLISHED";continue
         found[lane]={**a,"workflow_run":{"id":rid}}
     return found,errors
-def recover(rid,run,inventory,*,gather,key,api,fetch_zip,deadline):
+def source_inventory(api,rid,day,lanes):
+    """Incomplete repository responses cannot erase a known, exactly
+    enumerated sibling. Exact-name queries never imply full-run inventory."""
+    path=f"repos/{REPO}/actions/runs/{rid}/artifacts?per_page=100"
+    try:
+        all_rows=api(path)
+        exact_inventory(all_rows,rid,day,lanes)
+        return all_rows,True,{}
+    except Exception:
+        rows=[];errors={}
+        from urllib.parse import quote
+        for lane in lanes:
+            name=f"kyoto-{lane}-{rid}-{day}"
+            try:
+                part=api(path+"&name="+quote(name,safe=""))
+                if any(a.get("name")!=name for a in part["artifacts"]):
+                    raise ValueError("exact_name_response_mismatch")
+                exact_inventory(part,rid,day,(lane,))
+                rows.extend(part["artifacts"])
+            except Exception:
+                errors[lane]="ARTIFACT_INDEX_UNAVAILABLE"
+        return {"total_count":len(rows),"artifacts":rows},False,errors
+
+def recover(rid,run,inventory,*,gather,key,api,fetch_zip,deadline,inventory_complete=True,inventory_errors=None):
     day,lanes=identity(run,rid)
     found,errors=exact_inventory(inventory,rid,day,lanes)
+    if inventory_errors:
+        if not set(inventory_errors)<=set(lanes):raise ValueError("invalid_inventory_error_scope")
+        for lane,reason in inventory_errors.items():
+            found.pop(lane,None);errors[lane]=reason
     by_name={a["name"]:a for a in found.values()}
+    # Every lane has a single exact archive identity. Cache only verified
+    # encrypted ZIP bytes; never repeat a successful download.
+    cache={}
+    failed={}
+    def checked_zip(a):
+        aid=a["id"]
+        if aid in failed:raise ValueError(failed[aid])
+        if aid not in cache:
+            try:
+                blob=fetch_zip(aid)
+                if len(blob)!=a["size_in_bytes"] or hashlib.sha256(blob).hexdigest()!=a["digest"][7:]:
+                    raise ValueError("artifact_zip_digest")
+                cache[aid]=blob
+            except Exception as exc:
+                failed[aid]="artifact_zip_digest" if str(exc)=="artifact_zip_digest" else "artifact_zip_unavailable"
+                raise ValueError(failed[aid]) from None
+        return cache[aid]
     def scoped(path):
         if path==f"repos/{REPO}/actions/artifacts?per_page=100&page=1":
             return {"total_count":len(found),"artifacts":list(found.values())}
@@ -58,16 +102,23 @@ def recover(rid,run,inventory,*,gather,key,api,fetch_zip,deadline):
         raise ValueError("outside_exact_source_scope")
     def download(run_id,name,folder):
         if run_id!=rid or name not in by_name:raise ValueError("outside_exact_artifact_scope")
-        a=by_name[name];blob=fetch_zip(a["id"])
-        if len(blob)!=a["size_in_bytes"] or hashlib.sha256(blob).hexdigest()!=a["digest"][7:]:
-            raise ValueError("artifact_zip_digest")
+        a=by_name[name];blob=checked_zip(a)
         with zipfile.ZipFile(io.BytesIO(blob)) as z:
             files=[v for v in z.infolist() if not v.is_dir()]
             if (len(files)!=2 or {Path(v.filename).name for v in files}!={"manifest.json","originals.tar.gz.aesgcm"}
                 or any(".." in Path(v.filename).parts or v.file_size<=0 or v.file_size>len(blob)*5+1000000 for v in files)):
                 raise ValueError("archive_member_identity")
             for v in files:(Path(folder)/Path(v.filename).name).write_bytes(z.read(v))
-    result=gather(day,repo=REPO,key=key,api=scoped,download=download,deadline=deadline,prefer_producer_indexes=False)
+    def read_archive(target_day,run_id,lane,aid,folder,key):
+        if target_day!=day or str(run_id)!=str(rid) or lane not in found or found[lane]["id"]!=aid:
+            raise ValueError("outside_exact_archive_scope")
+        from diagnostics.kyoto_nov15_encrypted_evidence import decrypt_evidence
+        folder=Path(folder);cipher=folder/"cipher";cipher.mkdir();raw=folder/"raw"
+        download(rid,found[lane]["name"],cipher)
+        decrypt_evidence(cipher,raw,key_hex=key,repo=REPO,run_id=str(rid),day=day)
+        return raw,found[lane]["digest"][7:]
+    result=gather(day,repo=REPO,key=key,api=scoped,download=download,deadline=deadline,
+                  prefer_producer_indexes=False,read_archive=read_archive)
     replayed={v["lane"] for v in result.get("archive_receipts",[]) if v.get("authenticated_originals") is True}
     status={}
     for lane in lanes:
@@ -75,13 +126,15 @@ def recover(rid,run,inventory,*,gather,key,api,fetch_zip,deadline):
         elif lane not in replayed:state="ORIGINAL_REPLAY_UNESTABLISHED"
         else:state="AUTHENTICATED_ORIGINAL_REPLAYED"
         status[lane]={"state":state,"artifact_id":found.get(lane,{}).get("id")}
+        if lane in found and found[lane]["id"] in cache:
+            status[lane]["verified_archive_sha256"]=found[lane]["digest"][7:]
     # The reader was deliberately scoped to a single completed run. Never
     # report completeness of the whole meeting or automatic code promotion.
     result.update(github_run_listing_complete=False,all_run_metadata_screened=False,
                   full_data_acquisition_certified=False)
     return {"schema":"kyoto_generic_source_recovery.v1","day":day,"source_run_id":rid,
             "source_head_sha":run["head_sha"],"source_conclusion":run.get("conclusion"),
-            "lane_status":status,"exact_run_inventory_complete":True,
+            "lane_status":status,"exact_run_inventory_complete":inventory_complete is True,
             "source_network_requests":0,"automatic_code_promotion":False,"replay":result}
 def gh(path,binary=False):
     v=subprocess.check_output(["gh","api",path],stderr=subprocess.DEVNULL,timeout=35)
@@ -100,9 +153,10 @@ def main():
     run=gh(f"repos/{REPO}/actions/runs/{a.run_id}")
     day,lanes=identity(run,a.run_id)
     try:
-        listing=gh(f"repos/{REPO}/actions/runs/{a.run_id}/artifacts?per_page=100")
+        listing,complete,errors=source_inventory(gh,a.run_id,day,lanes)
         result=recover(a.run_id,run,listing,gather=gather,key=os.environ["ARCHIVE_KEY"],api=gh,
-                       fetch_zip=lambda aid:gh(f"repos/{REPO}/actions/artifacts/{aid}/zip",True),deadline=time.monotonic()+170)
+                       fetch_zip=lambda aid:gh(f"repos/{REPO}/actions/artifacts/{aid}/zip",True),deadline=time.monotonic()+170,
+                       inventory_complete=complete,inventory_errors=errors)
     except Exception as exc:
         result={"schema":"kyoto_generic_source_recovery.v1","day":day,"source_run_id":a.run_id,
                 "source_head_sha":run["head_sha"],"state":"RECOVERY_UNESTABLISHED","error_class":type(exc).__name__,

@@ -44,7 +44,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: '162377d6be654569fbbf05c6669a1d5b4d549852'
+          ref: '2ea08cd5e60fac718390b3c3228ec2b5f297ab6c'
           path: trusted-reader
           persist-credentials: false
       - uses: actions/setup-python@v5

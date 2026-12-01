@@ -42,3 +42,43 @@ class GenericRecovery(unittest.TestCase):
         v=recover(9,run(SOURCE,"kyoto-meeting:20270104:daytime"),{"total_count":2,"artifacts":[a,b]},gather=gather,key="key",api=None,fetch_zip=lambda i:b"wrong",deadline=1)
         self.assertEqual(v["lane_status"]["pc"]["state"],"ORIGINAL_REPLAY_UNESTABLISHED")
         self.assertEqual(v["source_network_requests"],0)
+
+    def test_archive_fetch_reuse_and_scope(self):
+        blob=bundle();a=item("pc",blob);calls=[]
+        def gather(day,**kw):
+            with tempfile.TemporaryDirectory() as d:
+                p=Path(d)
+                for i in range(2):
+                    folder=p/str(i);folder.mkdir()
+                    kw["download"](9,a["name"],folder)
+                with self.assertRaises(ValueError):
+                    kw["read_archive"](day,"9","pc",999,p/"other","key")
+            return {"archive_receipts":[]}
+        v=recover(9,run(SOURCE,"kyoto-meeting:20270104:daytime"),{"total_count":1,"artifacts":[a]},
+            gather=gather,key="key",api=None,fetch_zip=lambda i:calls.append(i) or blob,deadline=1)
+        self.assertEqual(calls,[10])
+        self.assertEqual(v["lane_status"]["pc"]["verified_archive_sha256"],a["digest"][7:])
+        self.assertEqual(v["lane_status"]["pc"]["state"],"ORIGINAL_REPLAY_UNESTABLISHED")
+        self.assertEqual(v["lane_status"]["sp"]["state"],"ARTIFACT_ABSENT")
+
+    def test_incomplete_run_index_exact_siblings_remain_independent(self):
+        from diagnostics.kyoto_generic_source_recovery import source_inventory
+        blob=bundle();a=item("pc",blob);calls=[]
+        def api(path):
+            calls.append(path)
+            if "&name=" not in path:return {"total_count":2,"artifacts":[a]}
+            if "&name=kyoto-pc-" in path:return {"total_count":1,"artifacts":[a]}
+            raise TimeoutError("simulated unavailable SP index")
+        inventory,complete,errors=source_inventory(api,9,"20270104",("pc","sp"))
+        self.assertFalse(complete);self.assertEqual(errors,{"sp":"ARTIFACT_INDEX_UNAVAILABLE"})
+        self.assertEqual(inventory["artifacts"],[a])
+        def gather(day,**kw):
+            with tempfile.TemporaryDirectory() as d:kw["download"](9,a["name"],Path(d))
+            return {"archive_receipts":[{"lane":"pc","authenticated_originals":True}]}
+        got=recover(9,run(SOURCE,"kyoto-meeting:20270104:daytime"),inventory,gather=gather,
+            key="key",api=api,fetch_zip=lambda i:blob,deadline=1,inventory_complete=complete,inventory_errors=errors)
+        self.assertEqual(got["lane_status"]["pc"]["state"],"AUTHENTICATED_ORIGINAL_REPLAYED")
+        self.assertEqual(got["lane_status"]["sp"]["state"],"ARTIFACT_INDEX_UNAVAILABLE")
+        self.assertFalse(got["exact_run_inventory_complete"])
+        self.assertFalse(got["replay"]["full_data_acquisition_certified"])
+        self.assertEqual(len(calls),3)

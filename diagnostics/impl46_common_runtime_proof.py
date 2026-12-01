@@ -40,17 +40,13 @@ def workflows():
         ".github/workflows/impl76-condition-original-checkpoint.yml"}
     run=json.loads(gh(f"actions/runs/{CONDITION_PROOF_RUN}"))
     assert run["head_sha"]==CONDITION_PIN and run["status"]=="completed" and run["conclusion"]=="success"
-    # E85 preserves the existing PC/SP runtime, adds recoverable checkpoint
-    # receipts, and keeps the established independent readers unchanged.
-    market_pin="45297698abffc17aaf230a6809875d4f55581626"
-    market_commit=json.loads(gh(f"git/commits/{market_pin}"))
-    assert [p["sha"] for p in market_commit["parents"]]==["c4d5617e64af34bde8d4a5de4fc5594bd5dfbcb1"]
-    parent=json.loads(gh("git/commits/c4d5617e64af34bde8d4a5de4fc5594bd5dfbcb1"))
-    assert [p["sha"] for p in parent["parents"]]==["7a5cea97213df5aec0c4dfef832a31f845b70783"]
-    market_delta=json.loads(gh(f"compare/{PIN}...{market_pin}"))
-    assert market_delta["ahead_by"]==5 and market_delta["behind_by"]==0
-    assert {f["filename"] for f in market_delta["files"]}==set([".github/workflows/impl83-early-market-latency-proof.yml",".github/workflows/impl84-interleave-proof.yml",".github/workflows/impl85-resumable-g03.yml","diagnostics/impl85_actual_original_proof.py","diagnostics/jra_one_shot_market_capture.py","diagnostics/kyoto_archive_salvage.py","diagnostics/kyoto_g03_all_races.py","diagnostics/kyoto_g03_independent_partial.py","diagnostics/kyoto_g03_to_g06_input_adapter.py","diagnostics/kyoto_g03_weekend_bridge.py","diagnostics/kyoto_g06_all12_capture.py","diagnostics/kyoto_impl31_sp_gap_plan.py","diagnostics/kyoto_weekend_capture.py","tests/test_impl83_early_market_latency.py","tests/test_impl84_interleave.py","tests/test_impl85_resumable_g03.py","tests/test_kyoto_weekend_capture.py"])
-    market_run=json.loads(gh("actions/runs/46555621241"))
+    # Reuse the already approved E85 ancestry; independently check the
+    # E86 affected producer and mixed-reader extension only.
+    market_pin="2ea08cd5e60fac718390b3c3228ec2b5f297ab6c"
+    market_delta=json.loads(gh(f"compare/45297698abffc17aaf230a6809875d4f55581626...{market_pin}"))
+    assert market_delta["ahead_by"]==4 and market_delta["behind_by"]==0
+    assert {f["filename"] for f in market_delta["files"]}==set([".github/workflows/impl86-mixed-sp.yml","diagnostics/impl86_actual_mixed_proof.py","diagnostics/kyoto_g06_all12_capture.py","diagnostics/kyoto_g06_sp_bridge.py","diagnostics/kyoto_meeting_handoff.py","diagnostics/kyoto_sp_observed_source.py","diagnostics/kyoto_weekend_capture.py","tests/test_impl86_mixed_sp.py"])
+    market_run=json.loads(gh("actions/runs/46557832512"))
     assert market_run["head_sha"]==market_pin and market_run["status"]=="completed" and market_run["conclusion"]=="success"
     for doc in (live,h,condition,final,workout):
         assert set(doc["on"])=={"workflow_dispatch"}
@@ -59,7 +55,7 @@ def workflows():
         assert doc["concurrency"]["cancel-in-progress"]=="false"
         for name,job in doc["jobs"].items():
             assert "refs/heads/main" in job["if"] and "workflow_dispatch" in job["if"]
-            assert job["env"]["COLLECTOR_SHA"]==(CONDITION_PIN if doc is condition else market_pin if doc is live and name in ("pc","sp") else PIN)
+            assert job["env"]["COLLECTOR_SHA"]==(CONDITION_PIN if doc is condition else market_pin if (doc is h or doc is live and name in ("pc","sp")) else PIN)
             assert job["env"]["KYOTO_TARGET_DAY"]=="${{ inputs.race_day }}"
             assert any(s.get("with",{}).get("ref")=="${{ env.COLLECTOR_SHA }}" for s in job["steps"])
             assert any("require_meeting_day" in s.get("run","") for s in job["steps"])
