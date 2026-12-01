@@ -5,7 +5,7 @@ import argparse,hashlib,io,json,os,re,socket,subprocess,sys,tempfile,time,zipfil
 from datetime import datetime
 from pathlib import Path
 REPO="papaneko-ai/kyoto-keiba-ai"
-READER="2ea08cd5e60fac718390b3c3228ec2b5f297ab6c"
+READER="8c5e76e1bc31e4de67e12ad7980e5e36421453ed"
 SOURCE="kyoto-meeting-source.yml"
 CONDITION="kyoto-meeting-condition-source.yml"
 PHASES={"daytime":("pc","sp"),"PC":("pc",),"SP":("sp",),"auxiliary":("auxiliary",)}
