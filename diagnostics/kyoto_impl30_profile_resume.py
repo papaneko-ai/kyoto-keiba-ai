@@ -12,7 +12,9 @@ from diagnostics.jra_pending_profile_plan import trusted_url
 from diagnostics.kyoto_g04_all_horse_profiles import _utc,MAX_PROFILE,MAX_HORSES
 from diagnostics.kyoto_nov15_encrypted_evidence import decrypt_evidence
 from diagnostics.kyoto_meeting_source_index import source_run_batches,legacy_observer,legacy_auxiliary
-from diagnostics.kyoto_acquisition_context import valid_meeting_day
+from diagnostics.kyoto_acquisition_context import valid_meeting_day,observed_meeting_day
+from datetime import datetime,timezone
+from zoneinfo import ZoneInfo
 
 def candidates(root,day,run_id,*,include_partial=False):
     """Return authenticated original candidates, optionally including parse failures.
@@ -21,8 +23,9 @@ def candidates(root,day,run_id,*,include_partial=False):
     as verified full profiles. The default live resume contract is unchanged.
     """
     root=Path(root)
-    verified=set(verify_partial(root,expected_day=day)["verified_race_numbers"])
-    g03=json.loads((root/"g03_receipt.json").read_text(encoding="utf8"))
+    card_proof=verify_partial(root,expected_day=day,include_records=True)
+    verified=set(card_proof["verified_race_numbers"])
+    g03={"races":card_proof["observed_records"]}
     g04=json.loads((root/"g04_receipt.json").read_text(encoding="utf8"))
     if g04.get("day")!=day or g04.get("schema")!="kyoto_g04_all_horses.v1":
         raise ValueError("prior_profile_day_or_schema")
@@ -52,7 +55,9 @@ def candidates(root,day,run_id,*,include_partial=False):
             raw=p.read_bytes()
             if len(raw)!=row.get("source_bytes") or sha256(raw).hexdigest()!=row.get("source_sha256"):continue
             stamp=_utc(row["captured_at_utc"])
-            if stamp.strftime("%Y%m%d")!=day or stamp>=_utc(row["race_cutoff_utc"]):continue
+            start=g03["races"][str(race)]["start_time_jst"]
+            cutoff=datetime.fromisoformat(f"{day[:4]}-{day[4:6]}-{day[6:]}T{start}:00").replace(tzinfo=ZoneInfo("Asia/Tokyo")).astimezone(timezone.utc)
+            if observed_meeting_day(stamp)!=day or _utc(row["race_cutoff_utc"])!=cutoff or stamp>=cutoff:continue
             found[k]={"day":day,"name":h["name"],"url":url,"raw":raw,"sha256":row["source_sha256"],
                       "captured_at_utc":row["captured_at_utc"],"run_id":str(run_id)}
         except (KeyError,TypeError,ValueError,AttributeError,OSError):

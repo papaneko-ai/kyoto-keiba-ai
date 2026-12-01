@@ -15,7 +15,8 @@ from diagnostics.kyoto_g03_all_races import links,parse,G03Error
 class PartialProofRejected(ValueError): pass
 JST=timezone(timedelta(hours=9))
 
-def verify_partial(root,*,expected_day):
+def verify_partial(root,*,expected_day,include_records=False):
+    if type(include_records) is not bool:raise PartialProofRejected("record_scope_invalid")
     root=Path(root)
     if not root.is_dir() or root.is_symlink():
         raise PartialProofRejected("unsafe_proof_root")
@@ -43,6 +44,7 @@ def verify_partial(root,*,expected_day):
     verified=[]
     observed_races=[]
     excluded=[]
+    observed_records={}
     for race in range(1,13):
         item=entries[str(race)]
         if not isinstance(item,dict):
@@ -76,6 +78,12 @@ def verify_partial(root,*,expected_day):
                 f"{day[:4]}-{day[4:6]}-{day[6:]}T{parsed['start_time_jst']}:00"
             ).replace(tzinfo=JST).astimezone(timezone.utc)
             observed_races.append(race)
+            if include_records:
+                # Use independently parsed original bytes, not the pending
+                # producer receipt's missing or untrusted roster fields.
+                observed_records[str(race)]={**item,"state":"ROSTER_AND_START_VERIFIED_OFFLINE",
+                    "runner_count":parsed["runner_count"],"runners":parsed["runners"],"start_time_jst":parsed["start_time_jst"],
+                    "local_race_key":parsed["local_race_key"]}
             if acquired>=post:
                 raise PartialProofRejected("post_start_source_not_reusable_for_prestart")
             verified.append(race)
@@ -86,4 +94,5 @@ def verify_partial(root,*,expected_day):
             "day":day,"observed_race_numbers":observed_races,"verified_race_numbers":verified,
             "verified_race_count":len(verified),"excluded_races":excluded,
             "all_12_races_verified":len(verified)==12,
-            "prediction_ready":False,"live_jra_network_observed":False}
+            "prediction_ready":False,"live_jra_network_observed":False,
+            **({"observed_records":observed_records} if include_records else {})}

@@ -73,7 +73,13 @@ def gather(day,*,repo,key,api,download,next_day=None,clock=time.monotonic,deadli
                 if lane=="sp":
                     named=inspect_heading((raw/f"r{race:02d}_official_sp_racecard.html").read_bytes(),day,race)
                 else:
-                    runners=json.loads((raw/"g03_receipt.json").read_text(encoding="utf8"))["races"][n]["runners"]
+                    item=json.loads((raw/"g03_receipt.json").read_text(encoding="utf8"))["races"][n]
+                    if item.get("state")=="ORIGINAL_SAVED_PENDING_PARSE":
+                        from diagnostics.kyoto_g03_all_races import parse
+                        original=(raw/f"g03_official_racecard_{race:02d}.html").read_bytes()
+                        if sha256(original).hexdigest()!=item["original_sha256"]:continue
+                        item=parse(original,day,race,item["source_url"],item["captured_at_utc"])
+                    runners=item["runners"]
                     named=tuple((x["number"],x["frame"],x["name"]) for x in runners)
                 if digest(named)==row.get("named_roster_digest"):result[race]=named
             except (ValueError,KeyError,TypeError,OSError,AttributeError):continue

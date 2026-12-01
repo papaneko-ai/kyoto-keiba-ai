@@ -86,7 +86,7 @@ def capture(*,root,day,fetch,clock,allowed=False,allow_partial=False,
     if root.is_symlink() or not root.is_dir():raise G04Rejected("bad_source_directory")
     if allow_partial:
         from diagnostics.kyoto_g03_independent_partial import verify_partial
-        proof=verify_partial(root,expected_day=day)
+        proof=verify_partial(root,expected_day=day,include_records=True)
         selected=proof["observed_race_numbers"]
         prestart_selected=proof["verified_race_numbers"]
         if not selected:raise G04Rejected("no_independently_verified_races")
@@ -97,7 +97,7 @@ def capture(*,root,day,fetch,clock,allowed=False,allow_partial=False,
         selected=list(range(1,13))
         prestart_selected=selected
     receipt=json.loads((root/"g03_receipt.json").read_text(encoding="utf8"))
-    entries=receipt["races"]
+    entries=proof["observed_records"] if allow_partial else receipt["races"]
     pending=[]
     rejected=[]
     seen=set()
@@ -143,6 +143,21 @@ def capture(*,root,day,fetch,clock,allowed=False,allow_partial=False,
     if prior_profiles is not None and not isinstance(prior_profiles,dict):
         raise G04Rejected("invalid_prior_profile_index")
     results=[]
+    # Save authenticated identity/time/byte metadata as each original lands,
+    # before parsing or moving to the next horse. A hard stop can leave an
+    # incomplete receipt; it is never a whole-race success claim.
+    from diagnostics.kyoto_g03_all_races import write_checkpoint
+    from diagnostics.kyoto_acquisition_context import observed_meeting_day
+    checkpoint_failures=0
+    def checkpoint(current=None):
+        nonlocal checkpoint_failures
+        rows=[*results,*rejected]+([current] if current is not None else [])
+        partial={"schema":"kyoto_g04_all_horses.v1","day":day,"expected_horses":len(pending)+len(rejected),
+            "profiles":sorted(rows,key=lambda p:(p["race"],p["horse_number"])),
+            "profile_verified_count":sum(p["profile_verified"] is True for p in rows),
+            "all_profiles_parsed":False,"capture_complete":False,"prediction_ready":False,"training_ready":False}
+        try:write_checkpoint(root/"g04_receipt.json",partial)
+        except (OSError,ValueError,TypeError):checkpoint_failures+=1
     pending.sort(key=lambda x:(x[4],x[0],x[1]))
     for race,number,name,url,cutoff,current_jockey,assigned_weight in pending:
         original_name=f"g04_profile_r{race:02d}_h{number:02d}.html"
@@ -170,7 +185,7 @@ def capture(*,root,day,fetch,clock,allowed=False,allow_partial=False,
                     if (cached["day"]!=day or cached["name"]!=name or cached["url"]!=url
                         or not str(cached["run_id"]).isdigit() or type(raw) is not bytes
                         or not 0<len(raw)<=MAX_PROFILE or hashlib.sha256(raw).hexdigest()!=cached["sha256"]
-                        or after.strftime("%Y%m%d")!=day or after>=cutoff or after>_utc(clock())):
+                        or observed_meeting_day(after)!=day or after>=cutoff or after>_utc(clock())):
                         raise G04Rejected("prior_profile_identity_or_time_mismatch")
                     parsed=parse_horse_history(raw,source_url=url,fetched_at_utc=after,
                         prediction_cutoff_utc=cutoff,target_date=date.fromisoformat(
@@ -200,10 +215,13 @@ def capture(*,root,day,fetch,clock,allowed=False,allow_partial=False,
             item["captured_at_utc"]=after.isoformat()
             item["source_original_saved"]=True
             item["source_observation_phase"]="POSTSTART_RESEARCH" if after>=cutoff else "PRESTART_OBSERVATION"
+            item["state"]="ORIGINAL_SAVED_PENDING_PARSE"
+            checkpoint(item)
             if after>=cutoff:
                 item["state"]="POSTSTART_ORIGINAL_SAVED_RESEARCH_ONLY"
                 item["failure_reason"]="response_after_race_start"
                 results.append(item)
+                checkpoint()
                 continue
             if parsed is None:
                 parsed=parse_horse_history(raw,source_url=url,fetched_at_utc=after,
@@ -241,6 +259,7 @@ def capture(*,root,day,fetch,clock,allowed=False,allow_partial=False,
                 else "SOURCE_OR_PARSE_FAILED"),failure_class=type(exc).__name__,
                 failure_reason=str(exc)[:130])
         results.append(item)
+        checkpoint()
     results.extend(rejected)
     results.sort(key=lambda p:(p["race"],p["horse_number"]))
     missing=[{"race":p["race"],"horse_number":p["horse_number"],"reason":p.get("failure_reason")}
@@ -262,7 +281,6 @@ def capture(*,root,day,fetch,clock,allowed=False,allow_partial=False,
             "jra_permanent_ids_verified_for_all":False,
             "observed_profile_codes_extracted":sum(bool(p.get("observed_profile_code")) for p in results),
             "prediction_ready":False,"training_ready":False,
-            "profiles":results}
-    (root/"g04_receipt.json").write_text(
-        json.dumps(report,ensure_ascii=False,sort_keys=True,indent=2)+"\n",encoding="utf8")
+            "capture_complete":True,"checkpoint_write_failures":checkpoint_failures,"profiles":results}
+    write_checkpoint(root/"g04_receipt.json",report)
     return report

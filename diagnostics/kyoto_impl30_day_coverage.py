@@ -70,8 +70,9 @@ def extract_slot(root,day,run_id,*,market_planning_only=False,planning_checkpoin
     root=Path(root)
     track={} if market_planning_only else independent_track(root,day)
     try:
-        verified=verify_partial(root,expected_day=day)["verified_race_numbers"]
-        g03=json.loads((root/"g03_receipt.json").read_text(encoding="utf8"))
+        card_proof=verify_partial(root,expected_day=day,include_records=True)
+        verified=card_proof["verified_race_numbers"]
+        g03={"races":card_proof["observed_records"]}
     except (OSError,ValueError,KeyError,TypeError):
         # A missing roster is not a veto on independent market research.
         # No certified roster or prediction cutoff is inferred.
