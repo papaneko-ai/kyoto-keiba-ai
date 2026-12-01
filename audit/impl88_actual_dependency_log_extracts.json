@@ -1,0 +1,109 @@
+{
+  "schema": "kyoto_e88_actual_job_log_extracts.v1",
+  "repository": "papaneko-ai/kyoto-keiba-ai",
+  "source": "authenticated GitHub job logs retrieved independently through connected GitHub",
+  "scope": "exact Python and installed dependency log lines only; not full logs; runner job-log API unavailable",
+  "rows": {
+    "pc": {
+      "run_id": 46218138450,
+      "job_id": 141206785750,
+      "lines": [
+        "2026-11-29T02:57:36.3506502Z   python-version: 3.11.18",
+        "2026-11-29T02:57:40.8771942Z Successfully installed beautifulsoup4-4.15.0 cffi-2.1.1 cryptography-46.0.7 pycparser-3.12 soupsieve-4.1.3 typing-extensions-4.16.0"
+      ],
+      "head_branch": "main",
+      "head_sha": "0f2f5d38ca020f7a2b7942abb2860515ce9f08a0"
+    },
+    "sp": {
+      "run_id": 46218138450,
+      "job_id": 141207437956,
+      "lines": [
+        "2026-11-29T03:00:31.1560348Z   python-version: 3.11.18",
+        "2026-11-29T03:00:33.2597483Z Successfully installed beautifulsoup4-4.15.0 cffi-2.1.1 cryptography-46.0.7 pycparser-3.12 soupsieve-4.1.3 typing-extensions-4.16.0"
+      ],
+      "head_branch": "main",
+      "head_sha": "0f2f5d38ca020f7a2b7942abb2860515ce9f08a0"
+    },
+    "auxiliary": {
+      "run_id": 46233921159,
+      "job_id": 141255598367,
+      "lines": [
+        "2026-11-29T06:32:19.3486328Z   python-version: 3.11.18",
+        "2026-11-29T06:32:23.7006449Z Successfully installed beautifulsoup4-4.15.0 cffi-2.1.1 cryptography-46.0.7 pycparser-3.12 soupsieve-4.1.3 typing-extensions-4.16.0"
+      ],
+      "head_branch": "main",
+      "head_sha": "3cd78e1ae2cc43869c78a59186c4f41541c3828f"
+    },
+    "postrace": {
+      "run_id": 46250366576,
+      "job_id": 141306991387,
+      "lines": [
+        "2026-11-29T10:03:02.4134468Z   python-version: 3.11.18",
+        "2026-11-29T10:03:03.8974525Z Successfully installed beautifulsoup4-4.15.0 cffi-2.1.1 cryptography-46.0.7 pycparser-3.12 soupsieve-4.1.3 typing-extensions-4.16.0"
+      ],
+      "head_branch": "main",
+      "head_sha": "4efa4ae16d11c79c6300f100501a1d1e288cea9c"
+    },
+    "handoff": {
+      "run_id": 46260234841,
+      "job_id": 141337992491,
+      "lines": [
+        "2026-11-29T12:03:02.6125609Z   python-version: 3.11.18",
+        "2026-11-29T12:03:03.8841324Z Successfully installed beautifulsoup4-4.15.0 cffi-2.1.1 cryptography-46.0.7 pycparser-3.12 soupsieve-4.1.3 typing-extensions-4.16.0"
+      ],
+      "head_branch": "main",
+      "head_sha": "c0ff23c23fdfa6be6844caa0fbf22893fa08ae40"
+    },
+    "cushion": {
+      "run_id": 46206306590,
+      "job_id": 141169679244,
+      "lines": [
+        "2026-11-29T00:25:30.1994355Z   python-version: 3.11.18",
+        "2026-11-29T00:25:33.1623494Z Successfully installed beautifulsoup4-4.15.0 cffi-2.1.1 cryptography-46.0.7 pycparser-3.12 soupsieve-4.1.3 typing-extensions-4.16.0"
+      ],
+      "head_branch": "main",
+      "head_sha": "050d45af85ace7ea34c071fb9bf16d9bb176a1e1"
+    },
+    "moisture_research": {
+      "run_id": 46231227851,
+      "job_id": 141247246126,
+      "lines": [
+        "2026-11-29T05:55:51.8649804Z   python-version: 3.11.18",
+        "2026-11-29T05:55:57.2258476Z Successfully installed beautifulsoup4-4.15.0 cffi-2.1.1 cryptography-46.0.7 pycparser-3.12 soupsieve-4.1.3 typing-extensions-4.16.0"
+      ],
+      "head_branch": "proof/impl44-moisture-fragment-source",
+      "head_sha": "fd75749dd1dab0331570c36184265294ed65792f"
+    },
+    "final": {
+      "run_id": 46265649204,
+      "job_id": 141354894157,
+      "lines": [
+        "2026-11-29T13:05:54.7179432Z   python-version: 3.11.18",
+        "2026-11-29T13:05:58.0353747Z Successfully installed beautifulsoup4-4.15.0 cffi-2.1.1 cryptography-46.0.7 pycparser-3.12 soupsieve-4.1.3 typing-extensions-4.16.0"
+      ],
+      "head_branch": "main",
+      "head_sha": "18c4992d75b92db8aa59f4cee46f1e1d6a9d7d0c"
+    },
+    "workout": {
+      "run_id": 46234055828,
+      "job_id": 141256013766,
+      "lines": [
+        "2026-11-29T06:34:09.2026888Z   python-version: 3.11.18",
+        "2026-11-29T06:34:11.1984006Z Successfully installed beautifulsoup4-4.15.0 cffi-2.1.1 cryptography-46.0.7 pycparser-3.12 soupsieve-4.1.3 typing-extensions-4.16.0"
+      ],
+      "head_branch": "main",
+      "head_sha": "3cd78e1ae2cc43869c78a59186c4f41541c3828f"
+    },
+    "report": {
+      "run_id": 46394664868,
+      "job_id": 141765500075,
+      "lines": [
+        "2026-11-30T09:52:39.7449540Z   python-version: 3.11.18",
+        "2026-11-30T09:52:43.4599064Z Successfully installed beautifulsoup4-4.15.0 cffi-2.1.1 cryptography-46.0.7 pycparser-3.12 soupsieve-4.1.3 typing-extensions-4.16.0",
+        "2026-11-30T09:52:44.9592222Z Successfully installed pymupdf-1.26.5"
+      ],
+      "head_branch": "main",
+      "head_sha": "460d63102cdcb7c6d549d41aa2e2af2966bc353a"
+    }
+  }
+}
