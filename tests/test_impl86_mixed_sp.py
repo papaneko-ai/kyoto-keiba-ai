@@ -70,3 +70,19 @@ class MixedSP(unittest.TestCase):
             self.assertEqual(len(report["archive_receipts"]),1)
             self.assertEqual(report["archive_receipts"][0]["embedded_sp_market_originals"],1)
             self.assertFalse(report["full_data_acquisition_certified"])
+
+    def test_sp_card_checkpoint_survives_market_parser_interrupt(self):
+        from diagnostics.kyoto_sp_observed_source import capture_verified_sp_seed
+        from hashlib import sha256
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d);raw=b"official test original";stamp="2026-11-29T00:01:00Z"
+            url="https://sp.jra.jp/JRADB/accessD.html?CNAME=sw01dde0108202600010220261129%2FAA"
+            response={"raw":raw,"sha256":sha256(raw).hexdigest(),"bytes":len(raw),"captured_at_utc":stamp}
+            with patch("diagnostics.kyoto_sp_observed_source.http_fetch",return_value=response),patch("diagnostics.kyoto_sp_observed_source._capture_sp_observed_markets",side_effect=KeyboardInterrupt):
+                with self.assertRaises(KeyboardInterrupt):
+                    capture_verified_sp_seed(p,race_day=DAY,race_number=2,source_url=url,opener=Mock(),pacer=Mock(),include_odds=True)
+            saved=json.loads((p/"sp_receipt.json").read_text())
+            self.assertFalse(saved["capture_complete"]);self.assertTrue(saved["racecard_fetched"])
+            self.assertEqual(saved["racecard_sha256"],sha256(raw).hexdigest())
+            self.assertEqual(saved["racecard_captured_at_utc"],stamp)
+            self.assertEqual((p/"official_sp_racecard.html").read_bytes(),raw)

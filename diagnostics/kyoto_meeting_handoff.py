@@ -178,7 +178,7 @@ def gather(day,*,repo,key,api,download,next_day=None,clock=time.monotonic,deadli
                     else:
                         if lane=="pc" and receipt.get("channel") not in ("PC",None):raise ValueError("source_receipt_channel")
                         if lane=="auxiliary" and receipt.get("schema")!="kyoto_impl30_auxiliary_refresh.v1":raise ValueError("source_receipt_channel")
-                        if lane=="pc" and (raw/"sp_discovery_receipt.json").is_file() and any(raw.glob("r*_sp_receipt.json")):
+                        if lane=="pc" and str(run.get("path","")).split("@",1)[0]==".github/workflows/kyoto-meeting-source.yml" and (raw/"sp_discovery_receipt.json").is_file() and any(raw.glob("r*_sp_receipt.json")):
                             embedded_sp_pending[ident]=(raw,info)
                         slot=extract_slot(raw,day,rid)
                         slot_entries[ident]=slot
@@ -222,9 +222,11 @@ def gather(day,*,repo,key,api,download,next_day=None,clock=time.monotonic,deadli
                 if slot.get("races") or slot.get("sp_card_weight_observations") or slot.get("market_original_observations"):
                     embedded_sp_entries[ident]=slot
                     embedded_named[ident]=named_rows(raw,"sp",slot)
-                    if ident in receipt_entries:
-                        receipt_entries[ident]["embedded_sp_replayed_races"]=len(slot.get("races",{}))
-                        receipt_entries[ident]["embedded_sp_market_originals"]=len(slot.get("market_original_observations",[]))
+                    if ident not in receipt_entries:
+                        receipt_entries[ident]={**info,"replayed_races":0,"pc_replay_unestablished":True}
+                        raw_entries[ident]=(raw,info)
+                    receipt_entries[ident]["embedded_sp_replayed_races"]=len(slot.get("races",{}))
+                    receipt_entries[ident]["embedded_sp_market_originals"]=len(slot.get("market_original_observations",[]))
             except Exception as exc:
                 errors.append({"run_id":rid,"lane":lane,"stage":"EMBEDDED_SP_REPLAY","error_class":type(exc).__name__})
         sp_slots=[sp_entries[k] for k in sorted(sp_entries) if k not in conflicts]+[embedded_sp_entries[k] for k in sorted(embedded_sp_entries) if k not in conflicts]

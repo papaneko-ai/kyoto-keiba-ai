@@ -7,13 +7,30 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from hashlib import sha256
 from pathlib import Path
-import json,time
+import json,time,os,tempfile
 from diagnostics.jra_pc_sp_benchmark import observed_sp_race_links_from_saved_navigation
 from diagnostics.jra_one_shot_market_capture import http_fetch, RequestPacer, LIMIT
 from diagnostics.jra_odds_phase import source_odds_phase
 
 class SPSourceError(ValueError):
     pass
+
+def checkpoint_sp_receipt(root,receipt):
+    """Persist the current source identities before the next HTTP or parser.
+    Incomplete is not a complete capture and never authorizes prediction."""
+    root=Path(root);target=root/"sp_receipt.json";temp=None
+    try:
+        if target.is_symlink():raise SPSourceError("unsafe_sp_receipt")
+        with tempfile.NamedTemporaryFile(mode="w",encoding="utf8",dir=root,prefix=".sp_receipt_",delete=False) as f:
+            temp=Path(f.name);json.dump(receipt,f,ensure_ascii=False,sort_keys=True,indent=2)
+            f.write("\n");f.flush();os.fsync(f.fileno())
+        os.replace(temp,target)
+    except (OSError,ValueError,TypeError) as exc:
+        receipt["sp_checkpoint_error_class"]=type(exc).__name__
+    finally:
+        if temp is not None:
+            try:temp.unlink(missing_ok=True)
+            except OSError:pass
 
 def capture_observed_sp(out, *, navigation_original, navigation_url, race_day,
                         navigation_captured_utc, race_number, opener,
@@ -110,6 +127,9 @@ def capture_verified_sp_seed(originals, *, race_day, race_number, source_url,
              "racecard_fetched":False,"market_verified":False,
              "pc_sp_parity_verified":False}
     shared_pacer=pacer or RequestPacer(min_gap_seconds=2.0)
+    receipt["state"]="SP_RAW_CAPTURE_IN_PROGRESS"
+    receipt["capture_complete"]=False
+    checkpoint_sp_receipt(root,receipt)
     try:
         request_start=time.monotonic()
         page=http_fetch(opener,"SP",source_url,
@@ -121,6 +141,7 @@ def capture_verified_sp_seed(originals, *, race_day, race_number, source_url,
                        racecard_sha256=page["sha256"],
                        racecard_bytes=page["bytes"],
                        racecard_captured_at_utc=page["captured_at_utc"])
+        checkpoint_sp_receipt(root,receipt)
         if include_odds:
             _capture_sp_observed_markets(
                 root,opener,page["raw"],source_url,race_day,
@@ -128,9 +149,8 @@ def capture_verified_sp_seed(originals, *, race_day, race_number, source_url,
     except Exception as exc:
         receipt["state"]="SP_HTTP_FAILED"
         receipt["error_class"]=type(exc).__name__
-    (root/"sp_receipt.json").write_text(
-        json.dumps(receipt,ensure_ascii=False,sort_keys=True,indent=2)+"\n",
-        encoding="utf8")
+    receipt["capture_complete"]=receipt.get("racecard_fetched") is True and (not include_odds or receipt.get("sp_market_stage")=="RAW_COLLECTION_COMPLETE")
+    checkpoint_sp_receipt(root,receipt)
     return receipt
 
 
@@ -160,6 +180,7 @@ def _capture_sp_observed_markets(root, opener, racecard, referer,
         receipt["sp_odds_menu_sha256"]=page["sha256"]
         receipt["sp_odds_menu_captured_at_utc"]=page["captured_at_utc"]
         receipt["sp_odds_menu_action"]=token
+        checkpoint_sp_receipt(root,receipt)
         menu=page["raw"]
         links=None
         spec=SimpleNamespace(race_day=day,race_number=number)
@@ -200,6 +221,7 @@ def _capture_sp_observed_markets(root, opener, racecard, referer,
                 receipt[f"sp_odds_navigation_{idx+1}_sha256"]=page["sha256"]
                 receipt[f"sp_odds_navigation_{idx+1}_captured_at_utc"]=page["captured_at_utc"]
                 receipt[f"sp_odds_navigation_{idx+1}_action"]=token
+                checkpoint_sp_receipt(root,receipt)
                 menu=page["raw"]
         if links is None:
             return
@@ -233,6 +255,7 @@ def _capture_sp_observed_markets(root, opener, racecard, referer,
             receipt[f"sp_{market}_sha256"]=page["sha256"]
             receipt[f"sp_{market}_captured_at_utc"]=page["captured_at_utc"]
             receipt[f"sp_{market}_action"]=item["cname"]
+            checkpoint_sp_receipt(root,receipt)
             try:
                 receipt[f"sp_{market}_source_phase"]=source_odds_phase(page["raw"])
             except (ValueError,TypeError,AttributeError):
