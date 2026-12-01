@@ -583,6 +583,13 @@ def _preserve_interrupted_originals(src: Path, day: str) -> None:
             shutil.rmtree(g06)
     for item,target in moves:item.rename(target)
     for child in dirs:child.rmdir()
+    # Keep the original staged checkpoint and generate a reader-compatible
+    # receipt. Replay errors must not discard the remaining raw files.
+    try:
+        from diagnostics.kyoto_g03_all_races import recover_interrupted_checkpoint
+        recover_interrupted_checkpoint(src,day)
+    except (ValueError,KeyError,TypeError,OSError,AttributeError):
+        pass
     if not (src / "receipt.json").exists():
         from hashlib import sha256
         files={}

@@ -93,6 +93,16 @@ def salvage(source,destination,*,day,key,repo,run_id,strict_error):
                 except Exception:
                     (stage/dest).unlink();reject(p,"INVALID_G06_BUNDLE");continue
             saved[dest]={"sha256":_sha(raw),"bytes":len(raw)}
+        # Same recovery for a salvage path containing a rejected member.
+        try:
+            from diagnostics.kyoto_g03_all_races import recover_interrupted_checkpoint
+            recover_interrupted_checkpoint(stage,day)
+            p=stage/"g03_receipt.json"
+            if p.is_file():
+                raw=p.read_bytes()
+                saved[p.name]={"sha256":_sha(raw),"bytes":len(raw)}
+        except (ValueError,KeyError,TypeError,OSError,AttributeError):
+            pass
         if g06_entries:
             if "g06_source_bundle.tar.gz" in saved:
                 for _,p in g06_entries:reject(p,"G06_DUPLICATE_STAGE")

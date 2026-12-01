@@ -251,3 +251,60 @@ def acquire_all(**kwargs):
     while True:
         try:next(stream)
         except StopIteration as done:return done.value
+
+
+def recover_interrupted_checkpoint(root,day):
+    """Rebuild the ordinary reader-compatible receipt from retained originals.
+    The exact staging checkpoint remains separate and unmodified. No new
+    time, URL or roster is inferred; failed races never invalidate peers.
+    """
+    root=Path(root)
+    staged=root/"g03_g03_receipt.json";canonical=root/"g03_receipt.json"
+    meeting=root/"official_meeting.html"
+    if any(not p.is_file() or p.is_symlink() for p in (staged,meeting)):return []
+    saved=staged.read_bytes()
+    if len(saved)>1_500_000:return []
+    report=json.loads(saved)
+    if report.get("schema")!="kyoto_g03_all_races.v1" or report.get("day")!=day:return []
+    if not isinstance(report.get("races"),dict) or set(report["races"])!={str(n) for n in range(1,13)}:return []
+    raw_meeting=meeting.read_bytes()
+    if hashlib.sha256(raw_meeting).hexdigest()!=report.get("meeting_sha256"):return []
+    observed=links(raw_meeting,report.get("meeting_url",""),day)
+    if canonical.exists():
+        if canonical.is_symlink() or not canonical.is_file():return []
+        previous=json.loads(canonical.read_text(encoding="utf8"))
+        if previous.get("complete") is True:return []
+        if any(previous.get(k)!=report.get(k) for k in ("schema","day","meeting_sha256","meeting_url")):return []
+        old=previous.get("races")
+        if not isinstance(old,dict) or not set(old)<=set(report["races"]):return []
+        for n,item in old.items():
+            new=report["races"][n]
+            if item==new or item.get("state")=="NOT_YET_ATTEMPTED":continue
+            if item.get("state")=="ORIGINAL_SAVED_PENDING_PARSE" and new.get("state")=="ROSTER_AND_START_VERIFIED_OFFLINE" and all(item.get(k)==new.get(k) for k in ("original_file","source_url","original_sha256","captured_at_utc")):continue
+            return []
+    recovered=[]
+    for n,item in sorted(report["races"].items(),key=lambda v:int(v[0])):
+        if not isinstance(item,dict) or item.get("state")!="ORIGINAL_SAVED_PENDING_PARSE":continue
+        race=int(n)
+        try:
+            filename=f"official_racecard_{race:02d}.html"
+            if item["original_file"]!=filename or item["source_url"]!=observed.get(race):continue
+            p=root/("g03_"+filename)
+            if p.is_symlink() or not p.is_file() or not 0<p.stat().st_size<=1_500_000:continue
+            raw=p.read_bytes()
+            if len(raw)!=item.get("original_bytes") or hashlib.sha256(raw).hexdigest()!=item["original_sha256"]:continue
+            parsed=parse(raw,day,race,item["source_url"],item["captured_at_utc"])
+            report["races"][n]={"state":"ROSTER_AND_START_VERIFIED_OFFLINE","original_file":filename,
+                "source_url":item["source_url"],"original_sha256":parsed["sha256"],
+                "runner_count":parsed["runner_count"],"start_time_jst":parsed["start_time_jst"],
+                "local_race_key":parsed["local_race_key"],"official_race_id_verified":False,
+                "runners":parsed["runners"],"captured_at_utc":parsed["utc"],
+                "replayed_after_interruption":True}
+            recovered.append(race)
+        except (ValueError,KeyError,TypeError,OSError,AttributeError):continue
+    report["recovered_checkpoint_sha256"]=hashlib.sha256(saved).hexdigest()
+    report["interrupted_checkpoint_replayed_races"]=recovered
+    report["complete"]=False
+    report["prediction_ready"]=False
+    write_checkpoint(canonical,report)
+    return recovered
