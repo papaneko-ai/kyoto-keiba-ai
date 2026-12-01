@@ -102,13 +102,16 @@ class DiscoveryTests(unittest.TestCase):
         c="https://sp.jra.jp/JRADB/accessD.html?CNAME=sw01meet20261122%2FC1"
         race="https://sp.jra.jp/JRADB/accessD.html?CNAME=sw01race1220261122%2FD1"
         home=html('<a href="'+a+'">京都 出馬表</a><a href="'+b+'">京都 開催</a>')
+        from diagnostics.kyoto_weekend_sp_discovery import OFFICIAL_OBSERVED_NOV22_R1
         pages={SEED:home,a:html("<p>未発表</p>"),b:html('<a href="'+c+'">京都 出馬表</a>'),
-               c:html('<a href="'+race+'">京都 12R</a>')}
+               c:html('<a href="'+race+'">京都 12R</a>'),OFFICIAL_OBSERVED_NOV22_R1:html("<p>independently observed R1</p>")}
         stub=Stub(pages)
         found=discover(self.root,day=sunday,opener=stub,pacer=self.pacer)
         self.assertEqual(found["racecard_url"],race)
-        self.assertEqual(stub.calls,[SEED,a,b,c])
-        self.assertEqual(found["network_requests_started"],4)
+        # Generic all-race discovery retains the established exact R1
+        # fallback, rather than treating a synthetic R12 hint as completion.
+        self.assertEqual(stub.calls,[SEED,a,b,c,OFFICIAL_OBSERVED_NOV22_R1])
+        self.assertEqual(found["network_requests_started"],5)
         self.assertTrue((self.root/"official_sp_discovery_4.html").exists())
         # Sunday evidence sealing is verified independently in crypto tests.
 
