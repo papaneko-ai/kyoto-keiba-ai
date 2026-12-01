@@ -5,7 +5,7 @@ from pathlib import Path
 from diagnostics.impl89_actual_prestart_features import REFS,open_source
 from diagnostics.impl90_actual_p3_replay import load_features,canonical,sha,require
 from diagnostics.kyoto_impl30_day_coverage import extract_slot,combine
-from diagnostics.kyoto_meeting_weight_adapter import overlay,cancellation_proofs,apply_cancellations,FIELDS
+from diagnostics.kyoto_meeting_weight_adapter import overlay,FIELDS
 DAY="20261129";REPO="papaneko-ai/kyoto-keiba-ai";NEW="aead605246ef5df22754cb9d2a198a97e8fae0e9";OLD="e3a71dbee061fab57ec489aeaddddf7ea81bd410"
 def denied(*a,**k):raise RuntimeError("source network forbidden")
 def child():
@@ -16,6 +16,7 @@ def child():
     out,report=old_overlay(DAY,cfg["base"],[],{(ref[0],ref[2]):(root,{"artifact_id":ref[1],"archive_sha256":ref[4]})},{int(n):[v] for n,v in cfg["named"].items()},os.environ["ARCHIVE_KEY"])
     Path(sys.argv[3]).write_bytes(canonical({"out":out,"report":report}))
 def main():
+    from diagnostics.kyoto_meeting_weight_adapter import apply_cancellations
     require(os.environ["GITHUB_REPOSITORY"]==REPO,"repo")
     require(subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip()==NEW,"candidate pin")
     old=Path(os.environ["OLD_COLLECTOR"]).resolve()
