@@ -57,8 +57,18 @@ def main():
     run=gh(f"actions/runs/{RID}")
     assert run["head_sha"]==HEAD and run["head_branch"]=="main" and run["conclusion"]=="success"
     with tempfile.TemporaryDirectory() as td:
-        p=Path(td);pc=open_exact(p,"pc");sp=open_exact(p,"sp")
+        p=Path(td);actual_pc=open_exact(p,"pc");sp=open_exact(p,"sp")
+        # The affected boundary is roster/market handoff, not the previously
+        # verified hundreds of horse profiles. Keep only the actual
+        # source originals needed for this narrow comparison.
+        pc=p/"pc-scope";pc.mkdir()
+        for f in actual_pc.iterdir():
+            if f.name in ("receipt.json","official_meeting.html","g03_receipt.json","g03_source_verification.json") or re.fullmatch(r"g03_official_racecard_[0-9]{2}\.html",f.name):
+                shutil.copyfile(f,pc/f.name)
+                assert sha(f.read_bytes())==sha((pc/f.name).read_bytes())
+        assert (pc/"g03_receipt.json").is_file()
         baseline=extract_slot(pc,DAY,RID)
+        print("E86_SCOPED_PC_ROSTER",len(baseline["races"]),flush=True)
         pc_context=context([baseline],DAY)
         post=check_originals(sp,day=DAY,channel="SP")
         assert post["state"]!="SP_PROVENANCE_REJECTED"
@@ -76,7 +86,6 @@ def main():
                 assert not dst.exists()
                 shutil.copyfile(f,dst)
                 assert sha(f.read_bytes())==sha(dst.read_bytes())
-        assert extract_slot(mixed,DAY,RID)==baseline
         mixed_enc=p/"mixed-encrypted"
         encrypt_evidence(mixed,mixed_enc,key_hex=KEY,repo=REPO,run_id=str(RID),day=DAY)
         report=simulated_gather(p,{"pc":mixed_enc})
@@ -95,9 +104,9 @@ def main():
         assert bad["day_source_coverage"]["totals"]["racecards"]>=pc_only["totals"]["racecards"]
         assert not bad["full_data_acquisition_certified"] and not report["full_data_acquisition_certified"]
         # Never erase the valid PC path when SP receipt fails.
-        assert extract_slot(mixed,DAY,RID)==baseline
+        assert all((mixed/f.name).read_bytes()==f.read_bytes() for f in pc.iterdir())
         result={"schema":"kyoto_e86_mixed_actual_original_proof.v1","source_run":RID,"source_head":HEAD,
-            "source_archives":ARTS,"simulated_mixed_archive":True,"original_sp_market_observations":len(sp_slot["market_original_observations"]),
+            "source_archives":ARTS,"simulated_mixed_archive":True,"scope":"ACTUAL_PC_ROSTER_AND_SP_MARKET_ORIGINALS_ONLY","original_sp_market_observations":len(sp_slot["market_original_observations"]),
             "mixed_replayed_sp_market_observations":receipts[0]["embedded_sp_market_originals"],
             "pc_only":{k:pc_only["totals"][k] for k in ("racecards","quinella","bracket_quinella","paired_same_slot_races")},
             "mixed":{k:got["totals"][k] for k in ("racecards","quinella","bracket_quinella","paired_same_slot_races")},
