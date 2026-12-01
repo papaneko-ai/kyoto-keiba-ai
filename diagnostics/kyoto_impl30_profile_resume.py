@@ -59,7 +59,8 @@ def candidates(root,day,run_id,*,include_partial=False):
             cutoff=datetime.fromisoformat(f"{day[:4]}-{day[4:6]}-{day[6:]}T{start}:00").replace(tzinfo=ZoneInfo("Asia/Tokyo")).astimezone(timezone.utc)
             if observed_meeting_day(stamp)!=day or _utc(row["race_cutoff_utc"])!=cutoff or stamp>=cutoff:continue
             found[k]={"day":day,"name":h["name"],"url":url,"raw":raw,"sha256":row["source_sha256"],
-                      "captured_at_utc":row["captured_at_utc"],"run_id":str(run_id)}
+                      "captured_at_utc":row["captured_at_utc"],"run_id":str(run_id),
+                      "prior_capture_parser_verified":row.get("profile_verified") is True}
         except (KeyError,TypeError,ValueError,AttributeError,OSError):
             continue
     return found
@@ -106,13 +107,14 @@ def recover(day,repo,key,run_id,*,deadline,monotonic=time.monotonic,api=None,dow
                     cipher=Path(d)/"cipher";cipher.mkdir();raw=Path(d)/"raw"
                     download(rid,name,cipher)
                     decrypt_evidence(cipher,raw,key_hex=key,repo=repo,run_id=str(rid),day=day)
-                    items=candidates(raw,day,rid)
+                    items=candidates(raw,day,rid,include_partial=True)
                     opened.append({"run_id":str(rid),"lane":lane,"candidates":len(items)})
                     for k,item in items.items():
                         # Preserve newest independently bound raw observation.
                         # The live consumer still revalidates both parsers.
                         old=found.get(k)
-                        if old is None or (_utc(item["captured_at_utc"]),int(item["run_id"]))>(_utc(old["captured_at_utc"]),int(old["run_id"])):
+                        def rank(x):return (x.get("prior_capture_parser_verified") is True,_utc(x["captured_at_utc"]),int(x["run_id"]))
+                        if old is None or rank(item)>rank(old):
                             found[k]=item
             except Exception as exc:errors.append({"run_id":str(rid),"lane":lane,"error_class":type(exc).__name__})
     except Exception as exc:errors.append({"error_class":type(exc).__name__})
