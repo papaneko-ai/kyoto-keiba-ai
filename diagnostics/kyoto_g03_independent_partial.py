@@ -47,7 +47,8 @@ def verify_partial(root,*,expected_day):
         item=entries[str(race)]
         if not isinstance(item,dict):
             excluded.append({"race":race,"reason":"INVALID_RECEIPT"});continue
-        if item.get("state")!="ROSTER_AND_START_VERIFIED_OFFLINE":
+        pending=item.get("state")=="ORIGINAL_SAVED_PENDING_PARSE"
+        if item.get("state")!="ROSTER_AND_START_VERIFIED_OFFLINE" and not pending:
             excluded.append({"race":race,"reason":"NOT_VERIFIED_G03"});continue
         try:
             filename=f"official_racecard_{race:02d}.html"
@@ -63,7 +64,9 @@ def verify_partial(root,*,expected_day):
                 raise PartialProofRejected("source_sha_mismatch")
             utc=item.get("captured_at_utc")
             parsed=parse(raw,day,race,observed[race],utc)
-            if (parsed["runner_count"]!=item.get("runner_count")
+            if pending and item.get("original_bytes")!=len(raw):
+                raise PartialProofRejected("pending_original_size_mismatch")
+            if not pending and (parsed["runner_count"]!=item.get("runner_count")
                 or parsed["runners"]!=item.get("runners")
                 or parsed["start_time_jst"]!=item.get("start_time_jst")
                 or parsed["local_race_key"]!=item.get("local_race_key")):

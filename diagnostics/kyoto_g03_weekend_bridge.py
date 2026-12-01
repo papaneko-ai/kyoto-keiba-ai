@@ -7,7 +7,7 @@ from datetime import datetime,timezone
 from hashlib import sha256
 from pathlib import Path
 import json
-from diagnostics.kyoto_g03_all_races import iter_acquire_all, CoverageRejected
+from diagnostics.kyoto_g03_all_races import iter_acquire_all, CoverageRejected,write_checkpoint
 from diagnostics.kyoto_nov15_two_original_observer import _read
 from diagnostics.jra_one_shot_market_capture import RequestPacer
 
@@ -55,7 +55,8 @@ def iter_after_observer(*,original_root,day,opener,pacer=None,market_seed_cache=
     try:
         stream=iter_acquire_all(day=day,root=staging,meeting_raw=meeting.read_bytes(),
             meeting_url=observer["observed_meeting_url"],fetch=fetch,
-            captured_at_utc=lambda:last_utc,allowed=True)
+            captured_at_utc=lambda:last_utc,allowed=True,
+            checkpoint_sink=lambda report:write_checkpoint(root/"g03_receipt.json",report))
         while True:
             try:race=next(stream)
             except StopIteration as done:
@@ -76,7 +77,7 @@ def iter_after_observer(*,original_root,day,opener,pacer=None,market_seed_cache=
     result["race12_original_reused"]=reused and observer.get("racecard_number")==12
     result["observer_racecard_original_reused"]=reused
     result["prediction_ready"]=False
-    (root/"g03_receipt.json").write_text(json.dumps(result,ensure_ascii=False,sort_keys=True,indent=2)+"\n",encoding="utf8")
+    write_checkpoint(root/"g03_receipt.json",result)
     return result
 
 

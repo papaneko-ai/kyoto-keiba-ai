@@ -43,7 +43,7 @@ def records_from_g03(original_root,*,day,skip_invalid_races=False,rejections=Non
     output={}
     for race in range(1,13):
         item=sources.get(str(race))
-        if not isinstance(item,dict) or item.get("state")!="ROSTER_AND_START_VERIFIED_OFFLINE":
+        if not isinstance(item,dict) or item.get("state") not in ("ROSTER_AND_START_VERIFIED_OFFLINE","ORIGINAL_SAVED_PENDING_PARSE"):
             output[race]=None
             continue
         try:
@@ -57,6 +57,18 @@ def records_from_g03(original_root,*,day,skip_invalid_races=False,rejections=Non
             raw=found[0].read_bytes()
             if not raw or sha256(raw).hexdigest()!=item.get("original_sha256"):
                 raise SourceChainError("g03_original_sha_mismatch")
+            if item.get("state")=="ORIGINAL_SAVED_PENDING_PARSE":
+                # Independently reopen the meeting and its exact observed URL.
+                # A pending parser result is not a trusted roster assertion.
+                from diagnostics.kyoto_g03_all_races import links,parse
+                mp=root/"official_meeting.html"
+                if mp.is_symlink() or not mp.is_file():raise SourceChainError("pending_meeting_missing")
+                mr=mp.read_bytes()
+                if sha256(mr).hexdigest()!=proof.get("meeting_sha256") or links(mr,proof.get("meeting_url",""),day).get(race)!=item.get("source_url"):
+                    raise SourceChainError("pending_meeting_link_mismatch")
+                if len(raw)!=item.get("original_bytes"):raise SourceChainError("pending_original_size_mismatch")
+                parsed=parse(raw,day,race,item["source_url"],item["captured_at_utc"])
+                item={**item,"start_time_jst":parsed["start_time_jst"],"runners":parsed["runners"]}
             stamp=datetime.fromisoformat(str(item.get("captured_at_utc","")).replace("Z","+00:00"))
             if stamp.tzinfo is None or stamp.utcoffset()!=timezone.utc.utcoffset(None):
                 raise SourceChainError("g03_original_utc_missing")

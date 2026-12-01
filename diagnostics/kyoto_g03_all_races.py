@@ -1,7 +1,7 @@
 """G03 official saved-original Kyoto 1-12R roster audit. Never guesses links."""
 from __future__ import annotations
 from diagnostics.kyoto_acquisition_context import valid_meeting_day,official_hosts
-import hashlib, json, re
+import hashlib, json, re, os, tempfile, copy
 from datetime import datetime
 from pathlib import Path
 from bs4 import BeautifulSoup
@@ -162,7 +162,22 @@ def audit(day, meeting_original, meeting_url, fetch, utc, output):
 
 
 # Stable production adapter used by the pinned development capture workflow.
-def iter_acquire_all(*,day,root,meeting_raw,meeting_url,fetch,captured_at_utc,allowed=False,race_order=None):
+def write_checkpoint(target,report):
+    """Publish a complete receipt atomically; never replace a source original."""
+    target=Path(target)
+    if target.is_symlink():raise CoverageRejected("unsafe_checkpoint_target")
+    tmp=None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w",encoding="utf8",dir=target.parent,
+                prefix=".g03_receipt_",delete=False) as f:
+            tmp=Path(f.name)
+            json.dump(report,f,sort_keys=True,ensure_ascii=False,indent=2)
+            f.write("\n");f.flush();os.fsync(f.fileno())
+        os.replace(tmp,target)
+    finally:
+        if tmp is not None:tmp.unlink(missing_ok=True)
+
+def iter_acquire_all(*,day,root,meeting_raw,meeting_url,fetch,captured_at_utc,allowed=False,race_order=None,checkpoint_sink=None):
     if allowed is not True: raise CoverageRejected("explicit_capture_authorization_required")
     root=Path(root)
     if root.exists() or root.is_symlink() or not root.parent.is_dir():
@@ -181,10 +196,18 @@ def iter_acquire_all(*,day,root,meeting_raw,meeting_url,fetch,captured_at_utc,al
         order_error="OPTIONAL_ORDER_REJECTED_DEFAULT_USED"
     report={"schema":"kyoto_g03_all_races.v1","day":day,"meeting_url":meeting_url,
             "meeting_sha256":hashlib.sha256(meeting_raw).hexdigest(),
-            "observed_races":sorted(found),"link_rejections":link_rejections,"optional_order_error":order_error,"races":{},"complete":False,"prediction_ready":False}
+            "observed_races":sorted(found),"link_rejections":link_rejections,"optional_order_error":order_error,
+            "races":{str(n):{"state":"NOT_YET_ATTEMPTED"} for n in range(1,13)},
+            "complete":False,"prediction_ready":False}
     def checkpoint():
-        # A partial receipt is not a full twelve-race certification.
-        (root/"g03_receipt.json").write_text(json.dumps(report,sort_keys=True,ensure_ascii=False,indent=2)+"\n",encoding="utf8")
+        # Fixed inventory stays available to existing per-race readers.
+        # Mirror failures are local; the staging receipt remains recoverable.
+        try:
+            write_checkpoint(root/"g03_receipt.json",report)
+            if checkpoint_sink is not None:checkpoint_sink(copy.deepcopy(report))
+        except (OSError,ValueError,TypeError) as exc:
+            report["checkpoint_error_class"]=type(exc).__name__
+    checkpoint()
     for race in order:
         if race not in found:
             report["races"][str(race)]={"state":"OFFICIAL_LINK_NOT_OBSERVED","reason":link_rejections.get(str(race))}
@@ -199,6 +222,9 @@ def iter_acquire_all(*,day,root,meeting_raw,meeting_url,fetch,captured_at_utc,al
             (root/filename).write_bytes(raw)
             saved={"original_file":filename,"source_url":found[race],"original_sha256":hashlib.sha256(raw).hexdigest(),"original_bytes":len(raw)}
             saved["captured_at_utc"]=captured_at_utc()
+            # Persist identity and original timestamp *before* parser work.
+            report["races"][str(race)]={"state":"ORIGINAL_SAVED_PENDING_PARSE",**saved}
+            checkpoint()
             details=parse(raw,day,race,found[race],saved["captured_at_utc"])
             report["races"][str(race)]={"state":"ROSTER_AND_START_VERIFIED_OFFLINE",
                     "original_file":filename,"source_url":found[race],"original_sha256":details["sha256"],
@@ -213,7 +239,10 @@ def iter_acquire_all(*,day,root,meeting_raw,meeting_url,fetch,captured_at_utc,al
     report["missing_races"]=[r for r in range(1,13)
                             if report["races"][str(r)]["state"]!="ROSTER_AND_START_VERIFIED_OFFLINE"]
     report["complete"]=not report["missing_races"]
-    (root/"g03_receipt.json").write_text(json.dumps(report,sort_keys=True,ensure_ascii=False,indent=2)+"\n",encoding="utf8")
+    write_checkpoint(root/"g03_receipt.json",report)
+    if checkpoint_sink is not None:
+        try:checkpoint_sink(copy.deepcopy(report))
+        except (OSError,ValueError,TypeError):pass
     return report
 
 
