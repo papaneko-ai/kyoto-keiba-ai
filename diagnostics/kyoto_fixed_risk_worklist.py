@@ -63,6 +63,9 @@ def resolution_state(risk_id,proof):
     if risk_id in ("GAP-02","GAP-17"):
         from diagnostics.impl88_fixed_progress import resolution
         return resolution(risk_id,proof)
+    if risk_id=="GAP-23":
+        from diagnostics.impl89_fixed_progress import profile_resolution
+        return profile_resolution(proof)
     return False
 
 def worklist(report,raw,expected_blob=REGISTER_BLOB,*,resolutions=None,stages=None,production=False):
