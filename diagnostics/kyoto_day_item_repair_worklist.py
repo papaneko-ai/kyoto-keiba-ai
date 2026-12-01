@@ -150,9 +150,22 @@ def build(report):
         if f in POST and state=="DAY_UNION_CELL_UNESTABLISHED":
             entry.update(recovery_route(report.get("postrace_observation_ledger"),race,f,day))
             if f=="official_payout" and entry.get("unestablished_families")==["bracket_quinella_payout"]:
-                entry.update(next_action="ACQUIRE_OFFICIAL_SALE_REPORT_AND_RECONCILE_EXISTING_PAYOUT",
-                             recovery_workflow=SALE_REPORT,recovery_phase="sale-report",
-                             non_sale_certified=False,repeat_observed_quinella_required=False)
+                exemptions=[x for x in report.get("coverage",{}).get("races",[]) if x.get("race")==race]
+                non_sale=(len(exemptions)==1 and any(
+                    x.get("family")=="bracket_quinella" and x.get("reason")=="OFFICIAL_NONSALE_EXPLICIT_BOTH_SECTIONS"
+                    and isinstance(x.get("evidence"),list) and bool(x["evidence"])
+                    and all(isinstance(q,dict) and q.get("state")=="NOT_OFFERED_EXPLICIT_BOTH_SECTIONS"
+                        and is_sha(q.get("archive_sha256")) and is_sha(q.get("pdf_sha256"))
+                        and type(q.get("run_id")) is int and q["run_id"]>0
+                        and type(q.get("artifact_id")) is int and q["artifact_id"]>0 for q in x["evidence"])
+                    for x in exemptions[0].get("market_not_applicable",[])))
+                if non_sale:
+                    entry.update(next_action="RECONCILE_EXISTING_QUINELLA_FINALITY_WITH_OFFICIAL_NONSALE",
+                                 non_sale_certified=True,repeat_observed_quinella_required=False)
+                else:
+                    entry.update(next_action="ACQUIRE_OFFICIAL_SALE_REPORT_AND_RECONCILE_EXISTING_PAYOUT",
+                                 recovery_workflow=SALE_REPORT,recovery_phase="sale-report",
+                                 non_sale_certified=False,repeat_observed_quinella_required=False)
         if f in MOISTURE and state=="DAY_UNION_CELL_UNESTABLISHED":
             entry.update(moisture_recovery(report,race,f))
         if state=="NOT_YET_DUE":pending.append(entry)

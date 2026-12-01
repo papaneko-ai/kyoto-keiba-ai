@@ -1,0 +1,33 @@
+{
+  "schema": "kyoto_fixed_emergency_progress.v1",
+  "day": "20261129",
+  "baseline_checkpoint": 83,
+  "fixed": {
+    "stages": 6,
+    "items": 89,
+    "risks": 25
+  },
+  "groups": {
+    "prestart_moisture": 48,
+    "finality_correction": 23,
+    "early_market": 17,
+    "official_non_sale": 1
+  },
+  "closed": [
+    {
+      "id": "R9_BRACKET_QUINELLA_OFFICIAL_NONSALE_EVIDENCE",
+      "group": "official_non_sale",
+      "race": 9,
+      "proof_run": 46543568761,
+      "proof_artifact": 15438420419,
+      "proof_archive_sha256": "062321895185b10a8f18c4aac6fb9a0dfbeea261526e268e2936f7249cf3fd0d",
+      "source_run": 46394664868,
+      "source_artifact": 15364724168,
+      "source_pdf_sha256": "63ae27e87bab696dd9ea7e57c0f369c0dd6eda1e0efa8ea7c9c6312ce6b3bc7e",
+      "baseline_run": 46363697046,
+      "baseline_artifact": 15351990389
+    }
+  ],
+  "prestart_odds_credit": false,
+  "full_acquisition_certified": false
+}
