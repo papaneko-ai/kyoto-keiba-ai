@@ -217,7 +217,7 @@ class DiscoveryTests(unittest.TestCase):
 
     def test_wrong_day_rejected_without_requests(self):
         with self.assertRaisesRegex(SPDiscoveryError,"discovery_day_invalid"):
-            discover(self.root,day="20261115",opener=Stub({}),pacer=self.pacer)
+            discover(self.root,day="20260230",opener=Stub({}),pacer=self.pacer)
         self.assertFalse(self.root.exists())
 
     def test_unobserved_race_date_cannot_be_promoted(self):

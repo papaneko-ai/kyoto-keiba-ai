@@ -236,7 +236,7 @@ def discover(root, *, day, opener=None, pacer=None):
         # An ambiguous candidate is not automatically visited.
         nav=[u for u,l,t in anchors if (day in t and ("京都" in l or "出馬表" in l or "開催" in l))]
         observed_race_urls={u for urls in race_candidates.values() for u in urls}
-        order=sorted(set(nav),key=lambda u:(u in observed_race_urls,u))
+        order=sorted({u for u in nav if not any(u==target and re.search(r"race(?:0?[1-9]|1[0-2])"+re.escape(day)+r"(?=/)",token,re.I) for target,_,token in anchors)},key=lambda u:(u in observed_race_urls,u))
         for target in order:
             if target not in visited and target not in queue and len(queue)<5:
                 queue.append(target)
