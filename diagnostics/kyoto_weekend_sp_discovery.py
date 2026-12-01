@@ -70,7 +70,7 @@ def observed_kyoto_race_candidates(raw, parent, day):
     """Inventory *observed* Kyoto 1-12R SP anchors; no URL construction.
 
     These are navigation hints, not fetched/verified racecards, odds or
-    PC/SP parity. Exact date/race must appear in both token and visible label.
+    PC/SP parity. Exact official token binds day/venue/race; contradictory labels reject it.
     """
     candidates={str(i):[] for i in range(1,13)}
     for url,label,token in official_sp_anchors(raw,parent,day):
@@ -86,13 +86,17 @@ def observed_kyoto_race_candidates(raw, parent, day):
         legacy=re.search(r"race(0?[1-9]|1[0-2])"+re.escape(day)+r"(?=/)",token,re.I)
         if match:
             race=int(match.group(2))
+            # The official token binds venue, meeting day and race. An
+            # empty/graphic label is not missing identity. But explicit
+            # conflicting visible race or venue claims invalidate the link.
+            labelled={int(n) for n in re.findall(r"(?<![0-9])(0?[1-9]|1[0-2])\s*(?:R|レース)(?![0-9])",label,re.I)}
+            venues={v for v in ("札幌","函館","福島","新潟","東京","中山","中京","阪神","小倉","京都") if v in label}
+            if (labelled and labelled!={race}) or (venues and venues!={"京都"}):continue
         elif legacy:
-            # Preserve the historical synthetic fixture without using it
-            # to construct or seed any live URL.
+            # Legacy synthetic format has no independently bound venue.
             race=int(legacy.group(1))
+            if "京都" not in label or not re.search(rf"(?<![0-9])0?{race}\s*(R|レース)(?![0-9])",label,re.I):continue
         else:
-            continue
-        if not re.search(rf"(?<![0-9])0?{race}\s*(R|レース)(?![0-9])",label,re.I):
             continue
         if url not in candidates[str(race)]:
             candidates[str(race)].append(url)
