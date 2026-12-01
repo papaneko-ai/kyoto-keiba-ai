@@ -51,7 +51,7 @@ def main():
             from bs4 import BeautifulSoup
             raw=(pc/"g03_official_racecard_12.html").read_bytes()
             soup=BeautifulSoup(raw.decode("cp932",errors="replace"),"html.parser")
-            print("E87_HEADER_LAYOUT",[(x.name,x.get("class",[]),x.get_text(" ",strip=True)[:160]) for x in soup.select("caption .race_header")],flush=True)
+            print("E87_HEADER_LAYOUT",[(x.name,x.get("class",[]),x.get_text(" ",strip=True)[:160],[i.get("alt") for i in x.find_parent("caption").select("img[alt]")]) for x in soup.select("caption .race_header")],flush=True)
             header_start(raw,DAY,12)
             raise AssertionError("authenticated_header_unavailable")
         assert p["12"]["source_sha256"]==doc["races"]["12"]["original_sha256"]

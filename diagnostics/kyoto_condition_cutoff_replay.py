@@ -36,9 +36,19 @@ def header_start(raw,day,race):
     if headers:
         scope=headers[0].get_text(" ",strip=True)
         dates=re.findall(r"(20\d{2})年\s*(\d{1,2})月\s*(\d{1,2})日",scope)
-        numbers={int(n) for n in re.findall(r"(?<!\d)(0?[1-9]|1[0-2])\s*(?:レース|R)(?!\d)",scope,re.I)}
-        if {tuple(map(int,x)) for x in dates}!={(y,m,d)} or "京都" not in scope or numbers!={race}:
+        cap=headers[0].find_parent("caption")
+        identity=cap.get_text(" ",strip=True)+" "+" ".join(img.get("alt","") for img in cap.select("img[alt]"))
+        numbers={int(n) for n in re.findall(r"(?<!\d)(0?[1-9]|1[0-2])\s*(?:レース|R)(?!\d)",identity,re.I)}
+        if {tuple(map(int,x)) for x in dates}!={(y,m,d)} or "京都" not in scope or (numbers and numbers!={race}):
             raise ValueError("caption_meeting_race_identity")
+        if not numbers:
+            # Race number can be graphical or outside the date/time header.
+            # A same-race/date action from the current card provides a second
+            # original-bound identity, not a generated URL or guessed number.
+            from diagnostics.jra_one_shot_market_capture import exact_odds_action
+            token=exact_odds_action(raw,"PC",race_day=day,race_number=race)
+            if not re.fullmatch(r"pw151ouS[0-9]+"+f"{race:02d}{day}"+r"Z/[A-Za-z0-9]+",token):
+                raise ValueError("caption_race_number_unproved")
         before=scope
     else:
         identities=re.findall(date+r".{0,90}?京都.{0,80}?(?<!\d)(0?[1-9]|1[0-2])\s*(?:レース|R)(?!\d)",before,re.I)
