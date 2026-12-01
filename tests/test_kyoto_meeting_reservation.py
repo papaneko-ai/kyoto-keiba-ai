@@ -293,3 +293,22 @@ class UnattemptedSourceRecovery(unittest.TestCase):
         self.assertEqual(rows[0]["state"],"EXACT_SLOT_ALREADY_ACTIVE")
         self.assertFalse(rows[0]["dispatch_attempted"])
         self.assertEqual(rows[0]["active_run_ids"],[9])
+
+class LegacyReportCompletion(unittest.TestCase):
+    def test_observed_scheduled_report_opens_read_only_handoff(self):
+        row={"id":46394664868,"head_repository":{"full_name":REPO},"head_branch":"main",
+             "path":".github/workflows/"+r.SALE_REPORT,"event":"schedule","status":"completed",
+             "conclusion":"success","display_title":"kyoto-market-sale-report:legacy-scheduled",
+             "created_at":"2026-11-30T09:52:35Z"}
+        req=r.trusted_source_handoff({"workflow_run":row},REPO)
+        self.assertEqual(req,r.reservation("20261129","handoff","sale-report-46394664868"))
+        calls=[]
+        result=r.route_opportunities(req,repo=REPO,calendar=lambda _:self.fail("no calendar"),
+            list_runs=lambda _:[],dispatch=lambda f,i:calls.append((f,i)),from_source_completion=True)
+        self.assertEqual(calls,[(r.HANDOFF,{"race_day":"20261129","slot_id":"sale-report-46394664868"})])
+        self.assertFalse(result[0]["acquisition_proved"])
+        for change in ({"created_at":"2026-12-01T00:00:00Z"},{"created_at":"bad"},
+                       {"display_title":"kyoto-market-sale-report:20261129"},
+                       {"path":".github/workflows/"+r.SOURCE},
+                       {"event":"pull_request"},{"head_branch":"candidate"}):
+            self.assertIsNone(r.trusted_source_handoff({"workflow_run":{**row,**change}},REPO))
