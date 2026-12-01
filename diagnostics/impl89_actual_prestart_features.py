@@ -122,7 +122,10 @@ def read_slot(root,ref,day):
                 value=h.get(k)
                 if value is not None and (k!="current_jockey" or h.get("current_jockey_source_verified") is True):
                     fields[k]=observed(value,src)
-            for k,v in date_values(h.get("past_race_dates",[]),day).items():fields[k]=observed(v,src)
+            try:
+                for k,v in date_values(h.get("past_race_dates",[]),day).items():fields[k]=observed(v,src)
+            except (ValueError,TypeError,KeyError,AttributeError) as exc:
+                errors.append({"race":n,"horse":number,"stage":"PRIOR_DATE_FIELD","error_class":type(exc).__name__})
             profile=profiles.get((n,number))
             if profile is None:continue
             try:

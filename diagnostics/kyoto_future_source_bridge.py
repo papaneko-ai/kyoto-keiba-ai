@@ -160,7 +160,8 @@ def run_source(rid,key):
                     raw,checksum=read_archive(day,rid,lane,a["id"],folder,key)
                     ref=(rid,a["id"],lane,run["head_sha"],checksum)
                     receipts.append({"lane":lane,"authenticated_originals":True})
-                    if lane in ("pc","auxiliary"):slots.append(pc_slot(raw,ref,day))
+                    if lane in ("pc","auxiliary"):
+                        slot=pc_slot(raw,ref,day);slots.append(slot);local.extend(slot["errors"])
                     elif lane=="sp":roots.append((raw,ref))
                 except (KeyError,ValueError,TypeError,AttributeError,OSError,AssertionError,subprocess.SubprocessError) as e:
                     local.append([lane,type(e).__name__])
