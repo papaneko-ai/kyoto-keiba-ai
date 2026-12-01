@@ -63,7 +63,7 @@ def cancellation_proofs(day,source,archive_records):
     """Reopen the exact selected PC/aux card, not a producer cancellation flag."""
     from diagnostics.kyoto_g03_independent_partial import verify_partial
     from diagnostics.kyoto_g03_all_races import parse
-    result={};errors=[]
+    result={};errors=[];verified_cache={}
     for n,base in source["races"].items():
         if base.get("state")!="ROSTER_VERIFIED":continue
         c=base.get("racecard",{})
@@ -76,8 +76,10 @@ def cancellation_proofs(day,source,archive_records):
         try:
             aid=info["artifact_id"];archive=info["archive_sha256"]
             if type(aid) is not int or aid<=0 or not sha(archive):raise ValueError("archive identity")
-            if int(n) not in verify_partial(root,expected_day=day)["verified_race_numbers"]:raise ValueError("race proof")
+            if root not in verified_cache:verified_cache[root]=verify_partial(root,expected_day=day)["verified_race_numbers"]
+            if int(n) not in verified_cache[root]:raise ValueError("race proof")
             item=json.loads((root/"g03_receipt.json").read_text(encoding="utf8"))["races"][n]
+            if item.get("state")=="ROSTER_AND_START_VERIFIED_OFFLINE" and not any(h.get("cancelled") is True for h in item["runners"]):continue
             path=root/f"g03_official_racecard_{int(n):02d}.html";original=path.read_bytes()
             raw_sha=sha256(original).hexdigest();cap=utc(item["captured_at_utc"]);start=utc(base["start_utc"])
             if raw_sha!=c["sha256"] or raw_sha!=item["original_sha256"] or cap!=utc(c["utc"]) or cap>=start or (cap+timedelta(hours=9)).strftime("%Y%m%d")!=day:
@@ -109,6 +111,7 @@ def apply_cancellations(day,source,proofs):
             if (base["state"]!="ROSTER_VERIFIED" or c["state"]!="SOURCE_VERIFIED" or p["day"]!=day or str(p["race"])!=n
                 or any(str(p[k])!=str(c[k]) for k in ("run_id","sha256")) or utc(p["utc"])!=utc(c["utc"])
                 or utc(p["start_utc"])!=utc(base["start_utc"]) or utc(p["utc"])>=utc(p["start_utc"])
+                or (utc(p["utc"])+timedelta(hours=9)).strftime("%Y%m%d")!=day
                 or any(p[k]!=base[k] for k in ("named_roster_digest","roster_digest")) or not sha(p["archive_sha256"])
                 or type(p["artifact_id"]) is not int or p["artifact_id"]<=0):continue
             nums=p["cancelled_horses"]
