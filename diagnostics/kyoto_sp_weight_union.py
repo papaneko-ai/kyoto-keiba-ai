@@ -16,7 +16,7 @@ def stamp(v):
     if t.utcoffset()!=timedelta(0):raise ValueError("utc")
     return t
 def valid(v,day,cutoff):
-    try:return sha(v["sha256"]) and sha(v["value_digest"]) and stamp(v["utc"]).strftime("%Y%m%d")==day and stamp(v["utc"])<cutoff
+    try:return sha(v["sha256"]) and sha(v["value_digest"]) and (stamp(v["utc"])+timedelta(hours=9)).strftime("%Y%m%d")==day and stamp(v["utc"])<cutoff
     except (KeyError,TypeError,ValueError,AttributeError):return False
 def apply_sp_weights(checked,source,slots,allowed,day):
     out=copy.deepcopy(checked);allowed=set(map(str,allowed))
@@ -27,7 +27,7 @@ def apply_sp_weights(checked,source,slots,allowed,day):
         if base.get("state")!="ROSTER_VERIFIED":continue
         try:
             cutoff=stamp(base["start_utc"]);numbers=sorted(int(n) for n in base["horses"])
-            if cutoff.strftime("%Y%m%d")!=day or not sha(base["named_roster_digest"]) or numbers!=list(range(1,len(numbers)+1)) or not 2<=len(numbers)<=18:continue
+            if (cutoff+timedelta(hours=9)).strftime("%Y%m%d")!=day or not sha(base["named_roster_digest"]) or numbers!=list(range(1,len(numbers)+1)) or not 2<=len(numbers)<=18:continue
         except (KeyError,TypeError,ValueError,AttributeError):continue
         candidates={}
         for slot in slots:
@@ -38,7 +38,7 @@ def apply_sp_weights(checked,source,slots,allowed,day):
             try:
                 if p["named_roster_digest"]!=base["named_roster_digest"] or p["numbers"]!=numbers or stamp(p["start_utc"])!=cutoff:continue
                 cardtime=stamp(p["card_utc"])
-                if not sha(p["card_sha256"]) or cardtime.strftime("%Y%m%d")!=day or cardtime>=cutoff:continue
+                if not sha(p["card_sha256"]) or (cardtime+timedelta(hours=9)).strftime("%Y%m%d")!=day or cardtime>=cutoff:continue
                 if p["roster_digest"]!=base["roster_digest"]:
                     independent=slot.get("races",{}).get(k,{})
                     card=independent.get("racecard",{})
