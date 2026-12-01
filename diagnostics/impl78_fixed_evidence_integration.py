@@ -101,7 +101,12 @@ def reconcile_payouts(baseline,raw,meta):
     for page,side,lines in panels(pdf_xml(raw)):
         panel=inspect_panel(lines,DAY,meta["meeting"],meta["meeting_day"])
         if panel is None:continue
-        n,_=panel
+        n,market_anchor=panel
+        if n in (1,9):
+            # Show only the layout of labeled market rows; no original values.
+            print("PAYOUT_LAYOUT "+json.dumps({"race":n,"payout_bbox":market_anchor.get("payout_bbox"),
+                "rows":[{"bbox":v["bbox"],"shape":re.sub(r"[0-9]","0",v["text"])}
+                        for v in lines if ("馬連" in v["text"] or "枠連" in v["text"])][:12]},ensure_ascii=False))
         if n in rows:dupes.add(n)
         fields={}
         for label,f in (("馬連","quinella_payout"),("枠連","bracket_quinella_payout")):
