@@ -67,12 +67,25 @@ def integrate(baseline,proof):
     assert all(any(x["race"]==9 and x["family"]==f for x in work["market_not_applicable_rows"]) for f in FIELDS)
     assert not any(x["race"]==9 and x["family"] in FIELDS for x in work["repair_rows"])
     return result,work,applied
-def parse_market_segment(rows,label):
+def parse_market_segment(rows,label,anchor):
     # A complete labeled segment only. No substring match of expected money,
     # no guesses for clipped columns, refunds or multi-line formatting.
     labels=r"(?:単勝|複勝|枠連|馬連|ワイド|馬単|3連複|3連単|三連複|三連単)"
     hits=[]
-    for row in rows:
+    # The same labels recur in the later ticket-count table. Bind bracket
+    # payout to the exact verified payout row; for quinella use the first
+    # following labeled payout row, not the separate ticket-count section.
+    if not isinstance(anchor,list) or len(anchor)!=4:return None,"PAYOUT_ANCHOR_UNAVAILABLE"
+    anchored=[i for i,row in enumerate(rows) if row["bbox"]==anchor]
+    if len(anchored)!=1:return None,"PAYOUT_ANCHOR_AMBIGUOUS"
+    i=anchored[0]
+    candidates=[rows[i]] if label=="枠連" else []
+    if label=="馬連":
+        for row in rows[i+1:]:
+            if "票数" in row["text"] or "売得金" in row["text"]:break
+            if row["text"].startswith("馬連") and "馬単" in row["text"]:
+                candidates.append(row)
+    for row in candidates:
         s=row["text"]
         if "枠連:" in s or "馬連:" in s:continue
         for m in re.finditer(label,s):
@@ -92,7 +105,13 @@ def parse_market_segment(rows,label):
         k=f"{a}-{b}";v=int(m[5].replace(",",""))
         if k in values or v<=0:return None,"PAIR_OR_AMOUNT"
         values[k]=v;pos=m.end()
-    if not values or pos!=len(part):return None,"UNPARSED_SEGMENT"
+    if not values or pos!=len(part):
+        # The native extractor can omit circled horse-number glyphs.
+        # Keep the complete visible amount-only segment separate from pair
+        # confirmation. Never reconstruct a pair from price or prior data.
+        if label=="馬連" and re.fullmatch(r"(?:[0-9][0-9,]*円)+",part):
+            return {"state":"PUBLISHED_AMOUNT_ONLY","amounts":sorted(int(v.replace(",","")) for v in re.findall(r"([0-9][0-9,]*)円",part)),"row_sha256":digest(row["text"].encode())},None
+        return None,"UNPARSED_SEGMENT"
     return {"state":"PUBLISHED_PAYOUT","payout_per_100":values,"row_sha256":digest(row["text"].encode())},None
 def reconcile_payouts(baseline,raw,meta):
     assert digest(raw)==PDF
@@ -102,15 +121,10 @@ def reconcile_payouts(baseline,raw,meta):
         panel=inspect_panel(lines,DAY,meta["meeting"],meta["meeting_day"])
         if panel is None:continue
         n,market_anchor=panel
-        if n in (1,9):
-            # Show only the layout of labeled market rows; no original values.
-            print("PAYOUT_LAYOUT "+json.dumps({"race":n,"payout_bbox":market_anchor.get("payout_bbox"),
-                "rows":[{"bbox":v["bbox"],"shape":re.sub(r"[0-9]","0",v["text"])}
-                        for v in lines if ("馬連" in v["text"] or "枠連" in v["text"])][:12]},ensure_ascii=False))
         if n in rows:dupes.add(n)
         fields={}
         for label,f in (("馬連","quinella_payout"),("枠連","bracket_quinella_payout")):
-            parsed,error=parse_market_segment(lines,label)
+            parsed,error=parse_market_segment(lines,label,market_anchor.get("payout_bbox"))
             out={"page":page,"panel":side,"state":"PDF_SEGMENT_UNRESOLVED","reason":error}
             if parsed is not None:
                 out.update(parsed)
@@ -119,12 +133,17 @@ def reconcile_payouts(baseline,raw,meta):
                 if parsed["state"]=="PUBLISHED_PAYOUT":
                     matched=[v for v in values if v.get("payout_per_100")==parsed["payout_per_100"] and not v.get("refunded_pairs")]
                     out["state"]="NEXT_DAY_OFFICIAL_PAYOUT_MATCH" if matched and len(matched)==len(values) else "PUBLISHED_PAYOUT_UNRECONCILED"
+                elif parsed["state"]=="PUBLISHED_AMOUNT_ONLY":
+                    matches=[v for v in values if isinstance(v.get("payout_per_100"),dict)
+                             and sorted(v["payout_per_100"].values())==parsed["amounts"] and not v.get("refunded_pairs")]
+                    out["state"]="NEXT_DAY_OFFICIAL_AMOUNT_MATCH_PAIR_UNVERIFIED" if matches and len(matches)==len(values) else "PUBLISHED_AMOUNT_UNRECONCILED"
                 elif n==9 and f=="bracket_quinella_payout" and not any(v.get("payout_per_100") for v in values):
                     out["state"]="NEXT_DAY_OFFICIAL_NONSALE_MATCH"
             fields[f]=out
         rows[n]=fields
     for n in dupes:rows.pop(n,None)
     return {"day":DAY,"source_pdf_sha256":PDF,"races":rows,"payout_matches":sum(v["state"]=="NEXT_DAY_OFFICIAL_PAYOUT_MATCH" for r in rows.values() for v in r.values()),
+            "amount_only_matches":sum(v["state"]=="NEXT_DAY_OFFICIAL_AMOUNT_MATCH_PAIR_UNVERIFIED" for r in rows.values() for v in r.values()),
             "non_sale_matches":sum(v["state"]=="NEXT_DAY_OFFICIAL_NONSALE_MATCH" for r in rows.values() for v in r.values()),
             "strict_finality_credit":0,"correction_history_certified":False,"new_source_http_requests":0}
 def main():
