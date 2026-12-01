@@ -79,7 +79,13 @@ def installed_versions(log,expected):
 def historic(role):
     rid,jid,name,expected=JOBS[role]
     run=get(f"actions/runs/{rid}")
-    assert run["id"]==rid and run["head_branch"]=="main" and run["conclusion"]=="success"
+    assert run["id"]==rid and run["conclusion"]=="success"
+    # Moisture was an isolated actual-source research run, never a main
+    # prestart capture. All other historical producer roles were main.
+    if role=="moisture_research":
+        assert run["head_branch"]=="proof/impl44-moisture-fragment-source" and run["head_sha"]=="fd75749dd1dab0331570c36184265294ed65792f"
+    else:
+        assert run["head_branch"]=="main"
     job=get(f"actions/jobs/{jid}")
     assert job["id"]==jid and job["run_id"]==rid and job["name"]==name and job["conclusion"]=="success"
     # The independently retrieved log excerpts are retained at the exact
@@ -90,6 +96,7 @@ def historic(role):
     assert extracts["schema"]=="kyoto_e88_actual_job_log_extracts.v1" and extracts["repository"]==REPO
     row=extracts["rows"][role]
     assert row["run_id"]==rid and row["job_id"]==jid and len(row["lines"])>=2
+    assert row["head_branch"]==run["head_branch"] and row["head_sha"]==run["head_sha"]
     versions=installed_versions("\n".join(row["lines"]),expected)
     return role,{"run_id":rid,"job_id":jid,"python":PYTHON,"packages":versions}
 def exact_anchors(p):
