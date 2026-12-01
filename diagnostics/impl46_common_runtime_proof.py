@@ -40,14 +40,30 @@ def workflows():
         ".github/workflows/impl76-condition-original-checkpoint.yml"}
     run=json.loads(gh(f"actions/runs/{CONDITION_PROOF_RUN}"))
     assert run["head_sha"]==CONDITION_PIN and run["status"]=="completed" and run["conclusion"]=="success"
+    # E83: independently bind the exact narrow PC/SP collector extension.
+    market_pin="1e66a5426285934c29c6010439676860c2551793"
+    market_commit=json.loads(gh(f"git/commits/{market_pin}"))
+    assert [p["sha"] for p in market_commit["parents"]]==[PIN]
+    market_delta=json.loads(gh(f"compare/{PIN}...{market_pin}"))
+    assert market_delta["ahead_by"]==1 and market_delta["behind_by"]==0
+    assert {f["filename"] for f in market_delta["files"]}=={
+        "diagnostics/kyoto_g03_weekend_bridge.py",
+        "diagnostics/jra_one_shot_market_capture.py",
+        "diagnostics/kyoto_g06_all12_capture.py",
+        "diagnostics/kyoto_weekend_capture.py",
+        "diagnostics/kyoto_impl31_sp_gap_plan.py",
+        "tests/test_impl83_early_market_latency.py",
+        ".github/workflows/impl83-early-market-latency-proof.yml"}
+    market_run=json.loads(gh("actions/runs/46553058168"))
+    assert market_run["head_sha"]==market_pin and market_run["status"]=="completed" and market_run["conclusion"]=="success"
     for doc in (live,h,condition,final,workout):
         assert set(doc["on"])=={"workflow_dispatch"}
         assert doc["on"]["workflow_dispatch"]["inputs"]["race_day"]["type"]=="string"
         assert doc["permissions"]=={"contents":"read","actions":"read"}
         assert doc["concurrency"]["cancel-in-progress"]=="false"
-        for job in doc["jobs"].values():
+        for name,job in doc["jobs"].items():
             assert "refs/heads/main" in job["if"] and "workflow_dispatch" in job["if"]
-            assert job["env"]["COLLECTOR_SHA"]==(CONDITION_PIN if doc is condition else PIN)
+            assert job["env"]["COLLECTOR_SHA"]==(CONDITION_PIN if doc is condition else market_pin if doc is live and name in ("pc","sp") else PIN)
             assert job["env"]["KYOTO_TARGET_DAY"]=="${{ inputs.race_day }}"
             assert any(s.get("with",{}).get("ref")=="${{ env.COLLECTOR_SHA }}" for s in job["steps"])
             assert any("require_meeting_day" in s.get("run","") for s in job["steps"])
