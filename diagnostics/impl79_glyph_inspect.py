@@ -18,7 +18,7 @@ def main():
     with fitz.open(stream=pdf,filetype="pdf") as doc:
         for page,side,rows in panels(pdf_xml(pdf)):
             p=inspect_panel(rows,DAY,meta["meeting"],meta["meeting_day"])
-            if p is None or p[0] not in (1,9,12):continue
+            if p is None:continue
             n,anchor=p
             candidates=[r for r in rows if r["text"].startswith("馬連") and "馬単" in r["text"] and "馬連:" not in r["text"]]
             if len(candidates)!=1:continue
@@ -31,5 +31,31 @@ def main():
             drawings=[{"rect":list(d["rect"]),"type":d["type"],"items":len(d["items"])} for d in pg.get_drawings() if d["rect"].intersects(box) and d["rect"].width<50 and d["rect"].height<30]
             obs=baseline["postrace_isolated_replay"]["item_chains"]["races"][str(n)]["quinella_payout"]["observations"]
             data={"race":n,"page":page,"side":side,"row":row,"spans":spans,"drawings":drawings[:30],"observations":[o.get("value") for o in obs],"fonts":pg.get_fonts(full=True)}
-            print("PAYOUT_GLYPH_INSPECT "+json.dumps(data,ensure_ascii=False,default=str))
+            from fontTools.cffLib import CFFFontSet
+            from fontTools.pens.recordingPen import RecordingPen
+            cff_data=[]
+            for span in spans:
+                if not span["font"].startswith("EdiF-"):continue
+                matches=[x for x in pg.get_fonts(full=True) if x[3].split("+")[-1]==span["font"]]
+                if len(matches)!=1:continue
+                xref=matches[0][0]
+                name,ext,kind,buf=doc.extract_font(xref)
+                if ext!="cff":continue
+                cff=CFFFontSet()
+                cff.decompile(io.BytesIO(buf),None)
+                top=cff.topDictIndex[0]
+                for code,gid,origin,bbox in span["chars"]:
+                    if code!=65533 or origin[0]>row["bbox"][0]+65:continue
+                    glyph=top.charset[gid]
+                    pen=RecordingPen()
+                    top.CharStrings[glyph].draw(pen)
+                    signature=digest(json.dumps(pen.value,separators=(",",":"),default=str).encode())
+                    clip=fitz.Rect(bbox)
+                    pix=pg.get_pixmap(matrix=fitz.Matrix(4,4),clip=clip,colorspace=fitz.csGRAY,alpha=False)
+                    pixels=pix.samples
+                    ascii_rows=["".join("#" if pixels[y*pix.stride+x]<160 else "." for x in range(pix.width)) for y in range(pix.height)]
+                    cff_data.append({"font":span["font"],"font_sha":digest(buf),"gid":gid,"name":glyph,"shape_sha":signature,
+                                     "bitmap":ascii_rows,"size":[pix.width,pix.height]})
+            print("CFF_SHAPE "+json.dumps({"race":n,"glyphs":cff_data},ensure_ascii=False))
+            if n in (1,9,12):print("PAYOUT_GLYPH_INSPECT "+json.dumps(data,ensure_ascii=False,default=str))
 if __name__=="__main__":main()
