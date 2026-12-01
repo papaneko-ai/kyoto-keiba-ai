@@ -30,20 +30,57 @@ MAPPING=[
  ("O","profile prior_form","all real horse profiles and cutoff"),
  ("OAW","body_weight_kg body_weight_change_kg workout","weight publication and independent workout"),
  ("OAC","weather turf_going dirt_going turf_moisture_finish_pct turf_moisture_turn4_pct dirt_moisture_finish_pct dirt_moisture_turn4_pct","actual track measurement date and prestart comparison")]
-def worklist(report,raw,expected_blob=REGISTER_BLOB):
+def resolution_state(risk_id,proof):
+    # Only separately defined, evidence-bearing resolution rules can close
+    # a fixed risk. A generic passed flag or coverage percentage cannot.
+    if not isinstance(proof,dict):return False
+    if risk_id=="GAP-16":
+        return (proof.get("kind")=="ABSENT_SOURCE_NEGATIVE_RECHECK"
+            and proof.get("candidate_run")==46554001369
+            and proof.get("collector_sha")=="7a5cea97213df5aec0c4dfef832a31f845b70783"
+            and proof.get("absent_directory_http_count")=="UNKNOWN"
+            and proof.get("interrupted_source_http_count")=="UNKNOWN"
+            and proof.get("original_bytes_preserved") is True
+            and proof.get("independent_negative_recheck") is True)
+    if risk_id=="GAP-21":
+        races=proof.get("races")
+        return (proof.get("kind")=="AUTHENTICATED_12_RACE_G03_REVIEW"
+            and proof.get("review_run")==46545045228
+            and proof.get("review_artifact")==15439131215
+            and proof.get("review_archive_sha256")=="93c0c986cb46b9f33b6a2f2f2d114a07e0adf9bf870cf2c08ecca3899961a6bc"
+            and proof.get("candidate_run")==46554001369
+            and isinstance(races,list) and len(races)==12
+            and {x.get("race") for x in races}==set(range(1,13))
+            and all(isinstance(x.get("run_id"),str) and x["run_id"].isdigit()
+                and isinstance(x.get("sha256"),str) and len(x["sha256"])==64
+                and x.get("original_utc") and x.get("verified_start_utc") for x in races))
+    return False
+
+def worklist(report,raw,expected_blob=REGISTER_BLOB,*,resolutions=None,stages=None,production=False):
     blob=hashlib.sha1(b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest()
     if blob!=expected_blob:raise ValueError("risk_register_blob_mismatch")
     risks=json.loads(raw)["risks"]
     if tuple(r["id"] for r in risks)!=IDS or sum(r["severity"]=="BLOCKER" for r in risks)!=13 or len(MAPPING)!=25:raise ValueError("risk_inventory_changed")
     counts=report.get("coverage",{}).get("counts",{})
+    resolutions=resolutions or {};stages=stages or {}
+    if not isinstance(resolutions,dict) or not isinstance(stages,dict) or type(production) is not bool:
+        raise ValueError("invalid_progress_evidence")
+    if not set(resolutions)<=set(IDS) or not set(stages)<=set(IDS):raise ValueError("unknown_fixed_risk_id")
     out=[]
     for risk,(roles,families,proof) in zip(risks,MAPPING):
         evidence=[]
         for role in roles:
             w=report["workflows"].get(ROLE[role],{})
             evidence.append({"workflow":ROLE[role],"index_complete":w.get("index_complete") is True,"run_ids":[r["id"] for r in w.get("runs",[])],"artifact_ids":sorted({a for r in w.get("runs",[]) for v in r.get("artifacts",{}).values() for a in v.get("ids",[])}),"slots":w.get("native_slots",[]),"external_dispatch_slots":w.get("external_dispatch_slots",[])})
-        out.append({"id":risk["id"],"severity":risk["severity"],"surfaces":risk["affected_surfaces"],"required_evidence":risk["required_evidence"],"specific_proof":proof,"evidence":evidence,"coverage":{f:counts.get(f,{"state":"NOT_EVALUATED"}) for f in families.split()},"closed":False,"state":"INDEPENDENT_CLOSURE_NOT_PROVED"})
-    return {"schema":"kyoto_fixed_risk_worklist.v1","register_blob":blob,"total":25,"blockers":13,"independently_closed":0,"rows":out}
+        resolution=resolutions.get(risk["id"])
+        eligible=expected_blob==REGISTER_BLOB and resolution_state(risk["id"],resolution)
+        closed=eligible and production
+        out.append({"id":risk["id"],"severity":risk["severity"],"surfaces":risk["affected_surfaces"],"required_evidence":risk["required_evidence"],"specific_proof":proof,"evidence":evidence,"coverage":{f:counts.get(f,{"state":"NOT_EVALUATED"}) for f in families.split()},
+            "closed":closed,"closure_eligible":eligible,"resolution_proof":resolution if eligible else None,
+            "progress_evidence":stages.get(risk["id"],{}),
+            "state":"INDEPENDENTLY_CLOSED" if closed else "VERIFIED_CANDIDATE_AWAITING_PRODUCTION" if eligible else "INDEPENDENT_CLOSURE_NOT_PROVED"})
+    return {"schema":"kyoto_fixed_risk_worklist.v1","register_blob":blob,"total":25,"blockers":13,
+        "independently_closed":sum(x["closed"] for x in out),"closure_eligible":sum(x["closure_eligible"] for x in out),"rows":out}
 
 # A missing producer cannot trigger its own workflow_run diagnosis.
 # Independent metadata checkpoint keeps those failures open without guessing

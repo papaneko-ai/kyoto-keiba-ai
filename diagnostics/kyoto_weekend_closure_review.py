@@ -974,7 +974,7 @@ def review(day,now,out,*,use_checkpoint=False):
         summary.append(f"- 公式成績表の非発売証拠: {report['official_market_sale_replay']['state']} / 対象外R={a['non_sale_races']} / 矛盾R={a['conflict_races']} / 発走前オッズ追加認定0")
     elif "market_applicability_error" in report:summary.append("- 公式非発売照合未完: "+report["market_applicability_error"])
     if "fixed_risks" in report:
-        summary.append("- 固定25リスク: 25件の根拠・実行ID・必要証拠をfixed_risk_worklist.jsonへ収録。独立解消認定0/25。")
+        summary.append(f"- 固定25リスク（当該履歴レビューの証拠範囲）: 根拠・実行ID・必要証拠をfixed_risk_worklist.jsonへ収録。独立解消認定{report['fixed_risks']['independently_closed']}/25。現在の取得器改修進捗は別途fixed_progress.json参照。")
     else:summary.append("- 固定リスク照合失敗: "+report.get("fixed_risk_worklist_error","UNKNOWN"))
     for name,v in metadata.items():
         for a in v.get("metadata_recovery",[]):
