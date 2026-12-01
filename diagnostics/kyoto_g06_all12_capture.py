@@ -10,6 +10,7 @@ from hashlib import sha256
 from datetime import datetime, timezone
 import json
 import time
+import re
 from diagnostics.jra_one_shot_market_capture import capture_hybrid, SourceChainError, RequestPacer
 from diagnostics.kyoto_g06_item_level_recovery import recover_saved_markets
 from diagnostics.kyoto_g06_gap_recovery_plan import plan_gap_recovery
@@ -69,7 +70,7 @@ def run_twelve(root, *, records, authorized_live_http=False, runner=None,
                request_pacer=None,openers=None,claim_client=None,claim_slot=None,
                claim_owner=None,claim_now_epoch=None,claim_clock=None,
                capture_deadline_monotonic=None,monotonic_clock=None,before_race=None,
-               market_primary_by_race=None,sp_resolver=None,market_seed_cache=None):
+               market_primary_by_race=None,sp_resolver=None,market_seed_cache=None,record_supplier=None,expected_day=None):
     """records: 12 entries indexed 1..12; missing links explicitly None.
 
     Requires a fresh output directory. Every valid record carries an existing
@@ -83,6 +84,10 @@ def run_twelve(root, *, records, authorized_live_http=False, runner=None,
     budget_clock=monotonic_clock or time.monotonic
     if not isinstance(records,dict) or set(records)!=set(range(1,13)):
         raise SourceChainError("all_twelve_race_slots_required")
+    if record_supplier is not None and (not callable(record_supplier) or
+            not isinstance(expected_day,str) or not re.fullmatch(r"[0-9]{8}",expected_day)
+            or any(x is not None for x in records.values())):
+        raise SourceChainError("invalid_incremental_record_supplier")
     base=Path(root)
     if base.exists() or base.is_symlink() or not base.parent.is_dir():
         raise SourceChainError("new_output_directory_required")
@@ -126,10 +131,22 @@ def run_twelve(root, *, records, authorized_live_http=False, runner=None,
             return (0,stamp,race)
         except (ValueError,TypeError,KeyError,AttributeError):
             return (1,datetime.max.replace(tzinfo=timezone.utc),race)
-    capture_order=sorted(records,key=order_key)
+    # In incremental mode each source is acquired and checked immediately
+    # before its market lane. The observed start still controls eligibility.
+    # The eager path retains its verified start-time sort.
+    capture_order=list(range(1,13)) if record_supplier is not None else sorted(records,key=order_key)
     for race in capture_order:
-        item=records[race]
         entry={"race":race,"state":"NOT_ATTEMPTED","both_markets_verified":False}
+        if record_supplier is not None:
+            try:
+                supplied=record_supplier(race)
+                if supplied is not None and supplied["race_spec"].race_day!=expected_day:
+                    raise SourceChainError("incremental_cross_day_record")
+                records[race]=supplied
+            except Exception as exc:
+                records[race]=None
+                entry["incremental_input_error_class"]=type(exc).__name__
+        item=records[race]
         lease=None
         lease_key=None
         lease_now=None
@@ -326,6 +343,7 @@ def run_twelve(root, *, records, authorized_live_http=False, runner=None,
     results.sort(key=lambda row:row["race"])
     summary={"schema":"kyoto_g06_all12_source_capture.v1",
         "capture_order":capture_order,
+        "incremental_card_market_interleaving":record_supplier is not None,
         "total_races":12,"verified_dual_market_races":sum(x["both_markets_verified"] for x in results),
         "unobserved_link_races":sum(x["state"]=="OFFICIAL_LINK_NOT_OBSERVED" for x in results),
         "time_budget_reserved_for_sealing_races":sum(x["state"]=="G06_TIME_BUDGET_RESERVED_FOR_SEALING" for x in results),

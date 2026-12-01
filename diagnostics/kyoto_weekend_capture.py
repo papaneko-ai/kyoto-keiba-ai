@@ -139,33 +139,42 @@ def capture(day: str, channel: str, output: str, *, live: bool,
             # A failed G03 link acquisition does not invalidate independent
             # saved observer originals or the separately observed Kyoto track.
             market_seed_cache={} if live and os.getenv("GITHUB_EVENT_NAME")=="workflow_dispatch" else None
-            try:
-                g03=collect_after_observer(original_root=root / "pc_originals",
-                                           day=day,opener=pc_client,pacer=pc_pacer,
-                                           **({"market_seed_cache":market_seed_cache} if market_seed_cache is not None else {}))
-            except Exception as exc:
-                g03={"complete":False,"network_requests_started":0}
-                out["g03_capture_state"]="G03_EXCEPTION_PRESERVE_OTHER_SOURCES"
-                out["g03_error_class"]=type(exc).__name__
-            out["g03_all_race_originals_observed"]=bool(g03.get("complete"))
-            out["g03_network_requests_started"]=g03.get("network_requests_started",0)
-            out["g03_bridge_state"]=g03.get("state")
-            # Independently recheck valid G03 race originals before downstream
-            # G04/G05. Full-12 certification is not weakened by this path.
-            partial_verified=[]
-            observed_races=[]
-            try:
-                from diagnostics.kyoto_g03_independent_partial import verify_partial
-                partial_proof=verify_partial(root/"pc_originals",expected_day=day)
-                partial_verified=partial_proof["verified_race_numbers"]
-                observed_races=partial_proof["observed_race_numbers"]
-                out["g03_independently_observed_races"]=observed_races
-                out["g03_independently_verified_races"]=partial_verified
-                out["g03_partial_source_excluded"]=partial_proof["excluded_races"]
-            except Exception as exc:
-                out["g03_partial_proof_error_class"]=type(exc).__name__
-                code=str(exc)
-                out["g03_partial_proof_error_code"]=code if re.fullmatch(r"[A-Za-z0-9_]{1,120}",code) else None
+            incremental=market_seed_cache is not None
+            g03={"complete":False,"network_requests_started":0}
+            stream=None
+            rejected_inputs={}
+            def advance(expected_race=None):
+                nonlocal stream,g03
+                if stream is None:return None
+                try:
+                    race,staging=next(stream)
+                except StopIteration as done:
+                    g03=done.value
+                    stream=None
+                    return None
+                except Exception as exc:
+                    out["g03_capture_state"]="G03_EXCEPTION_PRESERVE_OTHER_SOURCES"
+                    out["g03_error_class"]=type(exc).__name__
+                    stream=None
+                    return None
+                if expected_race is None:return None
+                if race!=expected_race:raise ValueError("incremental_race_order_mismatch")
+                from diagnostics.kyoto_g03_to_g06_input_adapter import records_from_g03
+                return records_from_g03(staging,day=day,skip_invalid_races=True,
+                    rejections=rejected_inputs)[race]
+            if incremental:
+                from diagnostics.kyoto_g03_weekend_bridge import iter_after_observer
+                stream=iter_after_observer(original_root=root/"pc_originals",day=day,
+                    opener=pc_client,pacer=pc_pacer,market_seed_cache=market_seed_cache)
+            else:
+                try:
+                    g03=collect_after_observer(original_root=root / "pc_originals",
+                                               day=day,opener=pc_client,pacer=pc_pacer,
+                                               **({"market_seed_cache":market_seed_cache} if market_seed_cache is not None else {}))
+                except Exception as exc:
+                    g03={"complete":False,"network_requests_started":0}
+                    out["g03_capture_state"]="G03_EXCEPTION_PRESERVE_OTHER_SOURCES"
+                    out["g03_error_class"]=type(exc).__name__
             # G06 starts from exact G03 saved official URLs, named rosters
             # and verified race times. Partial G03 does not cancel the rest.
             # Existing PC opener and pacer are reused; no synthetic SP link.
@@ -174,12 +183,10 @@ def capture(day: str, channel: str, output: str, *, live: bool,
                 from diagnostics.kyoto_g03_to_g06_input_adapter import records_from_g03
                 from diagnostics.kyoto_g06_all12_capture import run_twelve
                 from diagnostics.kyoto_g06_nested_bundle import bundle_g06
-                rejected_inputs={}
-                source_inputs=records_from_g03(root/"pc_originals",day=day,
-                    skip_invalid_races=True,rejections=rejected_inputs)
+                source_inputs={n:None for n in range(1,13)} if incremental else records_from_g03(
+                    root/"pc_originals",day=day,skip_invalid_races=True,rejections=rejected_inputs)
                 out["g06_individual_race_input_rejections"]=rejected_inputs
-                out["g06_individual_race_inputs_usable"]=sum(x is not None for x in source_inputs.values())
-                if any(x is not None for x in source_inputs.values()):
+                if incremental or any(x is not None for x in source_inputs.values()):
                     g06_root=root/"g06_unsealed"
                     try:
                         from diagnostics.kyoto_weekend_remote_claim_runtime import active_claims_for_weekend
@@ -207,7 +214,10 @@ def capture(day: str, channel: str, output: str, *, live: bool,
                             authorized_live_http=live,
                             request_pacer=pc_pacer,**route_options,
                             **({"market_seed_cache":market_seed_cache} if market_seed_cache is not None else {}),
+                            **({"record_supplier":advance,"expected_day":day} if incremental else {}),
                             **claim_options)
+                        out["g06_individual_race_inputs_usable"]=sum(x is not None for x in source_inputs.values())
+                        out["g06_incremental_card_market_interleaving"]=incremental
                         # Configuration is not evidence of a completed remote lease.
                         out["g06_shared_claim_state"]=(
                             ("CONFIGURED_PRODUCTION_TURSO" if os.getenv("KYOTO_SHARED_CLAIM_TARGET")=="PRODUCTION"
@@ -246,6 +256,31 @@ def capture(day: str, channel: str, output: str, *, live: bool,
             except Exception as exc:
                 out["g06_source_state"]="G03_TO_G06_INTEGRATION_NOT_VERIFIED"
                 out["g06_error_class"]=type(exc).__name__
+            finally:
+                # Even setup/market failures cannot suppress remaining
+                # racecard acquisition; finish the same stream, no repeat GET.
+                while stream is not None:
+                    advance()
+            out.setdefault("g06_individual_race_inputs_usable",0)
+            out["g03_all_race_originals_observed"]=bool(g03.get("complete"))
+            out["g03_network_requests_started"]=g03.get("network_requests_started",0)
+            out["g03_bridge_state"]=g03.get("state")
+            # Independently recheck valid G03 race originals before downstream
+            # G04/G05. Full-12 certification is not weakened by this path.
+            partial_verified=[]
+            observed_races=[]
+            try:
+                from diagnostics.kyoto_g03_independent_partial import verify_partial
+                partial_proof=verify_partial(root/"pc_originals",expected_day=day)
+                partial_verified=partial_proof["verified_race_numbers"]
+                observed_races=partial_proof["observed_race_numbers"]
+                out["g03_independently_observed_races"]=observed_races
+                out["g03_independently_verified_races"]=partial_verified
+                out["g03_partial_source_excluded"]=partial_proof["excluded_races"]
+            except Exception as exc:
+                out["g03_partial_proof_error_class"]=type(exc).__name__
+                code=str(exc)
+                out["g03_partial_proof_error_code"]=code if re.fullmatch(r"[A-Za-z0-9_]{1,120}",code) else None
             # G05 uses exactly the saved same-day racecards, no new network.
             # Missing or unpublished weather, body weight, workout remain null,
             # never zero/imputed and never a betting authorization.

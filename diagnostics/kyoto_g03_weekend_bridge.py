@@ -7,11 +7,11 @@ from datetime import datetime,timezone
 from hashlib import sha256
 from pathlib import Path
 import json
-from diagnostics.kyoto_g03_all_races import acquire_all, CoverageRejected
+from diagnostics.kyoto_g03_all_races import iter_acquire_all, CoverageRejected
 from diagnostics.kyoto_nov15_two_original_observer import _read
 from diagnostics.jra_one_shot_market_capture import RequestPacer
 
-def collect_after_observer(*,original_root,day,opener,pacer=None,market_seed_cache=None):
+def iter_after_observer(*,original_root,day,opener,pacer=None,market_seed_cache=None):
     root=Path(original_root)
     meeting=root/"official_meeting.html"
     observer_receipt=root/"receipt.json"
@@ -53,9 +53,15 @@ def collect_after_observer(*,original_root,day,opener,pacer=None,market_seed_cac
         return raw
     staging=root/"g03_tmp"
     try:
-        result=acquire_all(day=day,root=staging,meeting_raw=meeting.read_bytes(),
+        stream=iter_acquire_all(day=day,root=staging,meeting_raw=meeting.read_bytes(),
             meeting_url=observer["observed_meeting_url"],fetch=fetch,
             captured_at_utc=lambda:last_utc,allowed=True)
+        while True:
+            try:race=next(stream)
+            except StopIteration as done:
+                result=done.value
+                break
+            yield race,staging
     finally:
         if staging.is_dir() and not staging.is_symlink():
             for f in sorted(staging.iterdir()):
@@ -72,3 +78,10 @@ def collect_after_observer(*,original_root,day,opener,pacer=None,market_seed_cac
     result["prediction_ready"]=False
     (root/"g03_receipt.json").write_text(json.dumps(result,ensure_ascii=False,sort_keys=True,indent=2)+"\n",encoding="utf8")
     return result
+
+
+def collect_after_observer(**kwargs):
+    stream=iter_after_observer(**kwargs)
+    while True:
+        try:next(stream)
+        except StopIteration as done:return done.value

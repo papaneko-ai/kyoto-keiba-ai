@@ -162,7 +162,7 @@ def audit(day, meeting_original, meeting_url, fetch, utc, output):
 
 
 # Stable production adapter used by the pinned development capture workflow.
-def acquire_all(*,day,root,meeting_raw,meeting_url,fetch,captured_at_utc,allowed=False,race_order=None):
+def iter_acquire_all(*,day,root,meeting_raw,meeting_url,fetch,captured_at_utc,allowed=False,race_order=None):
     if allowed is not True: raise CoverageRejected("explicit_capture_authorization_required")
     root=Path(root)
     if root.exists() or root.is_symlink() or not root.parent.is_dir():
@@ -182,9 +182,15 @@ def acquire_all(*,day,root,meeting_raw,meeting_url,fetch,captured_at_utc,allowed
     report={"schema":"kyoto_g03_all_races.v1","day":day,"meeting_url":meeting_url,
             "meeting_sha256":hashlib.sha256(meeting_raw).hexdigest(),
             "observed_races":sorted(found),"link_rejections":link_rejections,"optional_order_error":order_error,"races":{},"complete":False,"prediction_ready":False}
+    def checkpoint():
+        # A partial receipt is not a full twelve-race certification.
+        (root/"g03_receipt.json").write_text(json.dumps(report,sort_keys=True,ensure_ascii=False,indent=2)+"\n",encoding="utf8")
     for race in order:
         if race not in found:
-            report["races"][str(race)]={"state":"OFFICIAL_LINK_NOT_OBSERVED","reason":link_rejections.get(str(race))};continue
+            report["races"][str(race)]={"state":"OFFICIAL_LINK_NOT_OBSERVED","reason":link_rejections.get(str(race))}
+            checkpoint()
+            yield race
+            continue
         saved={}
         try:
             raw=fetch(found[race])
@@ -202,8 +208,17 @@ def acquire_all(*,day,root,meeting_raw,meeting_url,fetch,captured_at_utc,allowed
         except Exception as exc:
             report["races"][str(race)]={"state":"SOURCE_OR_PARSE_FAILED",
                     "error":type(exc).__name__,"reason":str(exc)[:140],**saved}
+        checkpoint()
+        yield race
     report["missing_races"]=[r for r in range(1,13)
                             if report["races"][str(r)]["state"]!="ROSTER_AND_START_VERIFIED_OFFLINE"]
     report["complete"]=not report["missing_races"]
     (root/"g03_receipt.json").write_text(json.dumps(report,sort_keys=True,ensure_ascii=False,indent=2)+"\n",encoding="utf8")
     return report
+
+
+def acquire_all(**kwargs):
+    stream=iter_acquire_all(**kwargs)
+    while True:
+        try:next(stream)
+        except StopIteration as done:return done.value
