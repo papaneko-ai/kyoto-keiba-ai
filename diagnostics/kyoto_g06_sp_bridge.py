@@ -55,7 +55,17 @@ def recoverable_pc_gap(row,observer):
     error=" ".join(str(observer.get(k,"")) for k in ("state","error_class","error_code","reason","http_status"))
     blocked=("401","403","429","redirect","forbidden","denied","unauthorized","permission","unverified_http_response")
     if any(t in error.lower() for t in blocked):return False
-    if not isinstance(row,dict):return False
+    if not isinstance(row,dict):
+        # A failed observer may never create a G03 row. Recover on the
+        # independently classified local navigation/transport gap, not on
+        # an absent or unclassified receipt. Never bypass an access refusal.
+        kind=observer.get("error_class");code=observer.get("error_code","")
+        if observer.get("state")!="FAILED_CLOSED":return False
+        if kind=="HTTPError":return bool(re.search(r"\b(?:404|408|500|502|503|504)\b",code))
+        if kind in ("TimeoutError","ConnectionError","ConnectionResetError","ConnectionAbortedError","ConnectionRefusedError"):return True
+        return kind=="ObservationRejected" and code in ("official_anchor_parse_rejected","day15_official_meeting_not_unique_or_missing",
+            "html_encoding_invalid_after_original_preserved","observed_racecard_links_invalid","g03_official_race_links_invalid") and any(
+                re.fullmatch(r"[0-9a-f]{64}",str(observer.get(k,""))) for k in ("navigation_home_sha256","selection_sha256","meeting_sha256"))
     reason=" ".join(str(row.get(k,"")) for k in ("error","reason","http_status"))
     if any(t in reason.lower() for t in blocked):return False
     if row.get("state")=="OFFICIAL_LINK_NOT_OBSERVED":return True

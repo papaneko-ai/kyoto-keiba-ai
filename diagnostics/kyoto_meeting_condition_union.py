@@ -79,6 +79,10 @@ def combine(day,coverage,sources):
                 # Course-level observations do not depend on horse identity.
                 # Use only the earlier of all independently observed starts.
                 cutoff=utc(r["independent_track_cutoff_utc"])
+            elif r.get("state")=="NO_VERIFIED_ROSTER":
+                p=r.get("condition_start_evidence")
+                from diagnostics.kyoto_condition_cutoff_replay import validated_cutoff
+                cutoff=validated_cutoff(day,str(n),p)
             else:raise ValueError("start_not_verified")
             if cutoff.astimezone(JST).strftime("%Y%m%d")!=day:raise ValueError("wrong_race_day")
         except (ValueError,KeyError,TypeError,AttributeError):

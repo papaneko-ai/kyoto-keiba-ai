@@ -114,10 +114,21 @@ def all_runs(day,kind,get,errors):
 def open_archive(root,day,rid,workflow,key,*,get=api,fetch_zip=download):
     run=run_identity(get(f"actions/runs/{rid}"),rid,day,workflow)
     name=f"kyoto-{'postrace' if workflow in PARENTS else 'final-odds'}-{rid}-{day}"
-    doc=get(f"actions/runs/{rid}/artifacts?per_page=100")
-    if type(doc.get("total_count")) is not int or doc["total_count"]!=len(doc["artifacts"]) or len(doc["artifacts"])>100:
-        raise FinalOddsRejected("archive_index_incomplete")
-    matches=[a for a in doc["artifacts"] if a.get("name")==name]
+    endpoint=f"actions/runs/{rid}/artifacts?per_page=100"
+    def validate(doc):
+        rows=doc["artifacts"]
+        if not isinstance(rows,list) or type(doc.get("total_count")) is not int or doc["total_count"]!=len(rows) or len(rows)>100:
+            raise FinalOddsRejected("archive_index_incomplete")
+        if any(not isinstance(a,dict) for a in rows):raise FinalOddsRejected("archive_index_shape")
+        return rows
+    try:rows=validate(get(endpoint))
+    except Exception:
+        # A failed full listing does not imply the exact named original is
+        # missing. Require complete exact-name response and normal SHA/AES.
+        from urllib.parse import quote
+        rows=validate(get(endpoint+"&name="+quote(name,safe="")))
+        if any(a.get("name")!=name for a in rows):raise FinalOddsRejected("exact_archive_name_mismatch")
+    matches=[a for a in rows if a.get("name")==name]
     if len(matches)!=1:raise FinalOddsRejected("archive_identity")
     a=matches[0];aid=a["id"];d=a.get("digest","");size=a.get("size_in_bytes")
     if (type(aid) is not int or aid<=0 or a.get("expired") is not False or type(size) is not int or not 0<size<=MAX_ZIP or
@@ -140,6 +151,7 @@ def parent_results(root,day,rid,key,*,get=api,fetch_zip=download,clock=time.mono
     # A missing or failed trigger cannot discard independently authenticated
     # earlier result seeds for the same meeting.
     errors=[];seen=set();selected={};all_seeds={};end=clock()+budget
+    latest={};conflicted=set()
     def bounded_get(path):
         if clock()>=end:raise TimeoutError("parent_replay_budget")
         return get(path)
@@ -174,10 +186,16 @@ def parent_results(root,day,rid,key,*,get=api,fetch_zip=download,clock=time.mono
                     seed=seed_from_result(raw,meta,day,race)
                     record={"raw":raw,"meta":meta,"source":proof,"seed":seed}
                     all_seeds[(pid,race)]=record
-                    if race not in selected or utc(meta["captured_at_utc"])>utc(selected[race]["meta"]["captured_at_utc"]):
-                        selected[race]=record
+                    stamp=utc(meta["captured_at_utc"])
+                    if race not in latest or stamp>latest[race]:
+                        latest[race]=stamp;selected[race]=record;conflicted.discard(race)
+                    elif stamp==latest[race] and race not in conflicted:
+                        if selected[race]["seed"]!=record["seed"]:
+                            selected.pop(race,None);conflicted.add(race)
                 except Exception as e:errors.append({"run_id":pid,"race":race,"error_class":type(e).__name__})
         except Exception as e:errors.append({"run_id":pid,"error_class":type(e).__name__})
+    for race in sorted(conflicted):
+        errors.append({"race":race,"state":"SAME_TIMESTAMP_RESULT_SEED_CONFLICT"})
     return selected,all_seeds,errors
 def flat(race,name):return f"r{race:02d}_final_{name}"
 def read_member(path,race,name):

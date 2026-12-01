@@ -240,6 +240,13 @@ def gather(day,*,repo,key,api,download,next_day=None,clock=time.monotonic,deadli
             if ident not in conflicts:
                 for race,named in rows.items():named_candidates.setdefault(race,[]).append(named)
         coverage=combine(day,slots,sp_slots=sp_slots)
+        # Condition observations need a race start, not a horse denominator.
+        # Reopen authenticated PC headers for missing roster cases only.
+        try:
+            from diagnostics.kyoto_condition_cutoff_replay import attach_cutoffs
+            coverage=attach_cutoffs(day,coverage,{k:v for k,v in raw_entries.items() if k not in conflicts})
+        except Exception as exc:
+            errors.append({"stage":"INDEPENDENT_CONDITION_CUTOFF","error_class":type(exc).__name__})
         semantic_weight={"state":"NOT_EVALUATED","full_acquisition_certified":False}
         try:
             from diagnostics.kyoto_meeting_weight_adapter import overlay
