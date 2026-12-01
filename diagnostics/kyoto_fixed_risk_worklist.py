@@ -60,6 +60,9 @@ def resolution_state(risk_id,proof):
     if risk_id in ("GAP-12","GAP-18"):
         from diagnostics.impl86_fixed_progress import handoff_resolution
         return handoff_resolution(risk_id,proof)
+    if risk_id in ("GAP-02","GAP-17"):
+        from diagnostics.impl88_fixed_progress import resolution
+        return resolution(risk_id,proof)
     return False
 
 def worklist(report,raw,expected_blob=REGISTER_BLOB,*,resolutions=None,stages=None,production=False):

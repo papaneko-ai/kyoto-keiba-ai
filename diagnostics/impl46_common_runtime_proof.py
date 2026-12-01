@@ -40,12 +40,12 @@ def workflows():
         ".github/workflows/impl76-condition-original-checkpoint.yml"}
     run=json.loads(gh(f"actions/runs/{CONDITION_PROOF_RUN}"))
     assert run["head_sha"]==CONDITION_PIN and run["status"]=="completed" and run["conclusion"]=="success"
-    # Reuse the exact previously approved E86 runtime. Check only E87 changes.
-    market_pin="8c5e76e1bc31e4de67e12ad7980e5e36421453ed"
-    market_delta=json.loads(gh(f"compare/2ea08cd5e60fac718390b3c3228ec2b5f297ab6c...{market_pin}"))
-    assert market_delta["ahead_by"]==4 and market_delta["behind_by"]==0
-    assert {f["filename"] for f in market_delta["files"]}==set([".github/workflows/impl87-independent-recovery.yml","diagnostics/impl87_actual_recovery_proof.py","diagnostics/kyoto_condition_cutoff_replay.py","diagnostics/kyoto_final_odds_runtime.py","diagnostics/kyoto_g06_sp_bridge.py","diagnostics/kyoto_meeting_condition_union.py","diagnostics/kyoto_meeting_handoff.py","tests/test_impl87_independent_recovery.py"])
-    market_run=json.loads(gh("actions/runs/46560269335"))
+    # Reuse approved E87 final/condition proof; E88 changes only SP navigation.
+    market_pin="8f21bd23e68968aa683171712a3deeb649a20d7f"
+    market_delta=json.loads(gh(f"compare/8c5e76e1bc31e4de67e12ad7980e5e36421453ed...{market_pin}"))
+    assert market_delta["ahead_by"]==3 and market_delta["behind_by"]==0
+    assert {f["filename"] for f in market_delta["files"]}==set([".github/workflows/impl88-anchor-proof.yml","diagnostics/impl88_actual_anchor_proof.py","diagnostics/kyoto_weekend_sp_discovery.py","tests/test_impl88_anchor_identity.py","tests/test_kyoto_weekend_sp_discovery.py"])
+    market_run=json.loads(gh("actions/runs/46562002966"))
     assert market_run["head_sha"]==market_pin and market_run["status"]=="completed" and market_run["conclusion"]=="success"
     for doc in (live,h,condition,final,workout):
         assert set(doc["on"])=={"workflow_dispatch"}
@@ -54,7 +54,7 @@ def workflows():
         assert doc["concurrency"]["cancel-in-progress"]=="false"
         for name,job in doc["jobs"].items():
             assert "refs/heads/main" in job["if"] and "workflow_dispatch" in job["if"]
-            assert job["env"]["COLLECTOR_SHA"]==(CONDITION_PIN if doc is condition else market_pin if (doc is h or doc is final or doc is live and name in ("pc","sp")) else PIN)
+            assert job["env"]["COLLECTOR_SHA"]==(CONDITION_PIN if doc is condition else "8c5e76e1bc31e4de67e12ad7980e5e36421453ed" if doc is final else market_pin if (doc is h or doc is live and name in ("pc","sp")) else PIN)
             assert job["env"]["KYOTO_TARGET_DAY"]=="${{ inputs.race_day }}"
             assert any(s.get("with",{}).get("ref")=="${{ env.COLLECTOR_SHA }}" for s in job["steps"])
             assert any("require_meeting_day" in s.get("run","") for s in job["steps"])
