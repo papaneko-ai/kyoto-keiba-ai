@@ -25,7 +25,7 @@ REFS=[
  (46205662799,15288175085,"pc","050d45af85ace7ea34c071fb9bf16d9bb176a1e1","43b70abc77543b28eeecfb67758b314db92dd123930e744783647afb6997954f"),
  (46218138450,15293191028,"pc","0f2f5d38ca020f7a2b7942abb2860515ce9f08a0","43639b09126e5b41dbd5dc570960d549719bc71c7324a48b87808e6fae0691b6"),
  (46220809699,15293907230,"auxiliary","7cab55225f7b9716561f692464318fa3eb2cf6e5","12eb4c2a700b4721d7bc19c333490b49d0c15003bdc8884208eed618f93e0282"),
- (46233921159,15299436164,"auxiliary","3cd78e1eae2cc43869c78a59186c4f41541c3828f","fd18ed9b3a9acbd37d5bff60336f484158b59b67d3664878eb870acacc742652")]
+ (46233921159,15299436164,"auxiliary","3cd78e1ae2cc43869c78a59186c4f41541c3828f","fd18ed9b3a9acbd37d5bff60336f484158b59b67d3664878eb870acacc742652")]
 PROFILE_FIELDS=tuple(FEATURES[:8])
 DATE_FIELDS=tuple(FEATURES[8:])
 CURRENT_FIELDS=("current_jockey","assigned_weight_kg","sex","age_years","trainer","sire","dam","damsire")
@@ -221,14 +221,49 @@ def seal_dataset(data,out,key,run_id):
               "plaintext_uploaded":False,"source_scope":"RETROSPECTIVE_PRESTART_RESEARCH_ONLY"}
     (out/"manifest.json").write_bytes(canonical(manifest)+b"\n")
     return manifest
+# Resume exact prior derived work rather than repeating three authenticated
+# original replays. This receipt is scoped to the single historical day.
+PRIOR_RUN=46564141231
+PRIOR_HEAD="ec129b09a9f3b8d21da6bebc53f1dba6e5de8434"
+PRIOR_ARTIFACT=15447342688
+PRIOR_ZIP_SHA="a824d4cfb83c6dc08666cc62c6513b4c997ae20086d15c70e474501fa7441a96"
+PRIOR_DATA_SHA="ca6662233a9dae41baab64b80860a5668e9e2c5f740d00f3fbe676b8491f29f3"
+def resume_prior(key):
+    run=gh(f"actions/runs/{PRIOR_RUN}");a=gh(f"actions/artifacts/{PRIOR_ARTIFACT}")
+    assert run["head_sha"]==PRIOR_HEAD and run["conclusion"]=="success" and run["status"]=="completed"
+    assert run["head_repository"]["full_name"]==REPO
+    assert a["workflow_run"]["id"]==PRIOR_RUN and a["digest"]=="sha256:"+PRIOR_ZIP_SHA and a["expired"] is False
+    blob=gh(f"actions/artifacts/{PRIOR_ARTIFACT}/zip",True)
+    assert sha(blob)==PRIOR_ZIP_SHA and len(blob)==a["size_in_bytes"]
+    with zipfile.ZipFile(io.BytesIO(blob)) as z:
+        def read(name):
+            names=[x for x in z.namelist() if Path(x).name==name];assert len(names)==1
+            return z.read(names[0])
+        m=json.loads(read("manifest.json"));cipher=read("feature_dataset.json.aesgcm")
+        report=json.loads(read("summary.json"))
+    aad=f"{REPO}|P2_DERIVED|{DAY}|{PRIOR_RUN}".encode()
+    assert m["schema"]=="kyoto_p2_derived_aesgcm.v1" and m["aad"]==aad.decode() and m["dataset_sha256"]==PRIOR_DATA_SHA
+    assert sha(cipher)==m["ciphertext_sha256"]==report["ciphertext_sha256"]
+    plain=AESGCM(bytes.fromhex(key)).decrypt(bytes.fromhex(m["nonce_hex"]),cipher,aad)
+    assert sha(plain)==PRIOR_DATA_SHA==report["dataset_sha256"]
+    previous=json.loads(plain)
+    slots=previous["source_observations"]
+    assert [s["ref"] for s in slots]==[list(ref) for ref in REFS[:3]]
+    assert previous["rows"]==combine_slots(slots,DAY)["rows"]
+    check=summary(previous)
+    assert check["runners"]==151 and check["races"]==12 and check["numeric_or_categorical_values"]==2446
+    assert previous["archive_errors"]==[{"run_id":46233921159,"artifact_id":15299436164,"error_class":"AssertionError"}]
+    return slots,previous["rows"]
+
 def main():
     assert os.environ["GITHUB_REPOSITORY"]==REPO
     assert subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip()==PIN
     socket.socket.connect=deny;socket.create_connection=deny
-    key=os.environ["ARCHIVE_KEY"];slots=[];errors=[]
+    key=os.environ["ARCHIVE_KEY"];errors=[]
+    slots,prior_rows=resume_prior(key)
     with tempfile.TemporaryDirectory() as d:
         root=Path(d)
-        for ref in REFS:
+        for ref in REFS[3:]:
             try:
                 raw=open_source(root,ref,DAY,key);slot=read_slot(raw,ref,DAY);slots.append(slot)
                 print("P2_ARCHIVE_SCOPE",ref[0],len(slot["races"]),flush=True)
@@ -237,6 +272,22 @@ def main():
                 print("P2_ARCHIVE_UNAVAILABLE",ref[0],type(exc).__name__,flush=True)
         data=combine_slots(slots,DAY);data["archive_errors"]=errors
         report=summary(data);report["archive_errors"]=errors
+        assert len(slots)==4 and not errors,errors
+        # Preserve every previous row and valid cell unless its identity or
+        # timestamp has a demonstrated conflict; no silent regression.
+        by={(x["race"],x["number"]):x for x in data["rows"]}
+        assert len(by)==len(prior_rows)
+        for old in prior_rows:
+            new=by[(old["race"],old["number"])]
+            assert new["roster_digest"]==old["roster_digest"]
+            for name,value in old["fields"].items():
+                if value["value"] is not None:
+                    assert new["fields"][name]["value"] is not None or new["fields"][name].get("reason")=="SAME_TIME_CONFLICT"
+        report["reused_derived_source_archives"]=3
+        report["newly_reopened_source_archives"]=1
+        report["prior_derived_artifact_id"]=PRIOR_ARTIFACT
+        report["prior_derived_zip_sha256"]=PRIOR_ZIP_SHA
+        report["prior_derived_data_sha256"]=PRIOR_DATA_SHA
         assert report["runners"]>0 and report["feature_availability"]["prior_valid_finishes"]>0
         assert combine_slots(list(reversed(slots)),DAY)["rows"]==data["rows"]
         out=Path(os.environ["GITHUB_WORKSPACE"])/"p2-actual-feature-output"
