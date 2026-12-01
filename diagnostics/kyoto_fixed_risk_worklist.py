@@ -54,6 +54,9 @@ def resolution_state(risk_id,proof):
             and all(isinstance(x.get("run_id"),str) and x["run_id"].isdigit()
                 and isinstance(x.get("sha256"),str) and len(x["sha256"])==64
                 and x.get("original_utc") and x.get("verified_start_utc") for x in races))
+    if risk_id in ("GAP-07","GAP-22"):
+        from diagnostics.impl85_fixed_progress import actual_recovery_proof
+        return actual_recovery_proof(risk_id,proof)
     return False
 
 def worklist(report,raw,expected_blob=REGISTER_BLOB,*,resolutions=None,stages=None,production=False):
