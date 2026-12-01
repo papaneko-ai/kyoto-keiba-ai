@@ -1,0 +1,114 @@
+"""Exact completed generic source recovery. Reuse the trusted original readers.
+No JRA requests, no new acquisition dispatch, no signing adaptation policies.
+A source-run view is not a complete day view; preserve partial evidence."""
+import argparse,hashlib,io,json,os,re,socket,subprocess,sys,tempfile,time,zipfile
+from datetime import datetime
+from pathlib import Path
+REPO="papaneko-ai/kyoto-keiba-ai"
+READER="162377d6be654569fbbf05c6669a1d5b4d549852"
+SOURCE="kyoto-meeting-source.yml"
+CONDITION="kyoto-meeting-condition-source.yml"
+PHASES={"daytime":("pc","sp"),"PC":("pc",),"SP":("sp",),"auxiliary":("auxiliary",)}
+def identity(run,rid):
+    if (type(rid) is not int or rid<=0 or run.get("id")!=rid
+        or run.get("head_repository",{}).get("full_name")!=REPO or run.get("head_branch")!="main"
+        or run.get("event")!="workflow_dispatch" or run.get("status")!="completed"
+        or not re.fullmatch(r"[0-9a-f]{40}",run.get("head_sha",""))):
+        raise ValueError("untrusted_source_run")
+    path=run.get("path","").split("@",1)[0]
+    title=run.get("display_title") or run.get("name","")
+    if path==".github/workflows/"+SOURCE:
+        m=re.fullmatch(r"kyoto-meeting:([0-9]{8}):(daytime|PC|SP|auxiliary)(?::[A-Za-z0-9_-]{1,64})?",title)
+        if not m:raise ValueError("unsupported_source_phase")
+        day=m[1];lanes=PHASES[m[2]]
+    elif path==".github/workflows/"+CONDITION:
+        m=re.fullmatch(r"kyoto-condition:([0-9]{8})(?::[A-Za-z0-9_-]{1,64})?",title)
+        if not m:raise ValueError("condition_title")
+        day=m[1];lanes=("moisture","cushion")
+    else:raise ValueError("untrusted_source_workflow")
+    datetime.strptime(day,"%Y%m%d")
+    return day,lanes
+def exact_inventory(doc,rid,day,lanes):
+    rows=doc["artifacts"]
+    if not isinstance(rows,list) or type(doc.get("total_count")) is not int or doc["total_count"]!=len(rows):
+        raise ValueError("incomplete_artifact_index")
+    found={};errors={}
+    for lane in lanes:
+        name=f"kyoto-{lane}-{rid}-{day}"
+        matches=[a for a in rows if isinstance(a,dict) and a.get("name")==name]
+        if len(matches)!=1:
+            errors[lane]="ARTIFACT_ABSENT" if not matches else "ARTIFACT_AMBIGUOUS"
+            continue
+        a=matches[0]
+        if (type(a.get("id")) is not int or a["id"]<=0 or a.get("expired") is not False
+            or type(a.get("size_in_bytes")) is not int or a["size_in_bytes"]<=0
+            or not re.fullmatch(r"sha256:[0-9a-f]{64}",a.get("digest") or "")
+            or (a.get("workflow_run") is not None and a["workflow_run"].get("id")!=rid)):
+            errors[lane]="ARTIFACT_IDENTITY_UNESTABLISHED";continue
+        found[lane]={**a,"workflow_run":{"id":rid}}
+    return found,errors
+def recover(rid,run,inventory,*,gather,key,api,fetch_zip,deadline):
+    day,lanes=identity(run,rid)
+    found,errors=exact_inventory(inventory,rid,day,lanes)
+    by_name={a["name"]:a for a in found.values()}
+    def scoped(path):
+        if path==f"repos/{REPO}/actions/artifacts?per_page=100&page=1":
+            return {"total_count":len(found),"artifacts":list(found.values())}
+        if path==f"repos/{REPO}/actions/runs/{rid}":return run
+        raise ValueError("outside_exact_source_scope")
+    def download(run_id,name,folder):
+        if run_id!=rid or name not in by_name:raise ValueError("outside_exact_artifact_scope")
+        a=by_name[name];blob=fetch_zip(a["id"])
+        if len(blob)!=a["size_in_bytes"] or hashlib.sha256(blob).hexdigest()!=a["digest"][7:]:
+            raise ValueError("artifact_zip_digest")
+        with zipfile.ZipFile(io.BytesIO(blob)) as z:
+            files=[v for v in z.infolist() if not v.is_dir()]
+            if (len(files)!=2 or {Path(v.filename).name for v in files}!={"manifest.json","originals.tar.gz.aesgcm"}
+                or any(".." in Path(v.filename).parts or v.file_size<=0 or v.file_size>len(blob)*5+1000000 for v in files)):
+                raise ValueError("archive_member_identity")
+            for v in files:(Path(folder)/Path(v.filename).name).write_bytes(z.read(v))
+    result=gather(day,repo=REPO,key=key,api=scoped,download=download,deadline=deadline,prefer_producer_indexes=False)
+    replayed={v["lane"] for v in result.get("archive_receipts",[]) if v.get("authenticated_originals") is True}
+    status={}
+    for lane in lanes:
+        if lane in errors:state=errors[lane]
+        elif lane not in replayed:state="ORIGINAL_REPLAY_UNESTABLISHED"
+        else:state="AUTHENTICATED_ORIGINAL_REPLAYED"
+        status[lane]={"state":state,"artifact_id":found.get(lane,{}).get("id")}
+    # The reader was deliberately scoped to a single completed run. Never
+    # report completeness of the whole meeting or automatic code promotion.
+    result.update(github_run_listing_complete=False,all_run_metadata_screened=False,
+                  full_data_acquisition_certified=False)
+    return {"schema":"kyoto_generic_source_recovery.v1","day":day,"source_run_id":rid,
+            "source_head_sha":run["head_sha"],"source_conclusion":run.get("conclusion"),
+            "lane_status":status,"exact_run_inventory_complete":True,
+            "source_network_requests":0,"automatic_code_promotion":False,"replay":result}
+def gh(path,binary=False):
+    v=subprocess.check_output(["gh","api",path],stderr=subprocess.DEVNULL,timeout=35)
+    return v if binary else json.loads(v)
+def denied(*a,**k):raise RuntimeError("source_network_forbidden")
+def main():
+    p=argparse.ArgumentParser();p.add_argument("--run-id",type=int,required=True);p.add_argument("--reader",type=Path,required=True);p.add_argument("--out",type=Path,required=True);a=p.parse_args()
+    assert os.environ["GITHUB_REPOSITORY"]==REPO
+    reader=a.reader.resolve()
+    assert subprocess.check_output(["git","rev-parse","HEAD"],cwd=reader,text=True,timeout=5).strip()==READER
+    # Script execution puts trusted-reader first, not the candidate checkout.
+    sys.path.insert(0,str(reader))
+    from diagnostics.kyoto_meeting_handoff import gather
+    socket.socket.connect=denied;socket.create_connection=denied
+    a.out.mkdir(exist_ok=True)
+    run=gh(f"repos/{REPO}/actions/runs/{a.run_id}")
+    day,lanes=identity(run,a.run_id)
+    try:
+        listing=gh(f"repos/{REPO}/actions/runs/{a.run_id}/artifacts?per_page=100")
+        result=recover(a.run_id,run,listing,gather=gather,key=os.environ["ARCHIVE_KEY"],api=gh,
+                       fetch_zip=lambda aid:gh(f"repos/{REPO}/actions/artifacts/{aid}/zip",True),deadline=time.monotonic()+170)
+    except Exception as exc:
+        result={"schema":"kyoto_generic_source_recovery.v1","day":day,"source_run_id":a.run_id,
+                "source_head_sha":run["head_sha"],"state":"RECOVERY_UNESTABLISHED","error_class":type(exc).__name__,
+                "lane_status":{lane:{"state":"RECOVERY_UNESTABLISHED"} for lane in lanes},
+                "exact_run_inventory_complete":False,"source_network_requests":0,"automatic_code_promotion":False}
+    (a.out/"report.json").write_text(json.dumps(result,sort_keys=True,ensure_ascii=False)+"\n",encoding="utf8")
+    print("GENERIC_SOURCE_RECOVERY "+json.dumps({k:v for k,v in result.items() if k!="replay"},sort_keys=True))
+    if result.get("state")=="RECOVERY_UNESTABLISHED":raise SystemExit(1)
+if __name__=="__main__":main()

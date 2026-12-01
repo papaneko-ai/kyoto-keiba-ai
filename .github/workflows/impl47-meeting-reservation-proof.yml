@@ -76,6 +76,9 @@ jobs:
               capture=next(s for s in job['steps'] if s.get('name','').startswith('Capture one independent'))
               fallback=next(s for s in job['steps'] if s.get('name','').startswith('Recover encrypted'))
               assert f'--checkpoint-out {lane}_checkpoint' in capture['run']
+              assert '240 - 45 - elapsed' in capture['run']
+              assert 'timeout --signal=TERM --kill-after=5s' in capture['run']
+              assert 'KYOTO_JOB_START_SECONDS' in job['steps'][0]['run']
               assert fallback['if']=='always()'
               assert job['steps'].index(capture)<job['steps'].index(fallback)
               uploads=[s for s in job['steps'] if s.get('uses','').startswith('actions/upload-artifact')]

@@ -1,0 +1,44 @@
+import hashlib,io,json,tempfile,unittest,zipfile
+from pathlib import Path
+from diagnostics.kyoto_generic_source_recovery import identity,exact_inventory,recover,REPO,SOURCE,CONDITION
+def run(path=CONDITION,title="kyoto-condition:20270104:utc-2330"):
+    return {"id":9,"head_repository":{"full_name":REPO},"head_branch":"main","event":"workflow_dispatch","status":"completed","conclusion":"failure","head_sha":"a"*40,"path":".github/workflows/"+path,"display_title":title}
+def bundle():
+    o=io.BytesIO()
+    with zipfile.ZipFile(o,"w") as z:
+        z.writestr("manifest.json","{}");z.writestr("originals.tar.gz.aesgcm",b"cipher")
+    return o.getvalue()
+def item(lane,blob,rid=9):
+    return {"id":10 if lane in ("moisture","pc") else 11,"name":f"kyoto-{lane}-{rid}-20270104",
+        "digest":"sha256:"+hashlib.sha256(blob).hexdigest(),"size_in_bytes":len(blob),"expired":False,"workflow_run":{"id":rid}}
+class GenericRecovery(unittest.TestCase):
+    def test_identity_and_scope(self):
+        self.assertEqual(identity(run(),9),("20270104",("moisture","cushion")))
+        self.assertEqual(identity(run(SOURCE,"kyoto-meeting:20270104:daytime:utc-0015"),9)[1],("pc","sp"))
+        for delta in ({"head_branch":"candidate"},{"event":"pull_request"},{"status":"in_progress"},{"display_title":"kyoto-condition:20270230"},{"path":".github/workflows/other.yml"}):
+            with self.assertRaises(ValueError):identity({**run(),**delta},9)
+    def test_partial_original_reopened_without_other_lane(self):
+        blob=bundle();a=item("moisture",blob)
+        def gather(day,**kw):
+            found=kw["api"](f"repos/{REPO}/actions/artifacts?per_page=100&page=1")
+            self.assertEqual(found["artifacts"],[a])
+            with tempfile.TemporaryDirectory() as d:
+                kw["download"](9,a["name"],Path(d))
+                self.assertEqual((Path(d)/"originals.tar.gz.aesgcm").read_bytes(),b"cipher")
+            with self.assertRaises(ValueError):kw["api"](f"repos/{REPO}/actions/runs/99")
+            return {"archive_receipts":[{"lane":"moisture","authenticated_originals":True}],"github_run_listing_complete":True}
+        v=recover(9,run(),{"total_count":1,"artifacts":[a]},gather=gather,key="key",api=None,fetch_zip=lambda i:blob,deadline=1)
+        self.assertEqual(v["lane_status"]["moisture"]["state"],"AUTHENTICATED_ORIGINAL_REPLAYED")
+        self.assertEqual(v["lane_status"]["cushion"]["state"],"ARTIFACT_ABSENT")
+        self.assertFalse(v["replay"]["github_run_listing_complete"])
+    def test_wrong_digest_and_duplicate_are_local(self):
+        blob=bundle();a=item("pc",blob);b=item("sp",blob)
+        found,errors=exact_inventory({"total_count":3,"artifacts":[a,a,b]},9,"20270104",("pc","sp"))
+        self.assertEqual(set(found),{"sp"});self.assertEqual(errors["pc"],"ARTIFACT_AMBIGUOUS")
+        def gather(day,**kw):
+            with tempfile.TemporaryDirectory() as d:
+                with self.assertRaisesRegex(ValueError,"artifact_zip_digest"):kw["download"](9,a["name"],Path(d))
+            return {"archive_receipts":[]}
+        v=recover(9,run(SOURCE,"kyoto-meeting:20270104:daytime"),{"total_count":2,"artifacts":[a,b]},gather=gather,key="key",api=None,fetch_zip=lambda i:b"wrong",deadline=1)
+        self.assertEqual(v["lane_status"]["pc"]["state"],"ORIGINAL_REPLAY_UNESTABLISHED")
+        self.assertEqual(v["source_network_requests"],0)
