@@ -144,20 +144,32 @@ def trusted_source_handoff(event, repo):
     run=event.get("workflow_run",{})
     head=run.get("head_repository")
     if (not isinstance(head,dict) or head.get("full_name")!=repo or run.get("head_branch")!="main"
-        or run.get("event")!="workflow_dispatch" or run.get("status")!="completed"
+        or run.get("event") not in ("workflow_dispatch","schedule") or run.get("status")!="completed"
         or str(run.get("path","")).split("@",1)[0] not in (".github/workflows/"+SOURCE,".github/workflows/"+FINAL,".github/workflows/"+SALE_REPORT)):
         return None
     title=run.get("display_title") or run.get("name") or ""
     rid=run.get("id")
     if str(run.get("path","")).split("@",1)[0]==".github/workflows/"+SALE_REPORT:
-        m=re.fullmatch(r"kyoto-market-sale-report:([0-9]{8})",title)
-        if not m or type(rid) is not int or rid<=0:return None
+        if type(rid) is not int or rid<=0:return None
         try:
-            day=meeting_day(m.group(1))
+            if run["event"]=="schedule":
+                # Exact legacy producer targeted yesterday (20261129 only).
+                # The handoff authenticates archive day and original bytes.
+                # A delayed/other-day run cannot infer a new meeting.
+                if title!="kyoto-market-sale-report:legacy-scheduled":return None
+                created=datetime.fromisoformat(run["created_at"].replace("Z","+00:00"))
+                if created.tzinfo is None or created.utcoffset()!=timedelta(0):return None
+                if created.astimezone(JST).strftime("%Y%m%d")!="20261130":return None
+                day="20261129"
+            else:
+                m=re.fullmatch(r"kyoto-market-sale-report:([0-9]{8})",title)
+                if not m:return None
+                day=meeting_day(m.group(1))
             # A failed acquisition can still have saved partial originals.
             # Completion starts a read-only archive replay, never another report fetch.
             return reservation(day,"handoff",f"sale-report-{rid}")
-        except ValueError:return None
+        except (ValueError,KeyError,TypeError,AttributeError):return None
+    if run.get("event")!="workflow_dispatch":return None
     if str(run.get("path","")).split("@",1)[0]==".github/workflows/"+FINAL:
         m=re.fullmatch(r"kyoto-final-odds:([0-9]{8})(?::[A-Za-z0-9_-]{1,64})?",title)
         return reservation(m.group(1),"handoff",f"final-{rid}") if m and type(rid) is int and rid>0 else None

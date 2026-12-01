@@ -1,0 +1,35 @@
+name: E77 independently recover the actual official report
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'diagnostics/impl77_official_report_recovery.py'
+      - '.github/workflows/impl77-official-report-recovery.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  actual-official-evidence:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ARCHIVE_KEY: ${{ secrets.KYOTO_JRA_ARCHIVE_AES256_HEX }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11.18'
+      - run: python -m pip install --no-deps beautifulsoup4==4.15.0 soupsieve==4.1.3 typing-extensions==4.16.0 cryptography==46.0.7 cffi==2.1.1 pycparser==3.12 pymupdf==1.26.5
+      - run: python -m diagnostics.impl77_official_report_recovery
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: kyoto-e77-official-evidence-recovery
+          path: official-evidence-recovery/
+          if-no-files-found: error
+          retention-days: 90
