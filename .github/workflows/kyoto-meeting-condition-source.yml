@@ -35,6 +35,8 @@ jobs:
       KYOTO_CUSHION_HTTP_APPROVED: 'YES'
       KYOTO_MOISTURE_HTTP_APPROVED: 'NO'
     steps:
+      - name: Record actual runner start for condition preservation reserve
+        run: echo "KYOTO_JOB_START_SECONDS=$(cut -d. -f1 /proc/uptime)" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
         with:
           ref: ${{ env.COLLECTOR_SHA }}
@@ -53,7 +55,10 @@ jobs:
           require_meeting_day(os.environ['KYOTO_TARGET_DAY'])
           assert re.fullmatch(r'[0-9a-fA-F]{64}',os.environ['ARCHIVE_KEY'])
           PY
-          python -m diagnostics.kyoto_impl36_cushion_capture --day "$KYOTO_TARGET_DAY" --out cushion_sealed --checkpoint-out cushion_checkpoint
+          elapsed=$(( $(cut -d. -f1 /proc/uptime) - KYOTO_JOB_START_SECONDS ))
+          remaining=$(( 240 - 45 - elapsed ))
+          if (( remaining < 1 )); then remaining=1; fi
+          timeout --signal=TERM --kill-after=5s "${remaining}s" python -m diagnostics.kyoto_impl36_cushion_capture --day "$KYOTO_TARGET_DAY" --out cushion_sealed --checkpoint-out cushion_checkpoint
       - name: Recover encrypted cushion checkpoint if final archive is absent
         if: always()
         run: |
@@ -93,6 +98,8 @@ jobs:
       KYOTO_CUSHION_HTTP_APPROVED: 'NO'
       KYOTO_MOISTURE_HTTP_APPROVED: 'YES'
     steps:
+      - name: Record actual runner start for condition preservation reserve
+        run: echo "KYOTO_JOB_START_SECONDS=$(cut -d. -f1 /proc/uptime)" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
         with:
           ref: ${{ env.COLLECTOR_SHA }}
@@ -111,7 +118,10 @@ jobs:
           require_meeting_day(os.environ['KYOTO_TARGET_DAY'])
           assert re.fullmatch(r'[0-9a-fA-F]{64}',os.environ['ARCHIVE_KEY'])
           PY
-          python -m diagnostics.kyoto_impl44_moisture_capture --day "$KYOTO_TARGET_DAY" --out moisture_sealed --checkpoint-out moisture_checkpoint
+          elapsed=$(( $(cut -d. -f1 /proc/uptime) - KYOTO_JOB_START_SECONDS ))
+          remaining=$(( 240 - 45 - elapsed ))
+          if (( remaining < 1 )); then remaining=1; fi
+          timeout --signal=TERM --kill-after=5s "${remaining}s" python -m diagnostics.kyoto_impl44_moisture_capture --day "$KYOTO_TARGET_DAY" --out moisture_sealed --checkpoint-out moisture_checkpoint
       - name: Recover encrypted moisture checkpoint if final archive is absent
         if: always()
         run: |
