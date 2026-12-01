@@ -79,6 +79,47 @@ with tempfile.TemporaryDirectory() as tmp:
     env={**os.environ,"KYOTO_WEEKEND_HTTP_APPROVED":"NO","PYTHONPATH":str(runtime)}
     for k in ("ARCHIVE_KEY","GH_TOKEN","GITHUB_TOKEN"):env.pop(k,None)
     return json.loads(subprocess.check_output([sys.executable,"-c",source],cwd=runtime,env=env,text=True,timeout=25))
+def historical_groups(fixed,verified_prior):
+    """Count only uniquely identified, independently verified obligations.
+    The original fixed inventory sizes are not changed by applicability.
+    The previously verified ledger is input, not a hardcoded count."""
+    expected={"prestart_moisture":48,"finality_correction":23,"early_market":17,"official_non_sale":1}
+    if fixed.get("fixed")!={"stages":6,"items":89,"risks":25} or fixed.get("groups")!=expected:
+        raise ValueError("fixed_inventory_changed")
+    if not isinstance(verified_prior,dict) or verified_prior.get("fixed")!=fixed["fixed"] or verified_prior.get("groups")!=expected:
+        raise ValueError("verified_prior_inventory_changed")
+    closed=fixed.get("closed");verified=verified_prior.get("closed")
+    if not isinstance(closed,list) or not isinstance(verified,list):raise ValueError("closed_records_invalid")
+    prior={}
+    for row in verified:
+        if not isinstance(row,dict) or not isinstance(row.get("id"),str) or not row["id"] or row["id"] in prior:
+            raise ValueError("duplicate_or_invalid_verified_item")
+        prior[row["id"]]=row
+    groups={k:{"total":v,"closed":0} for k,v in expected.items()}
+    seen=set()
+    for row in closed:
+        if not isinstance(row,dict) or not isinstance(row.get("id"),str) or row["id"] in seen or prior.get(row["id"])!=row:
+            raise ValueError("item_without_independent_proof_or_duplicate")
+        g=row.get("group")
+        if g not in groups:raise ValueError("unknown_item_group")
+        seen.add(row["id"]);groups[g]["closed"]+=1
+        if groups[g]["closed"]>groups[g]["total"]:raise ValueError("item_group_overcount")
+    # No accidental regression of an independently closed item.
+    if seen!=set(prior):raise ValueError("verified_item_dropped")
+    return groups
+
+def summarize_fixed(stages,groups,risk):
+    total_items=sum(v["total"] for v in groups.values())
+    closed_items=sum(v["closed"] for v in groups.values())
+    if total_items!=89 or len(stages)!=6 or risk["total"]!=25:raise ValueError("fixed_inventory_changed")
+    # Stage E06 has a direct fixed-risk completion condition. Other stages
+    # retain their independent actual-execution requirements; the current
+    # evidence does not meet those requirements, not a display constant.
+    stages["E06"]["formally_closed"]=risk["independently_closed"]==risk["total"]
+    return {"stages":{"total":len(stages),"closed":sum(x["formally_closed"] for x in stages.values())},
+        "items":{"total":total_items,"closed":closed_items,"remaining":total_items-closed_items},
+        "risks":{"total":risk["total"],"closed":risk["independently_closed"],"closure_eligible":risk["closure_eligible"]}}
+
 def main():
     assert os.environ["GITHUB_REPOSITORY"]==REPO
     root=Path.cwd();runtime=(root/"verified-collector").resolve()
@@ -106,14 +147,22 @@ def main():
     risk=worklist(report,reg,resolutions=resolutions,stages={k:stages[v] for k,v in RISK_STAGES.items()},production=production)
     assert risk["register_blob"]==REGISTER_BLOB and risk["total"]==25
     fixed=json.loads((root/"audit/kyoto_fixed_emergency_progress.json").read_text())
-    assert fixed["fixed"]=={"stages":6,"items":89,"risks":25} and sum(fixed["groups"].values())==89
-    assert len(fixed["closed"])==1 and fixed["closed"][0]["id"]=="R9_BRACKET_QUINELLA_OFFICIAL_NONSALE_EVIDENCE"
+    # Reuse the exact successful E78 main proof, not the current ledger's
+    # own closed flag. Read the already-proved E81 result, not a literal 12.
+    verified=member(archive(15439275094,46545045121,"d7dcc6c7fdc7ae52b2bafd34500fa455a682c6dfb1ef7bfacc81c3bd52e7905e"),"fixed_progress.json")
+    groups=historical_groups(fixed,verified)
+    result_proof=member(archive(15441357309,46551975889,"2604a48ef2303cf25be2a7c4209c4a1ffc7e4e20daa35ddb3876b29f7e5ec899"),"report.json")
+    assert result_proof["day"]=="20261129" and result_proof["strict_finality_credit"]==0
+    groups["finality_correction"].update(supporting_result_order_matches=result_proof["combined_order_matches"],strict_correction_history=result_proof["correction_history_certified"])
+    groups["prestart_moisture"]["future_route"]="E02"
+    groups["early_market"]["future_route"]="E01"
+    unmet={"E01":"actual early prestart market coverage","E02":"actual prestart moisture coverage",
+           "E03":"strict finality and correction chronology","E04":"actual runner-loss durable recovery",
+           "E05":"actual autonomous cause repair and applied recovery","E06":"remaining fixed risk closures"}
+    for k,v in stages.items():v["unmet_closure_requirement"]=unmet[k]
     result={"schema":"kyoto_fixed_convergence_progress.v2","day":"20261129","production":production,
-        "fixed":{"stages":{"total":6,"closed":0},"items":{"total":89,"closed":1,"remaining":88},
-                 "risks":{"total":25,"closed":risk["independently_closed"],"closure_eligible":risk["closure_eligible"]}},
-        "stages":list(stages.values()),"historical_groups":{"prestart_moisture":{"total":48,"closed":0,"future_route":"E02"},
-        "finality_correction":{"total":23,"closed":0,"supporting_result_order_matches":12,"strict_correction_history":False},
-        "early_market":{"total":17,"closed":0,"future_route":"E01"},"official_non_sale":{"total":1,"closed":1}},
+        "fixed":summarize_fixed(stages,groups,risk),
+        "stages":list(stages.values()),"historical_groups":groups,
         "risk_rows_with_stage_evidence":sum(bool(x["progress_evidence"]) for x in risk["rows"]),
         "actual_g03_card_bindings":len(cards),"source_http_requests":0,"fixed_denominator_changed":False,
         "full_data_acquisition_certified":False}
