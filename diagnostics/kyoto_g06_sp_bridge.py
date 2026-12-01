@@ -47,14 +47,37 @@ def anchors(root,day,now):
     # Never select among contradictory same-race navigation links.
     return "DISCOVERY_ORIGINALS_REPLAYED",{n:next(iter(v.values())) for n,v in found.items() if len(v)==1}
 
+def recoverable_pc_gap(row,observer):
+    """No alternative source following a documented access refusal.
+    A saved original or exact missing official link is a local data gap.
+    Unknown network failure does not authorize a new alternate request."""
+    if not isinstance(observer,dict):return False
+    error=" ".join(str(observer.get(k,"")) for k in ("state","error_class","error_code","reason","http_status"))
+    blocked=("401","403","429","redirect","forbidden","denied","unauthorized","permission","unverified_http_response")
+    if any(t in error.lower() for t in blocked):return False
+    if not isinstance(row,dict):return False
+    reason=" ".join(str(row.get(k,"")) for k in ("error","reason","http_status"))
+    if any(t in reason.lower() for t in blocked):return False
+    if row.get("state")=="OFFICIAL_LINK_NOT_OBSERVED":return True
+    if row.get("state")=="ROSTER_AND_START_VERIFIED_OFFLINE":return True
+    if row.get("state")!="SOURCE_OR_PARSE_FAILED":return False
+    if row.get("original_sha256") and row.get("captured_at_utc"):return True
+    return row.get("error") in ("TimeoutError","ConnectionError","ConnectionResetError","ConnectionAbortedError","ConnectionRefusedError") or (row.get("error")=="HTTPError" and bool(re.search(r"\b(?:404|408|500|502|503|504)\b",reason)))
+
 class ObservedSPFallback:
     def __init__(self,root,day,transport,pacer,*,deadline,clock=time.monotonic,wall=lambda:datetime.now(timezone.utc),discovery=discover):
         self.root=Path(root);self.day=day;self.transport=transport;self.pacer=pacer
         self.deadline=deadline;self.clock=clock;self.wall=wall;self.discovery=discovery
-        self.state="NOT_YET_NEEDED";self.found={}
+        self.state="NOT_YET_NEEDED";self.found={};self.raw_attempts=set()
     def __call__(self,spec,verified_start_utc):
         if spec.race_day!=self.day or spec.venue!="京都":return {"state":"SP_ANCHOR_WRONG_MEETING"}
-        if self.clock()>=self.deadline or self.wall()>=utc(verified_start_utc):return {"state":"SP_ANCHOR_NO_REMAINING_TIME"}
+        if self.wall()>=utc(verified_start_utc):return {"state":"SP_ANCHOR_NO_REMAINING_TIME"}
+        result=self.anchor_for_race(spec.race_number)
+        if self.wall()>=utc(verified_start_utc):return {"state":"SP_ANCHOR_NO_REMAINING_TIME"}
+        return result
+    def anchor_for_race(self,race):
+        if type(race) is not int or not 1<=race<=12:return {"state":"SP_ANCHOR_INVALID_RACE"}
+        if self.clock()>=self.deadline:return {"state":"SP_ANCHOR_NO_REMAINING_TIME"}
         if getattr(self.transport,"stop_reason",None) is not None:return {"state":"SP_ACCESS_OR_TRANSPORT_STOPPED"}
         if self.state=="NOT_YET_NEEDED":
             self.state="SP_DISCOVERY_ATTEMPTED"
@@ -65,7 +88,58 @@ class ObservedSPFallback:
                 self.state="SP_ANCHOR_REPLAY_UNAVAILABLE"
         if getattr(self.transport,"stop_reason",None) is not None:return {"state":"SP_ACCESS_OR_TRANSPORT_STOPPED"}
         if self.state!="DISCOVERY_ORIGINALS_REPLAYED":return {"state":self.state}
-        v=self.found.get(spec.race_number)
+        v=self.found.get(race)
         if v is None:return {"state":"SP_ANCHOR_NOT_UNIQUELY_OBSERVED"}
-        if self.clock()>=self.deadline or self.wall()>=utc(verified_start_utc):return {"state":"SP_ANCHOR_NO_REMAINING_TIME"}
+        if self.clock()>=self.deadline:return {"state":"SP_ANCHOR_NO_REMAINING_TIME"}
         return dict(v)
+
+    def capture_missing(self,race,*,claim_client=None,claim_slot=None,claim_owner=None,claim_clock=None,claim_now_epoch=None):
+        """Collect actual SP originals when PC cannot supply a usable input.
+        Use the existing raw SP collector; never synthesize a cutoff or mark
+        a raw collection verified. The day union independently reopens it.
+        Keep the existing shared-lease rule, and never claim completion for
+        uncertified market originals. No retries of the same race here."""
+        from diagnostics.kyoto_sp_observed_source import capture_verified_sp_seed
+        if race in self.raw_attempts:return {"state":"SP_RAW_ALREADY_ATTEMPTED"}
+        if self.clock()>=self.deadline:return {"state":"SP_ANCHOR_NO_REMAINING_TIME"}
+        if getattr(self.transport,"stop_reason",None) is not None:return {"state":"SP_ACCESS_OR_TRANSPORT_STOPPED"}
+        result={"state":"SP_RAW_NOT_ATTEMPTED","both_markets_verified":False}
+        lease=None;lease_key=None;now=None
+        try:
+            if claim_client is not None:
+                from diagnostics.kyoto_shared_capture_reservation import key
+                lease_key=key(day=self.day,slot=claim_slot,race=race,channel="SP",market="racecard")
+                try:
+                    now=int(claim_clock()) if claim_clock is not None else claim_now_epoch
+                    if type(now) is not int or now<=0:raise ValueError("claim_clock_invalid")
+                    lease=claim_client.claim(claim_key=lease_key,owner=claim_owner,now_epoch=now,lease_seconds=1800)
+                    result["claim_state"]=lease["state"]
+                except Exception as exc:
+                    result.update(state="SP_RAW_COORDINATOR_UNCONFIRMED",claim_state="COORDINATOR_UNCONFIRMED",claim_error_class=type(exc).__name__)
+                    return result
+                if not lease.get("must_fetch"):
+                    result["state"]="SHARED_SLOT_OWNED_OR_DONE_REUSE_NEXT_SLOT"
+                    return result
+            anchor=self.anchor_for_race(race)
+            if anchor.get("state")!="VERIFIED_OBSERVED_SP_ANCHOR":
+                result["state"]=anchor.get("state","SP_ANCHOR_UNAVAILABLE");return result
+            self.raw_attempts.add(race)
+            staging=self.root.parent/f"sp_stage_{race:02d}"
+            staging.mkdir(exist_ok=False)
+            try:
+                captured=capture_verified_sp_seed(staging,race_day=self.day,race_number=race,
+                    source_url=anchor["url"],opener=self.transport,pacer=self.pacer,include_odds=True)
+                result.update(state="SP_RAW_FALLBACK_RETAINED" if captured.get("racecard_fetched") else "SP_RAW_FALLBACK_UNAVAILABLE",
+                    racecard_fetched=captured.get("racecard_fetched") is True,
+                    sp_market_state=captured.get("sp_market_state","NOT_ATTEMPTED"))
+            except Exception as exc:
+                result.update(state="SP_RAW_FALLBACK_EXCEPTION_ORIGINALS_RETAINED",error_class=type(exc).__name__)
+        finally:
+            if lease is not None and lease.get("must_fetch"):
+                try:
+                    released=claim_client.abandon(claim_key=lease_key,owner=claim_owner,generation=lease["generation"],
+                        now_epoch=int(claim_clock()) if claim_clock is not None else now)
+                    result["claim_commit_state"]="RELEASED_FOR_RETRY" if released["released"] else "FENCE_REJECTED"
+                except Exception:
+                    result["claim_commit_state"]="RELEASE_UNCONFIRMED_LEASE_EXPIRES"
+        return result

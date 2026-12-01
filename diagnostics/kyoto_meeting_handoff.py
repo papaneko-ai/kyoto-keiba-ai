@@ -63,6 +63,7 @@ def gather(day,*,repo,key,api,download,next_day=None,clock=time.monotonic,deadli
     # A slow, expanding repository-wide index must not starve actual replay.
     # Retain contributions by (run,lane) until duplicate identities are resolved.
     slot_entries={};sp_pending={};sp_entries={};condition_entries={};receipt_entries={};run_meta={};named_entries={};raw_entries={}
+    embedded_sp_pending={};embedded_sp_entries={};embedded_named={}
     budget_exhausted=False
     def named_rows(raw,lane,slot):
         result={}
@@ -177,6 +178,8 @@ def gather(day,*,repo,key,api,download,next_day=None,clock=time.monotonic,deadli
                     else:
                         if lane=="pc" and receipt.get("channel") not in ("PC",None):raise ValueError("source_receipt_channel")
                         if lane=="auxiliary" and receipt.get("schema")!="kyoto_impl30_auxiliary_refresh.v1":raise ValueError("source_receipt_channel")
+                        if lane=="pc" and (raw/"sp_discovery_receipt.json").is_file() and any(raw.glob("r*_sp_receipt.json")):
+                            embedded_sp_pending[ident]=(raw,info)
                         slot=extract_slot(raw,day,rid)
                         slot_entries[ident]=slot
                         receipt_entries[ident]={**info,"replayed_races":len(slot.get("races",{}))}
@@ -206,11 +209,32 @@ def gather(day,*,repo,key,api,download,next_day=None,clock=time.monotonic,deadli
                 named_entries[ident]=named_rows(raw,lane,slot)
             except Exception as exc:
                 errors.append({"run_id":rid,"lane":lane,"stage":"ARCHIVE_REPLAY","error_class":type(exc).__name__})
-        sp_slots=[sp_entries[k] for k in sorted(sp_entries) if k not in conflicts]
+        # A PC archive can contain independently observed SP fallback bytes.
+        # Use the same SP original reader with the authenticated parent run;
+        # do not manufacture a second artifact identity or replace PC proof.
+        for ident,(raw,info) in sorted(embedded_sp_pending.items()):
+            if ident in conflicts:continue
+            rid,lane=ident
+            try:
+                post=check_originals(raw,day=day,channel="SP")
+                if post.get("state")=="SP_PROVENANCE_REJECTED":raise ValueError("embedded_sp_provenance")
+                slot=assess(raw,day,rid,post,assess_checked(raw,day,post),pc_context)
+                if slot.get("races") or slot.get("sp_card_weight_observations") or slot.get("market_original_observations"):
+                    embedded_sp_entries[ident]=slot
+                    embedded_named[ident]=named_rows(raw,"sp",slot)
+                    if ident in receipt_entries:
+                        receipt_entries[ident]["embedded_sp_replayed_races"]=len(slot.get("races",{}))
+                        receipt_entries[ident]["embedded_sp_market_originals"]=len(slot.get("market_original_observations",[]))
+            except Exception as exc:
+                errors.append({"run_id":rid,"lane":lane,"stage":"EMBEDDED_SP_REPLAY","error_class":type(exc).__name__})
+        sp_slots=[sp_entries[k] for k in sorted(sp_entries) if k not in conflicts]+[embedded_sp_entries[k] for k in sorted(embedded_sp_entries) if k not in conflicts]
         conditions=[condition_entries[k] for k in sorted(condition_entries) if k not in conflicts]
         receipts=[receipt_entries[k] for k in sorted(receipt_entries,key=lambda x:((0 if x[1] in ("pc","auxiliary") else 1 if x[1]=="sp" else 2),x[0],x[1])) if k not in conflicts]
         named_candidates={}
         for ident,rows in sorted(named_entries.items()):
+            if ident not in conflicts:
+                for race,named in rows.items():named_candidates.setdefault(race,[]).append(named)
+        for ident,rows in sorted(embedded_named.items()):
             if ident not in conflicts:
                 for race,named in rows.items():named_candidates.setdefault(race,[]).append(named)
         coverage=combine(day,slots,sp_slots=sp_slots)

@@ -143,6 +143,7 @@ def capture(day: str, channel: str, output: str, *, live: bool,
             g03={"complete":False,"network_requests_started":0}
             stream=None
             rejected_inputs={}
+            pc_gap_states={}
             def advance(expected_race=None):
                 nonlocal stream,g03
                 if stream is None:return None
@@ -159,6 +160,9 @@ def capture(day: str, channel: str, output: str, *, live: bool,
                     return None
                 if expected_race is None:return None
                 if race!=expected_race:raise ValueError("incremental_race_order_mismatch")
+                try:
+                    pc_gap_states[race]=json.loads((staging/"g03_receipt.json").read_text(encoding="utf8"))["races"][str(race)]
+                except (OSError,ValueError,KeyError,TypeError):pass
                 from diagnostics.kyoto_g03_to_g06_input_adapter import records_from_g03
                 return records_from_g03(staging,day=day,skip_invalid_races=True,
                     rejections=rejected_inputs)[race]
@@ -206,6 +210,16 @@ def capture(day: str, channel: str, output: str, *, live: bool,
                                 deadline=g06_sealing_reserve_deadline,clock=time.monotonic)
                             route_options={"sp_resolver":bridge}
                             route_options["openers"]={"PC":pc_client,"SP":sp_transport}
+                            if incremental:
+                                def missing_sp(race):
+                                    # Only recover local PC gaps. A refusal or
+                                    # unclassified transport failure is never
+                                    # an invitation to bypass the source.
+                                    from diagnostics.kyoto_g06_sp_bridge import recoverable_pc_gap
+                                    if not recoverable_pc_gap(pc_gap_states.get(race),result):
+                                        return {"state":"PC_GAP_REFUSAL_OR_UNESTABLISHED","both_markets_verified":False}
+                                    return bridge.capture_missing(race,**claim_options)
+                                route_options["missing_record_capture"]=missing_sp
                         else:
                             route_options["openers"]={"PC":pc_client}
                         markets=run_twelve(g06_root,records=source_inputs,

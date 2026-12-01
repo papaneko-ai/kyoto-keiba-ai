@@ -70,7 +70,7 @@ def run_twelve(root, *, records, authorized_live_http=False, runner=None,
                request_pacer=None,openers=None,claim_client=None,claim_slot=None,
                claim_owner=None,claim_now_epoch=None,claim_clock=None,
                capture_deadline_monotonic=None,monotonic_clock=None,before_race=None,
-               market_primary_by_race=None,sp_resolver=None,market_seed_cache=None,record_supplier=None,expected_day=None):
+               market_primary_by_race=None,sp_resolver=None,market_seed_cache=None,record_supplier=None,expected_day=None,missing_record_capture=None):
     """records: 12 entries indexed 1..12; missing links explicitly None.
 
     Requires a fresh output directory. Every valid record carries an existing
@@ -88,6 +88,9 @@ def run_twelve(root, *, records, authorized_live_http=False, runner=None,
             not isinstance(expected_day,str) or not re.fullmatch(r"[0-9]{8}",expected_day)
             or any(x is not None for x in records.values())):
         raise SourceChainError("invalid_incremental_record_supplier")
+    if missing_record_capture is not None and (not callable(missing_record_capture) or record_supplier is None
+            or not authorized_live_http or runner is not None):
+        raise SourceChainError("missing_record_capture_scope_invalid")
     base=Path(root)
     if base.exists() or base.is_symlink() or not base.parent.is_dir():
         raise SourceChainError("new_output_directory_required")
@@ -160,6 +163,17 @@ def run_twelve(root, *, records, authorized_live_http=False, runner=None,
             continue
         if item is None:
             entry["state"]="OFFICIAL_LINK_NOT_OBSERVED"
+            if missing_record_capture is not None:
+                try:
+                    fallback=missing_record_capture(race)
+                    entry["missing_pc_sp_raw_recovery"]=fallback
+                    if isinstance(fallback,dict):
+                        entry["state"]=fallback.get("state","SP_RAW_STATE_UNESTABLISHED")
+                        for k in ("claim_state","claim_commit_state","claim_error_class"):
+                            if k in fallback:entry[k]=fallback[k]
+                except Exception as exc:
+                    entry["missing_pc_sp_raw_error_class"]=type(exc).__name__
+            # No raw-only result earns independent market credit here.
             results.append(entry)
             continue
         try:
