@@ -28,8 +28,21 @@ def header_start(raw,day,race):
         and t.parent.name not in ("script","style","title") and t.find_parent("a") is None)
     y,m,d=int(day[:4]),int(day[4:6]),int(day[6:])
     date=rf"{y}年\s*0?{m}月\s*0?{d}日"
-    identities=re.findall(date+r".{0,90}?京都.{0,80}?(?<!\d)(0?[1-9]|1[0-2])\s*(?:レース|R)(?!\d)",before,re.I)
-    if not identities or {int(n) for n in identities}!={race}:raise ValueError("header_meeting_race_identity")
+    # Actual PC uses a current race_header in the roster table caption,
+    # not an element preceding the table. Never traverse horse rows.
+    captions=tables[0].find_all("caption",recursive=False)
+    headers=[h for cap in captions for h in cap.select(".race_header")]
+    if len(headers)>1:raise ValueError("ambiguous_current_header")
+    if headers:
+        scope=headers[0].get_text(" ",strip=True)
+        dates=re.findall(r"(20\d{2})年\s*(\d{1,2})月\s*(\d{1,2})日",scope)
+        numbers={int(n) for n in re.findall(r"(?<!\d)(0?[1-9]|1[0-2])\s*(?:レース|R)(?!\d)",scope,re.I)}
+        if {tuple(map(int,x)) for x in dates}!={(y,m,d)} or "京都" not in scope or numbers!={race}:
+            raise ValueError("caption_meeting_race_identity")
+        before=scope
+    else:
+        identities=re.findall(date+r".{0,90}?京都.{0,80}?(?<!\d)(0?[1-9]|1[0-2])\s*(?:レース|R)(?!\d)",before,re.I)
+        if not identities or {int(n) for n in identities}!={race}:raise ValueError("header_meeting_race_identity")
     times={(int(h),int(m)) for h,m in re.findall(r"発走(?:予定)?(?:時刻)?\s*[:：]?\s*([01]?\d|2[0-3]):([0-5]\d)",before)
            +re.findall(r"発走(?:予定)?(?:時刻)?\s*[:：]?\s*([01]?\d|2[0-3])\s*時\s*([0-5]?\d)\s*分",before)}
     if len(times)!=1:raise ValueError("header_start_ambiguous")

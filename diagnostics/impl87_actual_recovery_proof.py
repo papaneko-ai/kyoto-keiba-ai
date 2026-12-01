@@ -46,7 +46,14 @@ def main():
         rid,aid,_,_=SOURCES["aux"]
         doc=json.loads((pc/"g03_receipt.json").read_text())
         p=proofs(pc,DAY,rid,aid)
-        assert "12" in p,{"header_cutoffs":sorted(p)}
+        if "12" not in p:
+            from diagnostics.kyoto_condition_cutoff_replay import header_start
+            from bs4 import BeautifulSoup
+            raw=(pc/"g03_official_racecard_12.html").read_bytes()
+            soup=BeautifulSoup(raw.decode("cp932",errors="replace"),"html.parser")
+            print("E87_HEADER_LAYOUT",[(x.name,x.get("class",[]),x.get_text(" ",strip=True)[:160]) for x in soup.select("caption .race_header")],flush=True)
+            header_start(raw,DAY,12)
+            raise AssertionError("authenticated_header_unavailable")
         assert p["12"]["source_sha256"]==doc["races"]["12"]["original_sha256"]
         assert p["12"]["captured_at_utc"]==doc["races"]["12"]["captured_at_utc"]
         from datetime import datetime,timezone,timedelta
@@ -59,9 +66,10 @@ def main():
         condition={"run_id":m_rid,"artifact_id":m_aid,"lane":"moisture","observation":obs,"source_kind":"HISTORICAL_RESEARCH"}
         got=combine(DAY,with_cutoff,[condition])
         assert len(got["observations"])==4 and not any(got["prestart_counts"].values())
-        # Even a hypothetical change to source class must not turn a
-        # post-start observation into a prestart capture.
-        late=combine(DAY,with_cutoff,[{**condition,"source_kind":"AUTHENTICATED_CAPTURE"}])
+        # Separate simulated late-capture test. Do not relabel the actual
+        # historical research acquisition as authenticated live capture.
+        simulated={**obs,"captured_at_utc":max(v["start_utc"] for v in p.values())}
+        late=combine(DAY,with_cutoff,[{**condition,"observation":simulated,"source_kind":"AUTHENTICATED_CAPTURE"}])
         assert not any(late["prestart_counts"].values())
         # Original bytes not changed; a wrong declared digest in a
         # simulated receipt must invalidate the affected header.
