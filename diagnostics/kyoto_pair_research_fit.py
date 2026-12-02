@@ -14,6 +14,8 @@ MASS="body_weight_kg";DELTA="body_weight_change_kg"
 DATE=(ACT,REST);EXTENDED=(ACT,REST,MASS,DELTA)
 WORK_COUNT="workout_observed_record_count_14d";WORK_REST="days_since_latest_workout";WORK_SPEED="workout_comparable_speed_relative"
 WORKOUT=EXTENDED+(WORK_COUNT,WORK_REST,WORK_SPEED)
+FORM="recent_three_mean_finish_percentile";AGE="age_years";ASSIGNED="assigned_weight_kg";WINS="recent_three_wins"
+PROFILE=WORKOUT+(FORM,AGE,ASSIGNED,WINS)
 def canonical(o):return json.dumps(o,sort_keys=True,ensure_ascii=False,separators=(",",":"),allow_nan=False).encode()
 def digest(o):return sha256(canonical(o)).hexdigest()
 def require(ok,why):
@@ -45,9 +47,21 @@ def transform(k,v):
     if k==WORK_SPEED:
         require(-1<=v<=1,"workout speed relative")
         return v*10
+    if k==FORM:
+        require(0<=v<=1,"prior form range")
+        return v
+    if k==AGE:
+        require(type(v) is int and 2<=v<=30,"age range")
+        return (v-4)/4
+    if k==ASSIGNED:
+        require(35<=v<=85,"assigned weight range")
+        return (v-55)/10
+    if k==WINS:
+        require(type(v) is int and 0<=v<=3,"prior wins range")
+        return v/3
     raise ValueError("unknown feature")
 def matrix(card,features):
-    require(tuple(features) in (DATE,EXTENDED,WORKOUT),"feature contract")
+    require(tuple(features) in (DATE,EXTENDED,WORKOUT,PROFILE),"feature contract")
     rows=sorted((r for r in card["rows"] if not r["cancelled"]),key=lambda r:r["number"])
     nums=[r["number"] for r in rows];frames={r["number"]:r["frame"] for r in rows}
     require(2<=len(nums)<=18 and len(set(nums))==len(nums) and all(type(n) is int and 1<=n<=18 for n in nums),"runner identity")

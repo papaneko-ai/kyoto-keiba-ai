@@ -1,0 +1,46 @@
+name: E98 actual 14-race future research bank
+on:
+  pull_request:
+    branches: [main]
+    paths: ['diagnostics/kyoto_future_research_bank.py','diagnostics/impl98_actual_future_bank.py','tests/test_kyoto_future_research_bank.py','.github/workflows/impl98-future-bank.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  bank:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    env:
+      GH_TOKEN: ${{ github.token }}
+      KYOTO_WEEKEND_HTTP_APPROVED: 'NO'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: '8f21bd23e68968aa683171712a3deeb649a20d7f'
+          path: verified-collector
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11.18'
+      - run: python -m pip install --no-deps cryptography==46.0.7 cffi==2.1.1 pycparser==3.12
+      - run: |
+          cp diagnostics/impl90_actual_p3_replay.py diagnostics/kyoto_pair_research_fit.py diagnostics/kyoto_research_feature_intake.py diagnostics/kyoto_future_research_bank.py diagnostics/impl98_actual_future_bank.py verified-collector/diagnostics/
+          cp tests/test_kyoto_future_research_bank.py tests/test_kyoto_pair_research_fit.py verified-collector/tests/
+          cd verified-collector
+          python -m unittest -v tests.test_kyoto_future_research_bank tests.test_kyoto_pair_research_fit
+      - run: |
+          cd verified-collector
+          python -m diagnostics.impl98_actual_future_bank
+        env:
+          ARCHIVE_KEY: ${{ secrets.KYOTO_JRA_ARCHIVE_AES256_HEX }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kyoto-future-research-bank
+          path: p3-future-research-bank/
+          if-no-files-found: error
+          retention-days: 90
