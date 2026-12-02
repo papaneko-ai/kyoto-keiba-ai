@@ -5,7 +5,7 @@ import json,os,socket
 from pathlib import Path
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from diagnostics.impl90_actual_p3_replay import archive,read,sha,canonical,gh
-from diagnostics.kyoto_future_source_bridge import load_bank,api,REPO
+from diagnostics.kyoto_future_source_bridge import load_bank,api,REPO,cached_cards
 from diagnostics.kyoto_future_research_bank import packet,verify_freeze
 from diagnostics.kyoto_pair_research_fit import require,utc
 def decode(raw,key,rid):
@@ -21,6 +21,9 @@ def key(v):
 def audit(body,bank,available,*,created,completed,zip_digest):
     p=body["packet"];cards={key(k):v for k,v in body["inputs"].items()}
     require(p["bank_available_utc"]==utc(available).isoformat(),"actual bank time")
+    if "slot_cache" in body:
+        cached,_=cached_cards(body["slot_cache"],body["slot_cache"]["day"])
+        require(cached==cards and body["slot_cache"]["archive_refs"]==body["archive_refs"],"source cache recomputation")
     # Recompute every probability from the authenticated encrypted packet,
     # rather than trusting success or the packet's own freeze field.
     recomputed=packet(cards,bank,decision_utc=p["decision_utc"],mode="PROSPECTIVE_CANDIDATE",bank_available_utc=available)
@@ -30,7 +33,7 @@ def audit(body,bank,available,*,created,completed,zip_digest):
         "source_run":body["source_run"],"artifact_created_utc":utc(created).isoformat(),"races":states,
         "prestart_artifact_races":sum(v["state"]=="PRESTART_ARTIFACT_TIME_VERIFIED" for v in states.values()),
         "late_artifact_races":sum(v["state"]=="ARTIFACT_TOO_LATE" for v in states.values()),
-        "packet_recomputed":True,"source_originals_reopened":False,"source_http_requests":0,
+        "packet_recomputed":True,"slot_cache_recomputed":"slot_cache" in body,"source_originals_reopened":False,"source_http_requests":0,
         "independent_future_results_scored":0,"production_eligible":False}
 def denied(*a,**k):raise RuntimeError("source network forbidden")
 def main():
@@ -59,11 +62,15 @@ def main():
     day,lanes=identity(src,source)
     require(src["path"].split("@",1)[0]==".github/workflows/kyoto-meeting-source.yml","source workflow")
     require(utc(src["updated_at"])<=utc(body["packet"]["decision_utc"]),"source run after computation")
+    require(body["slot_cache"]["day"]==day,"source cache day")
+    source_runs={source:src}
     for ref in body["archive_refs"]:
         sr,aid,lane,head,digest=ref
-        require(sr==source and head==src["head_sha"] and lane in lanes,"source ref")
+        if sr not in source_runs:source_runs[sr]=api(f"repos/{REPO}/actions/runs/{sr}")
+        rr=source_runs[sr];rd,rl=identity(rr,sr)
+        require(rd==day and rr["path"].split("@",1)[0]==".github/workflows/kyoto-meeting-source.yml" and head==rr["head_sha"] and lane in rl and utc(rr["updated_at"])<=utc(body["packet"]["decision_utc"]),"source ref")
         meta=api(f"repos/{REPO}/actions/artifacts/{aid}")
-        require(meta["id"]==aid and meta["workflow_run"]["id"]==source and meta["digest"]=="sha256:"+digest and meta["name"]==f"kyoto-{lane}-{source}-{day}" and utc(meta["created_at"])<=utc(body["packet"]["decision_utc"]),"original archive metadata")
+        require(meta["id"]==aid and meta["workflow_run"]["id"]==sr and meta["digest"]=="sha256:"+digest and meta["name"]==f"kyoto-{lane}-{sr}-{day}" and utc(meta["created_at"])<=utc(body["packet"]["decision_utc"]),"original archive metadata")
     bank,available=load_bank()
     report=audit(body,bank,available,created=a["created_at"],completed=run["updated_at"],zip_digest=z[7:])
     require(all(k.startswith(day+":") for k in report["races"]),"day binding")

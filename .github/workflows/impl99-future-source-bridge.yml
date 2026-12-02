@@ -2,7 +2,7 @@ name: E99 research-only future source bridge
 on:
   pull_request:
     branches: [main]
-    paths: ['diagnostics/kyoto_future_source_bridge.py','.github/workflows/impl99-future-source-bridge.yml','tests/test_kyoto_future_source_bridge.py']
+    paths: ['diagnostics/kyoto_future_source_bridge.py','.github/workflows/impl99-future-source-bridge.yml','tests/test_kyoto_future_source_bridge.py','diagnostics/kyoto_future_slot_union.py']
   workflow_run:
     workflows: ['Kyoto generic meeting source acquisition']
     types: [completed]
@@ -35,7 +35,7 @@ jobs:
           python-version: '3.11.18'
       - run: python -m pip install --no-deps beautifulsoup4==4.15.0 soupsieve==4.1.3 typing-extensions==4.16.0 cryptography==46.0.7 cffi==2.1.1 pycparser==3.12
       - run: |
-          cp diagnostics/impl89_actual_prestart_features.py diagnostics/impl90_actual_p3_replay.py diagnostics/kyoto_pair_research_fit.py diagnostics/kyoto_research_feature_intake.py diagnostics/kyoto_future_research_bank.py diagnostics/kyoto_generic_source_recovery.py diagnostics/kyoto_future_source_bridge.py verified-collector/diagnostics/
+          cp diagnostics/impl89_actual_prestart_features.py diagnostics/impl90_actual_p3_replay.py diagnostics/kyoto_pair_research_fit.py diagnostics/kyoto_research_feature_intake.py diagnostics/kyoto_future_research_bank.py diagnostics/kyoto_generic_source_recovery.py diagnostics/kyoto_future_source_bridge.py diagnostics/kyoto_future_slot_union.py verified-collector/diagnostics/
           cp tests/test_kyoto_future_source_bridge.py verified-collector/tests/
           cd verified-collector
           python -m unittest -v tests.test_kyoto_future_source_bridge
