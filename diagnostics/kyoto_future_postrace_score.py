@@ -2,7 +2,8 @@
 Only prestart artifact-verified predictions are eligible for future scoring.
 Historical contract tests never contribute to the future evaluation inventory.
 """
-import json,math,os,re,socket,tempfile
+import json,math,os,re,socket,tempfile,subprocess
+from cryptography.exceptions import InvalidTag
 from datetime import datetime,timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -64,28 +65,48 @@ def original_items(root,day,selected):
             registered=sorted((x["number"],x["frame"],x["name"]) for x in c["rows"])
             out[k]=inspect_items(result_raw=raw,payout_raw=pay,day=day,race=n,registered=registered,
               result_url=m["source_url"],result_utc=m["captured_at_utc"],payout_utc=pm.get("captured_at_utc"),start_utc=c["start"])
-        except (KeyError,ValueError,TypeError,AttributeError,OSError) as e:errors[k]=type(e).__name__
+        except (KeyError,ValueError,TypeError,AttributeError,OSError,AssertionError) as e:errors[k]=type(e).__name__
     return out,errors
 def score_day(selected,items,*,mode):
     require(mode in ("PROSPECTIVE_RESEARCH","RETROSPECTIVE_CONTRACT_TEST"),"score scope")
     races={};totals={}
     for k,v in sorted(selected.items()):
-        rows={};candidates=v["prediction"]["candidates"];fields=items.get(k,{}).get("fields",{})
+        rows={}
+        try:
+            candidates=v["prediction"]["candidates"]
+            fields=items.get(k,{}).get("fields",{})
+            require(isinstance(candidates,dict) and bool(candidates),"candidate inventory")
+            require(isinstance(fields,dict),"label inventory")
+            start=v["card"]["start"]
+        except (KeyError,ValueError,TypeError,AttributeError) as e:
+            races[k]={"packet_sha256":v.get("packet_sha256") if isinstance(v,dict) else None,
+                      "markets":{m:{"state":"RACE_INPUT_UNESTABLISHED","error_class":type(e).__name__} for m in MARKETS}}
+            continue
         for market,family in MARKETS.items():
-            f=fields.get(family,{});win=single_label(f,market,v["card"]["start"])
-            if win is None:
-                rows[market]={"state":"PUBLISHED_SINGLE_LABEL_UNESTABLISHED"};continue
-            scores={}
-            for name,p in sorted(candidates.items()):
-                try:s=score_one(p,win,market)
-                except (KeyError,ValueError,TypeError,ArithmeticError):s=None
-                if s is not None:scores[name]=s
-            # Common cohort: compare every candidate on the same races.
-            if set(scores)!=set(candidates):
-                rows[market]={"state":"CANDIDATE_OR_WINNING_PAIR_UNESTABLISHED"};continue
-            rows[market]={"state":"RESEARCH_SCORED","label_state":f["state"],
-                "label_digest":f["value_digest"],"result_sha256":f["result_sha256"],"payout_sha256":f["sha256"],
-                "label_observed_utc":max(utc(f["utc"]),utc(f["result_utc"])).isoformat(),"correction":f["correction"],"scores":scores}
+            try:
+                f=fields.get(family,{})
+                win=single_label(f,market,start)
+                if win is None:
+                    rows[market]={"state":"PUBLISHED_SINGLE_LABEL_UNESTABLISHED"};continue
+                scores={}
+                for name,p in sorted(candidates.items()):
+                    try:s=score_one(p,win,market)
+                    except (KeyError,ValueError,TypeError,ArithmeticError,AttributeError):s=None
+                    if s is not None:scores[name]=s
+                # Common cohort: compare every candidate on the same races.
+                if set(scores)!=set(candidates):
+                    rows[market]={"state":"CANDIDATE_OR_WINNING_PAIR_UNESTABLISHED"};continue
+                row={"state":"RESEARCH_SCORED","label_state":f["state"],
+                    "label_digest":f["value_digest"],"result_sha256":f["result_sha256"],"payout_sha256":f["sha256"],
+                    "label_observed_utc":max(utc(f["utc"]),utc(f["result_utc"])).isoformat(),"correction":f["correction"],"scores":scores}
+                for name in ("result_sha256","payout_sha256"):
+                    d=row[name]
+                    require(isinstance(d,str) and len(d)==64 and all(c in "0123456789abcdef" for c in d),"label source digest")
+                require(type(row["correction"]) is bool,"label correction state")
+            except (KeyError,ValueError,TypeError,AttributeError,ArithmeticError) as e:
+                rows[market]={"state":"MARKET_EVIDENCE_UNESTABLISHED","error_class":type(e).__name__}
+                continue
+            rows[market]=row
             for name,s in scores.items():totals.setdefault(market,{}).setdefault(name,[]).append(s)
         races[k]={"packet_sha256":v.get("packet_sha256"),"markets":rows}
     metrics={m:{n:{"scored_races":len(v),"mean_log_loss":math.fsum(x["log_loss"] for x in v)/len(v),"mean_brier":math.fsum(x["brier"] for x in v)/len(v)} for n,v in sorted(names.items())} for m,names in sorted(totals.items())}
@@ -125,7 +146,7 @@ def load_records(day,bank,available,key):
             checked=audit(body,bank,available,created=a["created_at"],completed=pr["updated_at"],zip_digest=a["digest"][7:])
             require(all(report[k]==v for k,v in checked.items()),"independent audit comparison")
             records.append({"body":body,"audit":report,"packet_artifact":a["id"],"audit_artifact":aid["id"]})
-        except (ValueError,KeyError,TypeError,AttributeError,OSError,RuntimeError) as e:errors.append({"run_id":run.get("id"),"error_class":type(e).__name__})
+        except (ValueError,KeyError,TypeError,AttributeError,OSError,RuntimeError,AssertionError,InvalidTag,subprocess.SubprocessError) as e:errors.append({"run_id":run.get("id"),"error_class":type(e).__name__})
     return records,errors
 def historical(key):
     from diagnostics.impl98_actual_future_bank import unseal
