@@ -76,3 +76,35 @@ class Bridge(unittest.TestCase):
                 caches,errors,receipts=bridge.previous_caches(DAY,999,"test","b"*64)
         self.assertEqual(caches,[cache]);self.assertEqual(errors,[[10,"InvalidTag"]])
         self.assertEqual([r["run_id"] for r in receipts],[20])
+
+    def test_deferred_mobile_rebind_and_resume(self):
+        from unittest.mock import patch
+        from diagnostics import kyoto_future_source_bridge as bridge
+        from diagnostics.kyoto_future_slot_union import merge_caches
+        from time import monotonic
+        ref=[5,6,"sp","a"*40,"b"*64];other=[7,8,"sp","c"*40,"d"*64]
+        def row(r):
+            src={"run_id":r[0],"artifact_id":r[1],"lane":"sp","source_head":r[3],"archive_sha256":r[4],"source_sha256":"e"*64,"captured_at_utc":T}
+            return {"roster_digest":"f"*64,"named_roster_digest":"e"*64,"start_utc":START,"card":src,"weights":{}}
+        cache=merge_caches([bridge.cache_for(DAY,[ref,other],(),[{"ref":ref,"races":{"1":row(ref)}}])],DAY)
+        cards={(DAY,1):{},(DAY,2):{}}
+        def replay(r,day,subset,key,deadline):
+            if r==tuple(other):raise ValueError("bad archive")
+            self.assertEqual(set(subset),{(DAY,2)})
+            return {"ref":list(r),"races":{"2":row(r)}},[]
+        with patch.object(bridge,"reopen_deferred_sp",side_effect=replay) as op:
+            mobile,err=bridge.resume_deferred_sp(cache,cards,DAY,"test",monotonic()+20)
+            self.assertEqual(op.call_count,2)
+        self.assertEqual(err,[[7,"SP_DEFERRED_ValueError"]])
+        union=merge_caches([cache,bridge.cache_for(DAY,[ref,other],(),mobile)],DAY)
+        self.assertEqual(set(union["sp_slots"][0]["races"]),{"1","2"})
+        self.assertEqual(list(bridge.deferred_sp_candidates(union,cards,DAY,excluded=[other])),[])
+        self.assertEqual(merge_caches([union,cache],DAY),union)
+    def test_deferred_exact_identity_rejected(self):
+        from unittest.mock import patch
+        from diagnostics import kyoto_future_source_bridge as bridge
+        from time import monotonic
+        ref=[5,6,"sp","a"*40,"b"*64]
+        with patch.object(bridge,"api",return_value={"head_sha":"c"*40}),patch.object(bridge,"identity",return_value=(DAY,("sp",))),patch.object(bridge,"source_inventory") as inventory:
+            with self.assertRaises(ValueError):bridge.reopen_deferred_sp(ref,DAY,{},"test",monotonic()+20)
+            inventory.assert_not_called()

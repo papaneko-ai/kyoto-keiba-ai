@@ -184,6 +184,56 @@ def previous_caches(day,rid,key,bank_sha):
             caches.append(cache);prior.append({"run_id":run["id"],"artifact_id":a["id"],"archive_sha256":a["digest"][7:],"source_run":source})
         except (KeyError,ValueError,TypeError,AttributeError,OSError,subprocess.SubprocessError,AssertionError,InvalidTag,zipfile.BadZipFile) as e:errors.append([run["id"],type(e).__name__])
     return caches,errors,prior
+def deferred_sp_candidates(cache,cards,day,excluded=()):
+    """Only reopen exact prior SP archives for newly bindable races."""
+    skipped={refkey(r) for r in excluded}
+    bound={refkey(s["ref"]):set(s["races"]) for s in cache["sp_slots"]}
+    rejected={(refkey(r),n) for r,n in cache.get("rejected_sp_races",[])}
+    wanted={str(n) for d,n in cards if d==day}
+    for ref in cache["archive_refs"]:
+        k=refkey(ref)
+        if k[2]!="sp" or k in skipped:continue
+        missing=wanted-bound.get(k,set())-{n for r,n in rejected if r==k}
+        if missing:yield k,missing
+
+def reopen_deferred_sp(ref,day,cards,key,deadline):
+    """Use the same authenticated recovery contract as a current slot."""
+    rid,aid,lane,head,checksum=refkey(ref)
+    require(lane=="sp","deferred source lane")
+    run=api(f"repos/{REPO}/actions/runs/{rid}")
+    observed_day,lanes=identity(run,rid)
+    require(observed_day==day and "sp" in lanes and run["head_sha"]==head,"deferred run identity")
+    listing,complete,errors=source_inventory(api,rid,day,lanes)
+    found,_=exact_inventory(listing,rid,day,lanes)
+    a=found.get("sp",{})
+    require("sp" not in errors and a.get("id")==aid and a.get("digest")=="sha256:"+checksum,"deferred exact archive")
+    result={}
+    def gather(day,*,repo,key,api,download,deadline,prefer_producer_indexes,read_archive):
+        with tempfile.TemporaryDirectory() as tmp:
+            raw,actual=read_archive(day,rid,"sp",aid,Path(tmp),key)
+            require(actual==checksum,"deferred archive identity")
+            slot,errs=sp_slot(cards,raw,ref,day)
+            result.update(slot=slot,errors=errs)
+        return {"archive_receipts":[{"lane":"sp","authenticated_originals":True}]}
+    recover(rid,run,listing,gather=gather,key=key,api=api,fetch_zip=fetch_zip,
+            deadline=deadline,inventory_complete=complete,inventory_errors=errors)
+    return result["slot"],result["errors"]
+
+def resume_deferred_sp(cache,cards,day,key,deadline,excluded=()):
+    import time
+    mobile=[];errors=[]
+    for ref,missing in deferred_sp_candidates(cache,cards,day,excluded):
+        if time.monotonic()>=deadline:
+            errors.append([ref[0],"SP_DEFERRED_BUDGET_EXHAUSTED"]);continue
+        subset={k:v for k,v in cards.items() if k[0]==day and str(k[1]) in missing}
+        try:
+            slot,errs=reopen_deferred_sp(ref,day,subset,key,deadline)
+            require(refkey(slot["ref"])==ref and set(slot["races"])<=missing,"deferred replay scope")
+            mobile.append(validate_sp_slot(slot,day));errors.extend(errs)
+        except (ValueError,TypeError,KeyError,AttributeError,OSError,AssertionError,subprocess.SubprocessError,InvalidTag,zipfile.BadZipFile) as exc:
+            errors.append([ref[0],"SP_DEFERRED_"+type(exc).__name__])
+    return mobile,errors
+
 def finalize(cards):
     for c in cards.values():
         c["first_feature_utc"],c["latest_feature_utc"]=source_times(c)
@@ -199,7 +249,7 @@ def run_source(rid,key,bank_sha):
     listing,complete,errors=source_inventory(api,rid,day,lanes)
     found,_=exact_inventory(listing,rid,day,lanes)
     prior,cache_errors,prior_receipts=previous_caches(day,rid,key,bank_sha)
-    result={}
+    result={};deadline=time.monotonic()+210
     def gather(day,*,repo,key,api,download,deadline,prefer_producer_indexes,read_archive):
         slots=[];roots=[];receipts=[];local=[];refs=[]
         with tempfile.TemporaryDirectory() as d:
@@ -223,10 +273,14 @@ def run_source(rid,key,bank_sha):
                     s,errs=sp_slot(cards,raw,ref,day);mobile.append(s);local.extend(errs)
                 except (ValueError,TypeError,KeyError,AttributeError,OSError) as e:local.append(["sp",type(e).__name__])
             cache=merge_caches([cache,cache_for(day,refs,(),mobile)],day)
+            cards,_=cached_cards(cache,day)
+            deferred,deferred_errors=resume_deferred_sp(cache,cards,day,key,deadline,excluded=refs)
+            local.extend(deferred_errors)
+            cache=merge_caches([cache,cache_for(day,cache["archive_refs"],(),deferred)],day)
             cards,conflicts=cached_cards(cache,day)
             result.update(cards=cards,conflicts=conflicts,errors=local+cache_errors,archive_refs=cache["archive_refs"],slot_cache=cache,prior_receipts=prior_receipts)
         return {"archive_receipts":receipts}
-    receipt=recover(rid,run,listing,gather=gather,key=key,api=api,fetch_zip=fetch_zip,deadline=time.monotonic()+210,inventory_complete=complete,inventory_errors=errors)
+    receipt=recover(rid,run,listing,gather=gather,key=key,api=api,fetch_zip=fetch_zip,deadline=deadline,inventory_complete=complete,inventory_errors=errors)
     return day,result,receipt["lane_status"]
 def seal(out,body,key):
     raw=canonical(body);nonce=os.urandom(12);rid=os.environ["GITHUB_RUN_ID"]
