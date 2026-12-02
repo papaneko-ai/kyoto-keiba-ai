@@ -102,64 +102,67 @@ def read_slot(root,ref,day):
     except (ValueError,KeyError,OSError,TypeError) as exc:
         profiles={};errors.append({"stage":"PROFILE_INDEX","error_class":type(exc).__name__})
     for n in report["verified_race_numbers"]:
-        item=g03["races"][str(n)];raw=(root/f"g03_official_racecard_{n:02d}.html").read_bytes()
-        assert sha(raw)==item["original_sha256"]
-        if item["state"]=="ORIGINAL_SAVED_PENDING_PARSE":
-            item={**item,**parse(raw,day,n,item["source_url"],item["captured_at_utc"])}
-        start=datetime.combine(day_date(day),datetime.strptime(item["start_time_jst"],"%H:%M").time(),ZoneInfo("Asia/Tokyo")).astimezone(timezone.utc).isoformat()
-        src=proof(ref,sha(raw),item["captured_at_utc"])
-        if not eligible(src,day,start):continue
-        roster=tuple((h["number"],h["frame"],h["name"],h["profile_navigation"]) for h in item["runners"])
-        identity=digest(roster)
-        race={"race":n,"start_utc":start,"roster_digest":identity,"card":src,"horses":{}}
-        out[str(n)]=race
-        for h in item["runners"]:
-            number=h["number"];fields={}
-            row={"number":number,"frame":h["frame"],"name":h["name"],"cancelled":h.get("cancelled") is True,
-                "fields":fields,"profile_state":"SOURCE_NOT_ESTABLISHED"}
-            race["horses"][str(number)]=row
-            for k in ("current_jockey","assigned_weight_kg"):
-                value=h.get(k)
-                if value is not None and (k!="current_jockey" or h.get("current_jockey_source_verified") is True):
-                    fields[k]=observed(value,src)
-            try:
-                for k,v in date_values(h.get("past_race_dates",[]),day).items():fields[k]=observed(v,src)
-            except (ValueError,TypeError,KeyError,AttributeError) as exc:
-                errors.append({"race":n,"horse":number,"stage":"PRIOR_DATE_FIELD","error_class":type(exc).__name__})
-            profile=profiles.get((n,number))
-            if profile is None:continue
-            try:
-                ps=proof(ref,profile["sha256"],profile["captured_at_utc"])
-                if not eligible(ps,day,start) or profile["name"]!=h["name"] or sha(profile["raw"])!=profile["sha256"]:continue
-                # Existing history parser verifies the actual profile heading;
-                # independent metadata can survive history parser failure.
-                from bs4 import BeautifulSoup
-                soup=BeautifulSoup(profile["raw"].decode("cp932",errors="replace"),"html.parser")
-                names=set()
-                for node in soup.select("span.txt"):
-                    role=node.select_one("span.opt")
-                    if role is None or role.get_text(" ",strip=True)!="競走馬情報":continue
-                    node=BeautifulSoup(str(node),"html.parser")
-                    for child in node.select("span.opt,span.name_en"):child.decompose()
-                    names.add(node.get_text(" ",strip=True))
-                if names!={h["name"]}:continue
-                row["profile_state"]="ORIGINAL_IDENTITY_VERIFIED"
-                row["profile_source"]=ps
-            except (ValueError,TypeError,KeyError,AttributeError,OSError):continue
-            try:
-                metadata=_metadata(profile["raw"],h["name"])
-                for k in CURRENT_FIELDS[2:]:
-                    if metadata.get(k) is not None:fields[k]=observed(metadata[k],ps)
-            except (ValueError,KeyError,TypeError,AttributeError):pass
-            try:
-                parsed=parse_horse_history(profile["raw"],source_url=profile["url"],fetched_at_utc=_utc(profile["captured_at_utc"]),
-                    prediction_cutoff_utc=_utc(start),target_date=day_date(day),expected_horse_name=h["name"],allow_verified_no_history=True)
-                values=profile_values(parsed,day)
-                row["profile_state"]="PRIOR_FINISHES_VERIFIED" if values else "NO_VALID_FINISH_OBSERVED"
-                row["history_status"]=parsed["history_status"]
-                for k,v in values.items():fields[k]=observed(v,ps)
-            except (ValueError,TypeError,KeyError,AttributeError,OSError):
-                row["profile_state"]="HISTORY_PARSE_UNESTABLISHED"
+        try:
+            item=g03["races"][str(n)];raw=(root/f"g03_official_racecard_{n:02d}.html").read_bytes()
+            assert sha(raw)==item["original_sha256"]
+            if item["state"]=="ORIGINAL_SAVED_PENDING_PARSE":
+                item={**item,**parse(raw,day,n,item["source_url"],item["captured_at_utc"])}
+            start=datetime.combine(day_date(day),datetime.strptime(item["start_time_jst"],"%H:%M").time(),ZoneInfo("Asia/Tokyo")).astimezone(timezone.utc).isoformat()
+            src=proof(ref,sha(raw),item["captured_at_utc"])
+            if not eligible(src,day,start):continue
+            roster=tuple((h["number"],h["frame"],h["name"],h["profile_navigation"]) for h in item["runners"])
+            identity=digest(roster)
+            race={"race":n,"start_utc":start,"roster_digest":identity,"card":src,"horses":{}}
+            for h in item["runners"]:
+                number=h["number"];fields={}
+                row={"number":number,"frame":h["frame"],"name":h["name"],"cancelled":h.get("cancelled") is True,
+                    "fields":fields,"profile_state":"SOURCE_NOT_ESTABLISHED"}
+                race["horses"][str(number)]=row
+                for k in ("current_jockey","assigned_weight_kg"):
+                    value=h.get(k)
+                    if value is not None and (k!="current_jockey" or h.get("current_jockey_source_verified") is True):
+                        fields[k]=observed(value,src)
+                try:
+                    for k,v in date_values(h.get("past_race_dates",[]),day).items():fields[k]=observed(v,src)
+                except (ValueError,TypeError,KeyError,AttributeError) as exc:
+                    errors.append({"race":n,"horse":number,"stage":"PRIOR_DATE_FIELD","error_class":type(exc).__name__})
+                profile=profiles.get((n,number))
+                if profile is None:continue
+                try:
+                    ps=proof(ref,profile["sha256"],profile["captured_at_utc"])
+                    if not eligible(ps,day,start) or profile["name"]!=h["name"] or sha(profile["raw"])!=profile["sha256"]:continue
+                    # Existing history parser verifies the actual profile heading;
+                    # independent metadata can survive history parser failure.
+                    from bs4 import BeautifulSoup
+                    soup=BeautifulSoup(profile["raw"].decode("cp932",errors="replace"),"html.parser")
+                    names=set()
+                    for node in soup.select("span.txt"):
+                        role=node.select_one("span.opt")
+                        if role is None or role.get_text(" ",strip=True)!="競走馬情報":continue
+                        node=BeautifulSoup(str(node),"html.parser")
+                        for child in node.select("span.opt,span.name_en"):child.decompose()
+                        names.add(node.get_text(" ",strip=True))
+                    if names!={h["name"]}:continue
+                    row["profile_state"]="ORIGINAL_IDENTITY_VERIFIED"
+                    row["profile_source"]=ps
+                except (ValueError,TypeError,KeyError,AttributeError,OSError):continue
+                try:
+                    metadata=_metadata(profile["raw"],h["name"])
+                    for k in CURRENT_FIELDS[2:]:
+                        if metadata.get(k) is not None:fields[k]=observed(metadata[k],ps)
+                except (ValueError,KeyError,TypeError,AttributeError):pass
+                try:
+                    parsed=parse_horse_history(profile["raw"],source_url=profile["url"],fetched_at_utc=_utc(profile["captured_at_utc"]),
+                        prediction_cutoff_utc=_utc(start),target_date=day_date(day),expected_horse_name=h["name"],allow_verified_no_history=True)
+                    values=profile_values(parsed,day)
+                    row["profile_state"]="PRIOR_FINISHES_VERIFIED" if values else "NO_VALID_FINISH_OBSERVED"
+                    row["history_status"]=parsed["history_status"]
+                    for k,v in values.items():fields[k]=observed(v,ps)
+                except (ValueError,TypeError,KeyError,AttributeError,OSError):
+                    row["profile_state"]="HISTORY_PARSE_UNESTABLISHED"
+            out[str(n)]=race
+        except (ValueError,KeyError,TypeError,AttributeError,OSError,AssertionError,IndexError) as exc:
+            errors.append({"race":n,"stage":"RACECARD_REPLAY_UNESTABLISHED","error_class":type(exc).__name__})
     return {"ref":list(ref),"races":out,"errors":errors}
 def combine_slots(slots,day):
     # Preserve each original observation; feature view selects latest

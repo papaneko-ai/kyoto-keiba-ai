@@ -1,7 +1,8 @@
 """E99: authenticated saved PC/aux and SP supplement -> research packet.
 Never call JRA, never consult results, never block the source producer.
 """
-import copy,json,math,os,socket,tempfile,subprocess,base64,hashlib,re
+import copy,json,math,os,socket,tempfile,subprocess,base64,hashlib,re,zipfile
+from cryptography.exceptions import InvalidTag
 from datetime import timedelta
 from zoneinfo import ZoneInfo
 from datetime import datetime,timezone
@@ -33,9 +34,14 @@ def load_bank():
     return b,available
 def pc_slot(root,ref,day):
     s=read_slot(root,ref,day)
-    for n,c in s["races"].items():
-        raw=(Path(root)/f"g03_official_racecard_{int(n):02d}.html").read_bytes()
-        require(sha(raw)==c["card"]["source_sha256"],"PC card identity")
+    for n,c in list(s["races"].items()):
+        try:
+            raw=(Path(root)/f"g03_official_racecard_{int(n):02d}.html").read_bytes()
+            require(sha(raw)==c["card"]["source_sha256"],"PC card identity")
+        except (KeyError,ValueError,TypeError,AttributeError,OSError,AssertionError) as exc:
+            s["errors"].append({"race":int(n),"stage":"PC_CARD_REOPEN_UNESTABLISHED","error_class":type(exc).__name__})
+            del s["races"][n]
+            continue
         c["weight_values"]={};c["conditions"]={}
         try:
             numbers=[h["number"] for h in c["horses"].values()]
@@ -176,7 +182,7 @@ def previous_caches(day,rid,key,bank_sha):
             for s in cache["pc_slots"]:validate_pc_slot(s,day)
             for s in cache["sp_slots"]:validate_sp_slot(s,day)
             caches.append(cache);prior.append({"run_id":run["id"],"artifact_id":a["id"],"archive_sha256":a["digest"][7:],"source_run":source})
-        except (KeyError,ValueError,TypeError,AttributeError,OSError,subprocess.SubprocessError) as e:errors.append([run["id"],type(e).__name__])
+        except (KeyError,ValueError,TypeError,AttributeError,OSError,subprocess.SubprocessError,AssertionError,InvalidTag,zipfile.BadZipFile) as e:errors.append([run["id"],type(e).__name__])
     return caches,errors,prior
 def finalize(cards):
     for c in cards.values():
@@ -207,7 +213,7 @@ def run_source(rid,key,bank_sha):
                     if lane in ("pc","auxiliary"):
                         slot=validate_pc_slot(pc_slot(raw,ref,day),day);slots.append(slot);local.extend(slot["errors"])
                     elif lane=="sp":roots.append((raw,ref))
-                except (KeyError,ValueError,TypeError,AttributeError,OSError,AssertionError,subprocess.SubprocessError) as e:
+                except (KeyError,ValueError,TypeError,AttributeError,OSError,AssertionError,subprocess.SubprocessError,InvalidTag,zipfile.BadZipFile) as e:
                     local.append([lane,type(e).__name__])
             cache=merge_caches(prior+[cache_for(day,refs,slots)],day)
             cards,_=cached_cards(cache,day)
