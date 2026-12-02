@@ -24,3 +24,55 @@ class Bridge(unittest.TestCase):
         a=(1,source());b=(2,source("2027-01-04T01:00:00+00:00",2))
         self.assertEqual(choose([a,b]),b);self.assertEqual(choose([b,a]),b)
         self.assertIsNone(choose([a,(3,source())]))
+
+    def test_saved_race_replay_failure_stays_local(self):
+        import json,tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from diagnostics import impl89_actual_prestart_features as reader
+        from diagnostics import kyoto_future_source_bridge as bridge
+        ref=[1,2,"pc","b"*40,"c"*64]
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            raw=b"synthetic contract card"
+            item={"original_sha256":reader.sha(raw),"state":"VERIFIED","start_time_jst":"11:00",
+                "captured_at_utc":T,"runners":[{"number":1,"frame":1,"name":"A","profile_navigation":"exact",
+                    "assigned_weight_kg":55}]}
+            (root/"g03_receipt.json").write_text(json.dumps({"races":{str(n):item for n in (1,2,3)}}))
+            for n in (1,3):(root/f"g03_official_racecard_{n:02d}.html").write_bytes(raw)
+            with patch.object(reader,"verify_partial",return_value={"verified_race_numbers":[1,2,3]}),patch.object(reader,"candidates",return_value={}):
+                result=reader.read_slot(root,ref,DAY)
+            self.assertEqual(set(result["races"]),{"1","3"})
+            self.assertEqual(result["races"]["3"]["horses"]["1"]["fields"]["assigned_weight_kg"]["value"],55)
+            self.assertEqual(result["errors"],[{"race":2,"stage":"RACECARD_REPLAY_UNESTABLISHED","error_class":"FileNotFoundError"}])
+            (root/"g03_official_racecard_01.html").write_bytes(b"corrupt")
+            with patch.object(bridge,"read_slot",return_value=copy.deepcopy(result)):
+                second=bridge.pc_slot(root,ref,DAY)
+            self.assertEqual(set(second["races"]),{"3"})
+            self.assertTrue(any(e["stage"]=="PC_CARD_REOPEN_UNESTABLISHED" and e["race"]==1 for e in second["errors"]))
+    def test_prior_cache_authentication_failure_does_not_erase_peer(self):
+        import base64,hashlib,tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from cryptography.exceptions import InvalidTag
+        from diagnostics import kyoto_future_source_bridge as bridge
+        from diagnostics import kyoto_future_packet_audit as audit
+        workflow="impl99-future-source-bridge.yml"; raw=b"same trusted workflow"
+        run=lambda n:{"id":n,"status":"completed","conclusion":"success","head_repository":{"full_name":bridge.REPO},
+            "head_branch":"main","event":"workflow_run","path":".github/workflows/"+workflow,"head_sha":"a"*40}
+        def fake_api(path):
+            if "/actions/workflows/" in path:return {"total_count":2,"workflow_runs":[run(10),run(20)]}
+            if "/contents/" in path:return {"content":base64.b64encode(raw).decode(),"sha":hashlib.sha1(b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest()}
+            if "/artifacts?" in path:
+                rid=int(path.split("/runs/")[1].split("/")[0])
+                return {"total_count":1,"artifacts":[{"name":f"kyoto-future-packet-{rid+100}","expired":False,"digest":"sha256:"+"c"*64,"id":rid+1}]}
+            return {}
+        cache=bridge.cache_for(DAY)
+        p={"bank_sha256":"b"*64,"results_used":False};p["packet_sha256"]=bridge.digest(p)
+        body={"source_run":120,"packet":p,"slot_cache":cache,"archive_refs":[]}
+        with tempfile.TemporaryDirectory() as tmp:
+            folder=Path(tmp)/".github"/"workflows";folder.mkdir(parents=True);(folder/workflow).write_bytes(raw)
+            with patch.dict(bridge.os.environ,{"GITHUB_WORKSPACE":tmp}),patch.object(bridge,"api",side_effect=fake_api),patch.object(bridge,"identity",return_value=(DAY,("pc",))),patch.object(bridge,"archive",return_value=b"authenticated ZIP contract"),patch.object(audit,"decode",side_effect=[InvalidTag(),body]):
+                caches,errors,receipts=bridge.previous_caches(DAY,999,"test","b"*64)
+        self.assertEqual(caches,[cache]);self.assertEqual(errors,[[10,"InvalidTag"]])
+        self.assertEqual([r["run_id"] for r in receipts],[20])
