@@ -30,3 +30,24 @@ class Score(unittest.TestCase):
         a=item("1-2");a["value"]["payout_per_100"]["1-3"]=100
         self.assertIsNone(single_label(a,"quinella","2027-01-04T02:00:00+00:00"))
         a["value_digest"]=label_digest(a["value"]);self.assertIsNone(single_label(a,"quinella","2027-01-04T02:00:00+00:00"))
+    def test_fault_isolation(self):
+        selected,_=select_packets([entry()],"20270104")
+        k="20270104:1";other="20270104:2";broken="20270104:3"
+        selected[other]=copy.deepcopy(selected[k]);selected[broken]={"prediction":{}}
+        bad=item("1-2");del bad["result_sha256"]
+        report=score_day(selected,{
+            k:{"fields":{"quinella_payout":bad,"bracket_quinella_payout":item("1-1")}},
+            other:{"fields":{"quinella_payout":item("1-2"),"bracket_quinella_payout":item("1-1")}},
+        },mode="PROSPECTIVE_RESEARCH")
+        self.assertEqual(report["races"][k]["markets"]["quinella"]["state"],"MARKET_EVIDENCE_UNESTABLISHED")
+        self.assertEqual(report["races"][broken]["markets"]["quinella"]["state"],"RACE_INPUT_UNESTABLISHED")
+        self.assertEqual(report["metrics"]["quinella"]["UNIFORM"]["scored_races"],1)
+        self.assertEqual(report["metrics"]["bracket"]["UNIFORM"]["scored_races"],2)
+        self.assertEqual(report["prospective_scored_races"],2)
+    def test_invalid_candidate_does_not_poison_other_market(self):
+        selected,_=select_packets([entry()],"20270104")
+        k="20270104:1";p=selected[k]["prediction"]["candidates"]
+        p["BROKEN"]=copy.deepcopy(p["UNIFORM"]);p["BROKEN"]["quinella"]=None
+        report=score_day(selected,{k:{"fields":{"quinella_payout":item("1-2"),"bracket_quinella_payout":item("1-1")}}},mode="PROSPECTIVE_RESEARCH")
+        self.assertNotIn("quinella",report["metrics"])
+        self.assertEqual(set(report["metrics"]["bracket"]),{"BROKEN","UNIFORM"})
