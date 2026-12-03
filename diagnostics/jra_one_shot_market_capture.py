@@ -356,18 +356,22 @@ def http_fetch(opener,channel,path,*,cname=None,referer=None,pacer=None):
     request=Request(path,data=post_body,
                     headers=headers,method=method)
     if pacer is not None:pacer.before_request()
+    from diagnostics.kyoto_shared_transport_opener import check_request_start_guard
+    check_request_start_guard()
     with opener.open(request,timeout=20) as response:
         data=response.read(LIMIT+1);status=response.status
         ct=response.headers.get("Content-Type","")
-        final=urlsplit(response.geturl())
-    received_at=datetime.now(timezone.utc).isoformat()
+        final_url=response.geturl()
+        final=urlsplit(final_url)
+        # Timestamp actual bytes before coordinator release/readback latency.
+        received_at=datetime.now(timezone.utc).isoformat()
     if (status!=200 or not 0<len(data)<=LIMIT or "html" not in ct.lower()
         or final.scheme!="https" or final.hostname!=host or final.path!=u.path
         or final.query!=u.query or final.fragment or final.port is not None):
         raise SourceChainError("official_http_response_invalid")
     return {"raw":data,"sha256":sha256(data).hexdigest(),"bytes":len(data),
             "captured_at_utc":received_at,"http_status":status,"method":method,
-            "requested_url":path,"response_url":response.geturl(),
+            "requested_url":path,"response_url":final_url,
             "observed_action_token":cname,
             "post_body_sha256":sha256(post_body).hexdigest() if post_body is not None else None,
             "post_body_size":len(post_body) if post_body is not None else 0}
@@ -492,13 +496,20 @@ def capture(out,*,channel,verified_start_utc,active_runners,now_utc=None,opener=
         opener=build_opener(NoRedirect(),HTTPCookieProcessor(CookieJar()))
     source=spec.pc_racecard_url if channel=="PC" else spec.sp_racecard_url
     host=urlsplit(source).hostname
+    from diagnostics.kyoto_shared_transport_opener import request_start_guard
+    def check_start():
+        if now_utc is None and datetime.now(timezone.utc)>=start:
+            raise SourceChainError("cutoff_reached_during_acquisition")
+    def fetch_before_start(*args,**kwargs):
+        with request_start_guard(check_start):
+            return http_fetch(*args,**kwargs)
     try:
         try:
             racecard=(same_session_racecard(racecard_seed,opener=opener,spec=spec,active_runners=active_runners,
                 expected_named_runners=expected_named_runners,start=start,now=datetime.now(timezone.utc))
                 if authorized_live_http and channel=="PC" and racecard_seed is not None else None)
             if racecard is None:
-                racecard=http_fetch(opener,channel,source,pacer=pacer)
+                racecard=fetch_before_start(opener,channel,source,pacer=pacer)
             else:
                 result["same_session_g03_original_reused"]=True
                 result["racecard_gets_avoided"]=1
@@ -526,7 +537,7 @@ def capture(out,*,channel,verified_start_utc,active_runners,now_utc=None,opener=
             def verified_fetch(url):
                 if datetime.now(timezone.utc)>=start:
                     raise SourceChainError("cutoff_reached_during_link_repair")
-                return http_fetch(opener,"PC",url,pacer=pacer)
+                return fetch_before_start(opener,"PC",url,pacer=pacer)
             def retain_repair(name,page):
                 persist_original_once(folder,name,page["raw"],page)
                 result["request_receipts"].append({
@@ -574,7 +585,7 @@ def capture(out,*,channel,verified_start_utc,active_runners,now_utc=None,opener=
                 verified_start_utc=start.isoformat())
         token=exact_odds_action(racecard["raw"],channel,race_day=spec.race_day,race_number=spec.race_number)
         menu_url=f"https://{host}/JRADB/accessO.html"
-        menu=http_fetch(opener,channel,menu_url,cname=token,referer=source,pacer=pacer)
+        menu=fetch_before_start(opener,channel,menu_url,cname=token,referer=source,pacer=pacer)
         persist_original_once(folder,"official_odds_menu.html",menu["raw"],menu)
         result["request_receipts"].append({"step":"odds_menu",**{k:v for k,v in menu.items() if k!="raw"}})
         if source_not_published_detected(menu["raw"]):
@@ -609,7 +620,7 @@ def capture(out,*,channel,verified_start_utc,active_runners,now_utc=None,opener=
                 seen_tokens.add(next_token)
                 if datetime.now(timezone.utc)>=start:
                     raise SourceChainError("cutoff_reached_during_navigation")
-                menu=http_fetch(opener,channel,menu_url,cname=next_token,referer=menu_url,pacer=pacer)
+                menu=fetch_before_start(opener,channel,menu_url,cname=next_token,referer=menu_url,pacer=pacer)
                 persist_original_once(folder,f"official_odds_navigation_{navigation_step+1}.html",menu["raw"],menu)
                 result["request_receipts"].append({
                     "step":f"odds_navigation_{navigation_step+1}",
@@ -631,7 +642,7 @@ def capture(out,*,channel,verified_start_utc,active_runners,now_utc=None,opener=
             if datetime.now(timezone.utc)>=start:
                 raise SourceChainError("cutoff_reached_during_acquisition")
             try:
-                page=http_fetch(opener,channel,url,cname=link,referer=menu_url,pacer=pacer)
+                page=fetch_before_start(opener,channel,url,cname=link,referer=menu_url,pacer=pacer)
             except Exception as exc:
                 result["market_errors"][market]={"error_class":type(exc).__name__,"reason":str(exc)[:160],"isolated":isolated_market_failure(exc)}
                 if not isolated_market_failure(exc):raise
