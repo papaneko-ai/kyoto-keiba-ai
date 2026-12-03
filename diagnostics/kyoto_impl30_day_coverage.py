@@ -80,10 +80,12 @@ def extract_slot(root,day,run_id,*,market_planning_only=False,planning_checkpoin
     # Market authorization/sales timing is not a condition for the other
     # independently authenticated fields in the same original.
     market_input_error=None
-    try:records=records_from_g03(root,day=day,skip_invalid_races=True)
-    except (OSError,ValueError,KeyError,TypeError,AttributeError) as exc:
-        records={}
-        market_input_error=type(exc).__name__
+    records={}
+    if not market_planning_only:
+        try:records=records_from_g03(root,day=day,skip_invalid_races=True)
+        except (OSError,ValueError,KeyError,TypeError,AttributeError) as exc:
+            records={}
+            market_input_error=type(exc).__name__
     profiles={}
     if not market_planning_only:
         try:profiles=candidates(root,day,run_id,include_partial=True)
@@ -158,6 +160,14 @@ def extract_slot(root,day,run_id,*,market_planning_only=False,planning_checkpoin
         from copy import deepcopy
         planning_checkpoint({"day":day,"run_id":str(run_id),"races":deepcopy(output),
             "market_planning_only":True,"market_replay_complete":False})
+    # A complete G06 input replay is useful but cannot delay the independent
+    # start-order checkpoint. The bounded worker can return that checkpoint
+    # even when the remaining market parse is interrupted.
+    if market_planning_only:
+        try:records=records_from_g03(root,day=day,skip_invalid_races=True)
+        except (OSError,ValueError,KeyError,TypeError,AttributeError) as exc:
+            records={}
+            market_input_error=type(exc).__name__
     market_observations=[]
     bundle=root/"g06_source_bundle.tar.gz"
     if bundle.is_file() and not bundle.is_symlink():

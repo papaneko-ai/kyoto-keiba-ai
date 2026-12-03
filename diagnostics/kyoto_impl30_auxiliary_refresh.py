@@ -140,19 +140,22 @@ def collect(root,*,day,starts,fetch,clock,public_form_navigation=False):
     (root/"receipt.json").write_text(json.dumps(report,ensure_ascii=False,sort_keys=True,indent=2)+"\n",encoding="utf8")
     return report
 
-def bounded_auxiliary_fetch(client,within,*,monotonic=time.monotonic,pacer=None,read=_read,post=post_form):
+def bounded_auxiliary_fetch(client,within,*,monotonic=time.monotonic,pacer=None,read=_read,post=post_form,public_form_navigation=False):
     """Reserve one request and a start-time margin for independent track data.
     Refusal and the existing overall budget still apply to both sources.
     The margin is not a guarantee of HTTP completion (socket timeout is separate).
     """
     pacer=pacer if pacer is not None else RequestPacer(min_gap_seconds=2.0)
     state={"requests":0,"refused":False}
+    # Public form path needs three navigation requests + twelve cards + one track.
+    # Use one of the existing shared 35-call recovery allowance, not a new total.
+    cap=16 if public_form_navigation else 15
     end=monotonic()+180
     def check(url):
         track=url==KYOTO_TRACK_PAGE
-        if state["refused"] or not within() or state["requests"]>=15 or monotonic()>=end:
+        if state["refused"] or not within() or state["requests"]>=cap or monotonic()>=end:
             raise ValueError("auxiliary_request_budget_or_refusal")
-        if not track and (state["requests"]>=14 or monotonic()>=end-16):
+        if not track and (state["requests"]>=cap-1 or monotonic()>=end-16):
             raise ValueError("auxiliary_track_reserve")
     def fetch(url,*,token=None,referer=None):
         if token is not None and url!=PC_ENTRY:raise ValueError('auxiliary_invalid_form_target')
@@ -197,7 +200,7 @@ def main():
     client=build_opener(NoRedirect(),HTTPCookieProcessor(CookieJar()))
     pacer=RequestPacer(min_gap_seconds=2.0)
     start=time.monotonic()
-    fetch,state=bounded_auxiliary_fetch(client,within,pacer=pacer)
+    fetch,state=bounded_auxiliary_fetch(client,within,pacer=pacer,public_form_navigation=True)
     with tempfile.TemporaryDirectory(prefix="kyoto_aux_refresh_") as d:
         root=Path(d)/"raw";report=collect(root,day=day,starts=starts,fetch=fetch,clock=lambda:now().isoformat(),public_form_navigation=True)
         if recovery_enabled:
