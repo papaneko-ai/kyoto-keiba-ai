@@ -224,7 +224,8 @@ def capture(day: str, channel: str, output: str, *, live: bool,
                             sp_transport=_SPTransportBoundary(sp_client,g06_sealing_reserve_deadline,time.monotonic)
                             bridge=ObservedSPFallback(root/"sp_discovery",day,sp_transport,pc_pacer,
                                 deadline=g06_sealing_reserve_deadline,clock=time.monotonic)
-                            route_options={"sp_resolver":bridge}
+                            # Keep already selected durable reuse and other optional lanes.
+                            route_options["sp_resolver"]=bridge
                             route_options["openers"]={"PC":pc_client,"SP":sp_transport}
                             if incremental:
                                 def missing_sp(race):
