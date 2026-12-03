@@ -126,7 +126,7 @@ class LiveRouteConnectionTests(unittest.TestCase):
         from diagnostics.kyoto_weekend_capture import capture
         from diagnostics.kyoto_durable_market_reuse import DurableMarketReuse
         from diagnostics.kyoto_durable_raw_journal import _ACTIVE,RawOriginalJournal
-        from unittest.mock import ExitStack
+        from contextlib import ExitStack
         from tests.test_p1_generic_shared_claim import env
         from tests.test_kyoto_turso_capture_claims import FakeRemote,URL,TOKEN
         from diagnostics.kyoto_turso_capture_claims import TursoCaptureClaims
