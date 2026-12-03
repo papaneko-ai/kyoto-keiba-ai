@@ -70,5 +70,12 @@ class SharedTransportLease:
         generation=self.acquire(**kwargs)
         try:
             yield generation
-        finally:
+        except BaseException as primary:
+            try:
+                self.release(generation)
+            except Exception as release_error:
+                # Preserve official refusal or original transport failure.
+                primary.add_note("transport_release_unconfirmed:"+type(release_error).__name__)
+            raise
+        else:
             self.release(generation)
