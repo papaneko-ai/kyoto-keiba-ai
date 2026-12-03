@@ -325,6 +325,16 @@ def route_opportunities(request, *, repo, calendar, list_runs, dispatch, from_so
             and condition.get("calendar",{}).get("state")=="KYOTO_PLANNED"
             and observed.get(request["race_day"],{}).get("state")=="KYOTO_PLANNED"):
             one(request,replace_unattempted=primary)
+    # P1: reuse the existing 08:30 JST condition opportunity, preserving
+    # the eight original core/aux slots and source authorization boundaries.
+    if (not from_source_completion and request["phase"]=="condition"
+        and request["slot_id"]=="utc-2330"):
+        early=one(reservation(request["race_day"],"daytime","precore-utc-2330"))
+        if (primary["state"]=="CALENDAR_UNRESOLVED"
+            and primary["dispatch_attempted"] is False
+            and early.get("calendar",{}).get("state")=="KYOTO_PLANNED"
+            and observed.get(request["race_day"],{}).get("state")=="KYOTO_PLANNED"):
+            one(request,replace_unattempted=primary)
     # Reuse the existing evening opportunity, without a new provider timer.
     # Today's non-Kyoto status or failed handoff must not suppress yesterday's
     # completed-meeting official report. Publication and identity are

@@ -128,7 +128,8 @@ class ReservationTests(unittest.TestCase):
         calls=[]
         rows=r.route_opportunities(req,repo=REPO,calendar=lambda _:{"state":"KYOTO_PLANNED"},
             list_runs=lambda _:[],dispatch=lambda f,i:calls.append((f,i)))
-        self.assertEqual([f for f,_ in calls],[r.CONDITION])
+        self.assertEqual([f for f,_ in calls],[r.CONDITION,r.SOURCE])
+        self.assertEqual(calls[1][1],{"race_day":"20270105","phase":"daytime","slot_id":"precore-utc-2330"})
         self.assertEqual(calls[0][1]["race_day"],"20270105")
         self.assertFalse(rows[0]["acquisition_proved"])
     def test_next_day_report_reuses_evening_slot_and_is_independent(self):
@@ -312,3 +313,45 @@ class LegacyReportCompletion(unittest.TestCase):
                        {"path":".github/workflows/"+r.SOURCE},
                        {"event":"pull_request"},{"head_branch":"candidate"}):
             self.assertIsNone(r.trusted_source_handoff({"workflow_run":{**row,**change}},REPO))
+
+class PrecoreCollection(unittest.TestCase):
+    def test_precore_failure_isolation(self):
+        req=r.reservation("20270104","condition","utc-2330")
+        for failed in (r.SOURCE,r.CONDITION):
+            calls=[];cal=[]
+            def calendar(day):
+                cal.append(day);return {"state":"KYOTO_PLANNED"}
+            def dispatch(f,i):
+                calls.append((f,i))
+                if f==failed:raise OSError()
+            rows=r.route_opportunities(req,repo=REPO,calendar=calendar,list_runs=lambda _:[],dispatch=dispatch)
+            self.assertEqual(cal,["20270104"])
+            self.assertEqual([f for f,_ in calls],[r.CONDITION,r.SOURCE])
+            self.assertEqual(calls[1][1],{"race_day":"20270104","phase":"daytime","slot_id":"precore-utc-2330"})
+            self.assertEqual([x["state"] for x in rows],["DISPATCH_FAILED" if f==failed else "DISPATCH_ACCEPTED_NOT_RUN_PROOF" for f,_ in calls])
+            self.assertTrue(all(not x["acquisition_proved"] for x in rows))
+    def test_precore_respects_calendar_refusal_and_nonkyoto(self):
+        req=r.reservation("20270104","condition","utc-2330")
+        for obs in ({"state":"OTHER_VENUE_ONLY"},{"state":"UNKNOWN_HTTP","http_status":403},{"state":"UNKNOWN_HTTP","http_status":429}):
+            cal=[]
+            rows=r.route_opportunities(req,repo=REPO,calendar=lambda day:(cal.append(day),obs)[1],list_runs=lambda _:self.fail("no lookup"),dispatch=lambda *_:self.fail("no dispatch"))
+            self.assertEqual(cal,["20270104"])
+            self.assertEqual(len(rows),2)
+            self.assertTrue(all(not x["dispatch_attempted"] for x in rows))
+    def test_precore_exact_active_slot_and_original_slots_preserved(self):
+        req=r.reservation("20270104","condition","utc-2330")
+        early=r.reservation("20270104","daytime","precore-utc-2330")
+        workflow,_,title=r.request_target(early)
+        active={"id":10,"head_repository":{"full_name":REPO},"head_branch":"main","event":"workflow_dispatch","path":".github/workflows/"+workflow,"display_title":title,"status":"in_progress"}
+        calls=[]
+        rows=r.route_opportunities(req,repo=REPO,calendar=lambda _:{"state":"KYOTO_PLANNED"},list_runs=lambda f:[active] if f==workflow else [],dispatch=lambda f,i:calls.append(f))
+        self.assertEqual(calls,[r.CONDITION])
+        self.assertEqual(rows[1]["state"],"EXACT_SLOT_ALREADY_ACTIVE")
+        self.assertEqual({k:v for k,v in r.SLOTS.items() if v in ("daytime","auxiliary")},{"15 0 * * *":"daytime","15 1 * * *":"daytime","10 2 * * *":"daytime","55 2 * * *":"daytime","30 3 * * *":"auxiliary","30 4 * * *":"auxiliary","30 5 * * *":"auxiliary","30 6 * * *":"auxiliary"})
+    def test_precore_positive_calendar_recovers_unattempted_condition(self):
+        observations=iter([{"state":"UNKNOWN_TRANSPORT","error_class":"TimeoutError"},{"state":"KYOTO_PLANNED"}])
+        calls=[]
+        rows=r.route_opportunities(r.reservation("20270104","condition","utc-2330"),repo=REPO,calendar=lambda _:next(observations),list_runs=lambda _:[],dispatch=lambda f,i:calls.append(f))
+        self.assertEqual(calls,[r.SOURCE,r.CONDITION])
+        self.assertEqual(rows[0]["recovered_from_calendar_receipt"]["state"],"CALENDAR_UNRESOLVED")
+        self.assertTrue(all(x["state"]=="DISPATCH_ACCEPTED_NOT_RUN_PROOF" for x in rows))
