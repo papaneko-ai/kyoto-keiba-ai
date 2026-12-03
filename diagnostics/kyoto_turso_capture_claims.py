@@ -8,7 +8,7 @@ credentials and production deployment are NOT part of the offline tests.
 from __future__ import annotations
 import re
 from urllib.parse import urlsplit
-from diagnostics.kyoto_shared_capture_reservation import key,ReservationError
+from diagnostics.kyoto_shared_capture_reservation import key,ReservationError,valid_claim_key
 
 TABLE="__kyoto_ai_weekend_claims_v1"
 CREATE=(f"CREATE TABLE IF NOT EXISTS {TABLE} ("
@@ -104,8 +104,7 @@ class TursoCaptureClaims:
         return {"owner":a,"generation":int(b),"expires_at":int(c),
                 "state":d,"receipt_sha256":e}
     def claim(self,*,claim_key,owner,now_epoch,lease_seconds=180):
-        if (not isinstance(claim_key,str) or
-            not re.fullmatch(r"2026112[1289]:[0-3]:(0[1-9]|1[0-2]):(PC|SP):(racecard|quinella|bracket_quinella|profile)",claim_key)):
+        if not valid_claim_key(claim_key):
             raise ReservationError("claim_key_invalid")
         if not isinstance(owner,str) or not re.fullmatch(r"[a-zA-Z0-9_-]{5,100}",owner):
             raise ReservationError("owner_invalid")

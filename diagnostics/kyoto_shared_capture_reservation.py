@@ -15,12 +15,23 @@ VALID_DAY=frozenset(("20261121","20261122","20261128","20261129"))
 VALID_MARKET=frozenset(("racecard","quinella","bracket_quinella","profile"))
 VALID_CHANNEL=frozenset(("PC","SP"))
 class ReservationError(ValueError):pass
+GENERIC_SLOTS=frozenset(("utc-0015","utc-0115","utc-0210","utc-0255","precore-utc-2330"))
+def valid_slot(slot):
+    return (type(slot) is int and 0<=slot<=3) or (isinstance(slot,str) and slot in GENERIC_SLOTS)
+def valid_claim_key(value):
+    if not isinstance(value,str):return False
+    if re.fullmatch(r"2026112[1289]:[0-3]:(0[1-9]|1[0-2]):(PC|SP):(racecard|quinella|bracket_quinella|profile)",value):return True
+    m=re.fullmatch(r"v2:([0-9]{8}):([a-z0-9-]+):(0[1-9]|1[0-2]):(PC|SP):(racecard|quinella|bracket_quinella|profile)",value)
+    if m is None:return False
+    from diagnostics.kyoto_acquisition_context import valid_meeting_day
+    return valid_meeting_day(m[1]) and m[2] in GENERIC_SLOTS
 def key(*,day,slot,race,channel,market):
-    if day not in VALID_DAY or type(slot) is not int or not 0<=slot<=3:
+    from diagnostics.kyoto_acquisition_context import valid_meeting_day
+    if not valid_slot(slot) or (type(slot) is int and day not in VALID_DAY) or (isinstance(slot,str) and not valid_meeting_day(day)):
         raise ReservationError("invalid_day_or_slot")
     if type(race) is not int or not 1<=race<=12 or channel not in VALID_CHANNEL or market not in VALID_MARKET:
         raise ReservationError("invalid_race_channel_or_market")
-    return f"{day}:{slot}:{race:02d}:{channel}:{market}"
+    return ("v2:" if isinstance(slot,str) else "")+f"{day}:{slot}:{race:02d}:{channel}:{market}"
 
 class SharedLedger:
     """SQLite backend for concurrency testing; same SQL can be ported to Turso."""
@@ -37,8 +48,7 @@ class SharedLedger:
     def close(self):self.db.close()
     def _begin(self):self.db.execute("BEGIN IMMEDIATE")
     def claim(self,*,claim_key,owner,now_epoch,lease_seconds=180):
-        if (not isinstance(claim_key,str) or
-            not re.fullmatch(r"2026112[1289]:[0-3]:(0[1-9]|1[0-2]):(PC|SP):(racecard|quinella|bracket_quinella|profile)",claim_key)):
+        if not valid_claim_key(claim_key):
             raise ReservationError("claim_key_invalid")
         if not isinstance(owner,str) or not re.fullmatch(r"[a-zA-Z0-9_-]{5,100}",owner):
             raise ReservationError("owner_invalid")

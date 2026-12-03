@@ -9,7 +9,7 @@ from __future__ import annotations
 import json,os,re,time
 from urllib.request import Request,build_opener,HTTPRedirectHandler
 from diagnostics.kyoto_turso_capture_claims import TursoCaptureClaims
-from diagnostics.kyoto_shared_capture_reservation import ReservationError
+from diagnostics.kyoto_shared_capture_reservation import ReservationError,GENERIC_SLOTS
 from diagnostics.kyoto_turso_isolated_virtual_store import EXPECTED_HOST
 
 CRON_SLOTS={
@@ -46,11 +46,25 @@ def active_claims_for_weekend(day,*,environ=None,transport=None,now_epoch=None):
     env=environ if environ is not None else os.environ
     if env.get("KYOTO_SHARED_CLAIM_ACTIVATE")!="YES":
         return {"enabled":False,"reason":"OPTIONAL_NOT_CONFIGURED"}
-    if day not in CRON_SLOTS or env.get("GITHUB_EVENT_NAME")!="schedule":
-        return {"enabled":False,"reason":"NON_SCHEDULED_EVENT_NO_ARBITRARY_SLOT"}
-    cron=env.get("GITHUB_EVENT_SCHEDULE","")
-    if cron not in CRON_SLOTS[day]:
-        raise ReservationError("scheduled_slot_not_recognized")
+    generic=env.get("GITHUB_EVENT_NAME")=="workflow_dispatch"
+    if generic:
+        from diagnostics.kyoto_acquisition_context import valid_meeting_day
+        repo="papaneko-ai/kyoto-keiba-ai"
+        if (env.get("GITHUB_REPOSITORY")!=repo or env.get("GITHUB_REF")!="refs/heads/main"
+            or env.get("GITHUB_WORKFLOW_REF")!=repo+"/.github/workflows/kyoto-meeting-source.yml@refs/heads/main"
+            or env.get("GITHUB_JOB")!="pc" or env.get("KYOTO_TARGET_DAY")!=day
+            or not valid_meeting_day(day) or env.get("KYOTO_SLOT_ID") not in GENERIC_SLOTS):
+            return {"enabled":False,"reason":"NON_SCHEDULED_EVENT_NO_ARBITRARY_SLOT"}
+        slot=env["KYOTO_SLOT_ID"]
+        if env.get("KYOTO_SHARED_CLAIM_TARGET")!="PRODUCTION":
+            raise ReservationError("generic_claim_requires_approved_production_target")
+    else:
+        if day not in CRON_SLOTS or env.get("GITHUB_EVENT_NAME")!="schedule":
+            return {"enabled":False,"reason":"NON_SCHEDULED_EVENT_NO_ARBITRARY_SLOT"}
+        cron=env.get("GITHUB_EVENT_SCHEDULE","")
+        if cron not in CRON_SLOTS[day]:
+            raise ReservationError("scheduled_slot_not_recognized")
+        slot=CRON_SLOTS[day][cron]
     url=env.get("KYOTO_SHARED_CLAIM_TURSO_URL","")
     target=env.get("KYOTO_SHARED_CLAIM_TARGET","LAB")
     if target=="LAB":
@@ -73,11 +87,15 @@ def active_claims_for_weekend(day,*,environ=None,transport=None,now_epoch=None):
     run=env.get("GITHUB_RUN_ID","")
     job=env.get("GITHUB_JOB","")
     owner="github_"+run+"_"+job
+    if generic:
+        attempt=env.get("GITHUB_RUN_ATTEMPT","")
+        if not re.fullmatch(r"[1-9][0-9]*",run) or not re.fullmatch(r"[1-9][0-9]*",attempt):raise ReservationError("unverified_lease_owner")
+        owner+="_"+attempt
     if not re.fullmatch(r"[A-Za-z0-9_-]{5,100}",owner):
         raise ReservationError("unverified_lease_owner")
     client=TursoCaptureClaims(url=url,token=token,
            transport=transport or UrllibTransport())
     return {"enabled":True,"claim_client":client,
-            "claim_slot":CRON_SLOTS[day][cron],"claim_owner":owner,
+            "claim_slot":slot,"claim_owner":owner,
             "claim_now_epoch":int(time.time()) if now_epoch is None else now_epoch,
             "claim_clock":time.time if now_epoch is None else (lambda: now_epoch)}

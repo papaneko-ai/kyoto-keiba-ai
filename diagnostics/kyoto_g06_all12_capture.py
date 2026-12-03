@@ -108,8 +108,9 @@ def run_twelve(root, *, records, authorized_live_http=False, runner=None,
             raise SourceChainError("g06_market_primary_scope_invalid")
     if claim_client is not None and (not authorized_live_http or runner is not None):
         raise SourceChainError("remote_claims_live_default_collector_only")
+    from diagnostics.kyoto_shared_capture_reservation import valid_slot
     if claim_client is not None and (
-        type(claim_slot) is not int or not 0<=claim_slot<=3
+        not valid_slot(claim_slot)
         or type(claim_owner) is not str or not claim_owner
         or type(claim_now_epoch) is not int or claim_now_epoch<=0):
         raise SourceChainError("remote_claim_scope_invalid")
@@ -330,7 +331,15 @@ def run_twelve(root, *, records, authorized_live_http=False, runner=None,
             if claim_client is not None and lease and lease["must_fetch"]:
                 import hashlib
                 try:
-                    if entry["both_markets_verified"]:
+                    if entry["both_markets_verified"] and isinstance(claim_slot,str):
+                        # A verified local original is not yet an uploaded,
+                        # independently reusable encrypted archive. Do not
+                        # persist DONE in the new namespace. Existing same-day
+                        # workflow serialization protects the producer.
+                        released=claim_client.abandon(claim_key=lease_key,owner=claim_owner,
+                            generation=lease["generation"],now_epoch=(int(claim_clock()) if claim_clock is not None else lease_now))
+                        entry["claim_commit_state"]="LOCAL_CAPTURE_SAVED_LEASE_RELEASED_NO_DURABLE_REUSE" if released["released"] else "FENCE_REJECTED"
+                    elif entry["both_markets_verified"]:
                         digest=hashlib.sha256((output/"pc"/"receipt.json").read_bytes()).hexdigest() if (output/"pc"/"receipt.json").is_file() else hashlib.sha256((output/"sp"/"receipt.json").read_bytes()).hexdigest()
                         committed=claim_client.complete(claim_key=lease_key,owner=claim_owner,
                             generation=lease["generation"],sha256=digest)
