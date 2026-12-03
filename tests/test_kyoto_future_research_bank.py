@@ -29,3 +29,13 @@ class Bank(unittest.TestCase):
         self.assertNotIn(FORM,profile_values(c)["rows"][0]["values"])
         b=bank();b["models"]["DATE_RIDGE"]["coefficients"][0]+=1
         with self.assertRaises(ValueError):validate_bank(b)
+
+    def test_invalid_numeric_cell_does_not_erase_race(self):
+        b=bank();c=fixture("20270104");c["rows"][0]["values"][ACT]="invalid"
+        c["rows"][1]["values"][REST]=0
+        admitted=prediction_cells(c)
+        self.assertNotIn(ACT,admitted["rows"][0]["values"])
+        self.assertNotIn(REST,admitted["rows"][1]["values"])
+        self.assertEqual(admitted["rows"][2]["values"][ACT],3)
+        p=packet({("20270104",1):c},b,decision_utc="2027-01-04T01:00:00+00:00",bank_available_utc="2026-11-30T01:00:00+00:00",mode="PROSPECTIVE_CANDIDATE")
+        self.assertEqual(len(p["predictions"]["20270104:1"]["candidates"]),5)

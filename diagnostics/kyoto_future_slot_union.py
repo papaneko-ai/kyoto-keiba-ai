@@ -67,14 +67,53 @@ def validate_sp_slot(s,day):
     for n,r in s["races"].items():
         require(1<=int(n)<=12 and source_matches(r["card"],k,day,r["start_utc"]),"SP card source")
         require(isinstance(r["weights"],dict),"SP cells")
+        if "standalone_named" in r:
+            named=r["standalone_named"]
+            require(isinstance(named,list) and 2<=len(named)<=18 and all(isinstance(h,list) and len(h)==3 for h in named),"SP standalone rows")
+            require([h[0] for h in named]==list(range(1,len(named)+1)) and all(type(h[0]) is int and type(h[1]) is int and 1<=h[1]<=8 and isinstance(h[2],str) and bool(h[2]) for h in named),"SP standalone roster")
+            require(digest(named)==r["named_roster_digest"] and r["roster_digest"]==digest({"kind":"INDEPENDENT_SP_PRESTART_ROSTER","named_digest":r["named_roster_digest"]}),"SP standalone digest")
+        require(isinstance(r.get("conditions",{}),dict) and set(r.get("conditions",{}))<={"weather","turf_going","dirt_going"},"SP conditions")
     return s
+def sp_matches(r,card):
+    named=digest(sorted((h["number"],h["frame"],h["name"]) for h in card["rows"]))
+    return (r["roster_digest"]==card["roster_digest"] or "standalone_named" in r) and r["named_roster_digest"]==named and utc(r["start_utc"])==utc(card["start"])
+
 def sp_options(sp_slots,race,card,number,field,day):
     named=digest(sorted((h["number"],h["frame"],h["name"]) for h in card["rows"]))
     out=[]
     for s in sp_slots:
         r=s["races"].get(str(race))
         if not r:continue
-        if (r["roster_digest"]!=card["roster_digest"] or r["named_roster_digest"]!=named or utc(r["start_utc"])!=utc(card["start"])):continue
+        if not sp_matches(r,card):continue
         fields=r["weights"].get(str(number),{})
         if field in fields and source_matches(r["card"],s["ref"],day,card["start"]):out.append((fields[field],r["card"]))
     return out
+
+def sp_condition_options(sp_slots,race,card,field,day):
+    out=[]
+    for s in sp_slots:
+        r=s["races"].get(str(race))
+        if r and sp_matches(r,card) and field in r.get("conditions",{}) and source_matches(r["card"],s["ref"],day,card["start"]):
+            out.append((r["conditions"][field],r["card"]))
+    return out
+
+def standalone_cards(sp_slots,pc_cards,blocked,day):
+    """An independent roster can fill a missing PC race, not erase conflicts."""
+    cards={};conflicts=[]
+    for n in range(1,13):
+        key=(day,n)
+        rows=[s["races"][str(n)] for s in sp_slots if str(n) in s["races"] and "standalone_named" in s["races"][str(n)]]
+        if not rows or n in blocked:continue
+        identities={(r["named_roster_digest"],utc(r["start_utc"])) for r in rows}
+        if key in pc_cards:
+            c=pc_cards[key]
+            identities.add((digest(sorted((h["number"],h["frame"],h["name"]) for h in c["rows"])),utc(c["start"])))
+        if len(identities)!=1:
+            conflicts.append({"race":n,"reason":"INDEPENDENT_SP_ROSTER_OR_START_CONFLICT","observations":len(rows)+(key in pc_cards)})
+            continue
+        if key in pc_cards:continue
+        selected=min(rows,key=lambda r:(-utc(r["card"]["captured_at_utc"]).timestamp(),r["card"]["run_id"],r["card"]["source_sha256"]))
+        cards[key]={"day":day,"race":n,"start":selected["start_utc"],"racecard":copy.deepcopy(selected["card"]),
+            "roster_digest":selected["roster_digest"],"outcomes_included":False,"extra_provenance":{},"condition_observations":{},"source_conflicts":[],
+            "rows":[{"number":h[0],"frame":h[1],"name":h[2],"cancelled":False,"values":{},"profile_feature_values":{},"profile_feature_sources":{}} for h in selected["standalone_named"]]}
+    return cards,conflicts

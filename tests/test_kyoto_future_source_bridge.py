@@ -108,3 +108,33 @@ class Bridge(unittest.TestCase):
         with patch.object(bridge,"api",return_value={"head_sha":"c"*40}),patch.object(bridge,"identity",return_value=(DAY,("sp",))),patch.object(bridge,"source_inventory") as inventory:
             with self.assertRaises(ValueError):bridge.reopen_deferred_sp(ref,DAY,{},"test",monotonic()+20)
             inventory.assert_not_called()
+
+    def test_standalone_mobile_original_to_research_input(self):
+        import json,tempfile
+        from pathlib import Path
+        from diagnostics import kyoto_future_source_bridge as b
+        ref=[5,6,"sp","a"*40,"b"*64]
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);n=1
+            url=f"https://sp.jra.jp/JRADB/accessD.html?CNAME=sw01dde01082027010101{DAY}%2FAA"
+            nav=f'<a href="{url}">京都 1R</a>'.encode("cp932")
+            (root/"official_sp_discovery_1.html").write_bytes(nav)
+            (root/"sp_discovery_receipt.json").write_text(json.dumps({"day":DAY,"not_pc_derived":True,"attempts":[{"file":"official_sp_discovery_1.html","url":"https://sp.jra.jp/","sha256":b.sha(nav),"captured_at_utc":T}]}))
+            raw=('<html><h2>2027年1月4日 京都 1R 出馬表 3頭 発走時刻：11時00分</h2><table>'+''.join(f'<tr><td class="wban">{i}</td><td class="uban">{i}</td><td><a href="/JRADB/accessU.html">馬{i}</a></td></tr>' for i in (1,2,3))+'</table></html>').encode("cp932")
+            (root/"r01_official_sp_racecard.html").write_bytes(raw)
+            rec={"day":DAY,"channel":"SP","race_number":n,"local_target_race_key":f"KYOTO:{DAY}:1","observed_sp_source_url":url,"racecard_fetched":True,"racecard_sha256":b.sha(raw),"racecard_captured_at_utc":T}
+            (root/"r01_sp_receipt.json").write_text(json.dumps(rec))
+            s,_=b.sp_slot({},root,ref,DAY)
+            self.assertEqual(set(s["races"]),{"1"})
+            cache=b.merge_caches([b.cache_for(DAY,[ref],(),[s])],DAY)
+            cards,conflicts=b.cached_cards(cache,DAY)
+            self.assertFalse(conflicts);self.assertEqual(len(cards[(DAY,1)]["rows"]),3)
+            self.assertEqual(cards[(DAY,1)]["racecard"]["lane"],"sp")
+            self.assertEqual(cards[(DAY,1)]["rows"][0]["values"],{})
+            from diagnostics.kyoto_pair_research_fit import uniform
+            self.assertEqual(len(uniform(cards[(DAY,1)])["quinella"]),3)
+            pc=slot();pc["races"]["1"]["horses"]["1"]["name"]="different"
+            c,errors=b.materialize([pc],DAY,[s])
+            self.assertNotIn((DAY,1),c);self.assertTrue(errors)
+            (root/"r01_official_sp_racecard.html").write_bytes(raw+b"tampered")
+            self.assertFalse(b.sp_slot({},root,ref,DAY)[0]["races"])

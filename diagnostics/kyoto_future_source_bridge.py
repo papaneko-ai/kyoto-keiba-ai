@@ -18,7 +18,7 @@ from diagnostics.kyoto_impl39_sp_market_union import assess,card_weights
 from diagnostics.kyoto_impl31_sp_saved_roster_audit import assess_checked
 from diagnostics.kyoto_weekend_postflight import check_originals
 from diagnostics.kyoto_semantic_data import weight_semantics
-from diagnostics.kyoto_future_slot_union import merge_caches,validate_pc_slot,validate_sp_slot,sp_options,refkey
+from diagnostics.kyoto_future_slot_union import merge_caches,validate_pc_slot,validate_sp_slot,sp_options,refkey,sp_condition_options,standalone_cards
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 REPO="papaneko-ai/kyoto-keiba-ai"
 BANK=(46571817191,15449683812,"da5678a66dd08b12539b4461e1bc3e85aee497b0","96981793e59a0b3a5b8daf7701dcd9894c9dd706189860bbe88b9536bc7e7f48")
@@ -66,6 +66,9 @@ def materialize(slots,day,sp_slots=()):
             "racecard":r["racecard"],"roster_digest":r["roster_digest"],"outcomes_included":False,
             "extra_provenance":{},"condition_observations":{},"source_conflicts":[]})
         c["rows"].append({"number":r["number"],"frame":r["frame"],"name":r["horse_name"],"cancelled":r["cancelled_at_selected_card"],"values":{}})
+    mobile,conflicts=standalone_cards(sp_slots,cards,{x["race"] for x in p["roster_conflicts"]},day)
+    for x in conflicts:cards.pop((day,x["race"]),None)
+    cards.update(mobile)
     for k,c in cards.items():
         n=str(k[1]);c,_,errors=admit_profile(c,[r for r in p["rows"] if r["race"]==k[1]])
         c["source_conflicts"].extend(errors)
@@ -86,10 +89,11 @@ def materialize(slots,day,sp_slots=()):
                 elif opts:c["source_conflicts"].append([h["number"],f,"SAME_TIME_CONFLICT"])
         for f in ("weather","turf_going","dirt_going"):
             opts=[(v["conditions"][f],v["card"]) for v in versions if f in v.get("conditions",{}) and eligible(v["card"],day,c["start"])]
+            opts.extend(sp_condition_options(sp_slots,k[1],c,f,day))
             selected=choose(opts)
             if selected:c["condition_observations"][f]={"value":selected[0],"source":selected[1]}
         cards[k]=c
-    return cards,p["roster_conflicts"]
+    return cards,p["roster_conflicts"]+conflicts
 def source_times(c):
     ts=[utc(c["racecard"]["captured_at_utc"])]
     for h in c["rows"]:
@@ -138,6 +142,45 @@ def sp_slot(cards,root,ref,day):
             out["races"][sn]={"roster_digest":c["roster_digest"],"named_roster_digest":p["named_roster_digest"],
                 "start_utc":c["start"],"card":src,"weights":weights}
         except (KeyError,ValueError,TypeError,AttributeError,OSError):errors.append([n,"SP_SUPPLEMENT_UNESTABLISHED"])
+    # Reuse independent roster verification, including explicit count and clock.
+    from diagnostics.kyoto_impl39_sp_market_union import standalone_roster,card_track
+    from diagnostics.kyoto_impl31_sp_saved_roster_audit import inspect_heading
+    for sn,observed in rosters["races"].items():
+        if observed.get("state")!="SP_STRUCTURAL_ROSTER_OBSERVED":continue
+        try:
+            n=int(sn);raw=(Path(root)/f"r{n:02d}_official_sp_racecard.html").read_bytes()
+            require(sha(raw)==observed["source_sha256"],"independent SP original")
+            stamp=utc(observed["captured_at_utc"])
+            independent=standalone_roster(raw,day,n,stamp,sha(raw))
+            named=[list(x) for x in inspect_heading(raw,day,n)]
+            src=proof(ref,sha(raw),stamp.isoformat())
+            row={"roster_digest":independent["roster_digest"],"named_roster_digest":independent["named_roster_digest"],
+                "start_utc":independent["start_utc"],"card":src,"weights":{},"conditions":{},"standalone_named":named}
+            out["races"][sn]=row
+        except (KeyError,ValueError,TypeError,AttributeError,OSError,IndexError):continue
+        try:
+            fields=card_weights(raw,named,sha(raw),stamp)
+            try:txt=raw.decode("utf8")
+            except UnicodeDecodeError:txt=raw.decode("cp932")
+            table=BeautifulSoup(txt,"html.parser").find("table")
+            for tr in table.select("tr"):
+                nums=[x for x in tr.find_all("td",recursive=False) if "uban" in x.get("class",[])]
+                if len(nums)!=1:continue
+                number=nums[0].get_text(" ",strip=True);nodes=tr.select("span.batai")
+                if number not in fields or len(nodes)!=1:continue
+                v=weight_semantics(nodes[0].get_text(" ",strip=True))
+                for f,value in ((MASS,v["mass"]),(DELTA,v["change"])):
+                    prior=fields[number].get(f)
+                    if prior and value is not None and source_digest(value)==prior["value_digest"] and (300<=value<=699 if f==MASS else -99<=value<=99):
+                        row["weights"].setdefault(number,{})[f]=value
+        except (KeyError,ValueError,TypeError,AttributeError,OSError,IndexError):errors.append([n,"SP_WEIGHT_UNESTABLISHED"])
+        try:
+            track=card_track(raw,sha(raw),stamp)
+            for f,v in _race_fields(raw).items():
+                p=track.get(f,{})
+                if f in ("weather","turf_going","dirt_going") and v is not None and p.get("sha256")==sha(raw) and p.get("value_digest")==source_digest(v):
+                    row["conditions"][f]=v
+        except (KeyError,ValueError,TypeError,AttributeError,OSError,IndexError):errors.append([n,"SP_CONDITION_UNESTABLISHED"])
     return validate_sp_slot(out,day),errors
 def cache_for(day,refs=(),pc=(),sp=()):
     return {"schema":"kyoto_future_slot_cache.v1","day":day,"archive_refs":[list(x) for x in refs],"pc_slots":list(pc),"sp_slots":list(sp)}

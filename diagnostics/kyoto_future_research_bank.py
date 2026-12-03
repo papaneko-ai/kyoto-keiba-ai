@@ -7,7 +7,7 @@ from datetime import datetime,timedelta
 from zoneinfo import ZoneInfo
 from diagnostics.kyoto_pair_research_fit import (
     DATE,EXTENDED,WORKOUT,PROFILE,FORM,AGE,ASSIGNED,WINS,
-    fit,predict,uniform,digest,require,utc)
+    fit,predict,uniform,digest,require,utc,transform)
 from diagnostics.kyoto_research_feature_intake import same_day_proof
 JST=ZoneInfo("Asia/Tokyo")
 PROFILE_ADDITIONS=(FORM,AGE,ASSIGNED,WINS)
@@ -44,6 +44,21 @@ def validate_bank(bank):
         require(m["model_sha256"]==digest({k:v for k,v in m.items() if k!="model_sha256"}),"model digest")
         require(utc(m["training_observed_through"])<=utc(bank["assembled_at_utc"]),"bank label chronology")
     return True
+def prediction_cells(card):
+    """Reject only invalid numeric cells; never synthesize a value."""
+    c=profile_values(card)
+    rejected=[]
+    for h in c["rows"]:
+        for f in PROFILE:
+            v=h["values"].get(f)
+            if v is None:continue
+            try:transform(f,v)
+            except (ValueError,TypeError,ArithmeticError):
+                h["values"].pop(f,None)
+                rejected.append([h["number"],f])
+    if rejected:c["rejected_model_cells"]=rejected
+    return c
+
 def packet(cards,bank,*,decision_utc,mode,bank_available_utc):
     """Pure computation. The caller must authenticate originals and the bank.
     Only a separately verified immutable artifact creation time can prove
@@ -64,7 +79,7 @@ def packet(cards,bank,*,decision_utc,mode,bank_available_utc):
             # from authenticated original processing. Never use a later cell.
             require(utc(c["latest_feature_utc"])<=now,"feature after decision")
             require(c.get("outcomes_included") is False,"outcome boundary")
-            admitted=profile_values(c)
+            admitted=prediction_cells(c)
             out={"UNIFORM":uniform(admitted)}
             for name,m in bank["models"].items():out[name]=predict(admitted,m)
             predictions[key]={"start_utc":c["start"],"input_sha256":digest(admitted),"candidates":out}
