@@ -5,11 +5,30 @@ policy and no-redirect opener remain unchanged. The lease covers open, read,
 and close. A release failure must not discard bytes or hide official refusal.
 """
 from __future__ import annotations
+from contextlib import contextmanager
+from contextvars import ContextVar
 import signal
 import threading
 import time
 from diagnostics.kyoto_turso_capture_claims import TursoClaimUnconfirmed
 from diagnostics.kyoto_shared_transport_lease import SharedTransportBusy
+
+_REQUEST_GUARD=ContextVar("kyoto_source_request_guard",default=None)
+
+@contextmanager
+def request_start_guard(guard):
+    """Compose per-request time/permission guards across nested source paths."""
+    prior=_REQUEST_GUARD.get()
+    def combined():
+        if prior is not None:prior()
+        if guard is not None:guard()
+    token=_REQUEST_GUARD.set(combined)
+    try:yield
+    finally:_REQUEST_GUARD.reset(token)
+
+def check_request_start_guard():
+    guard=_REQUEST_GUARD.get()
+    if guard is not None:guard()
 
 class SharedTransportUnavailable(TimeoutError):
     pass
@@ -81,6 +100,7 @@ class LeasedSourceOpener:
         return float("inf") if self.deadline is None else self.deadline()-self.clock()
 
     def _check(self):
+        check_request_start_guard()
         if (self.allowed is not None and not self.allowed()) or self._remaining()<=0:
             raise SharedTransportUnavailable("shared_transport_source_window_closed")
 
