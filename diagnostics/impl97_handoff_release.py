@@ -3,7 +3,8 @@ import subprocess,hashlib,base64,json,os,sys
 from pathlib import Path
 from diagnostics.impl78_fixed_evidence_integration import archive,member
 from diagnostics.impl89_fixed_progress import good_run
-BASE="c8ef1cca52f7a5c3445638a54cde8b4abe9b1122"
+BASE="da6192fd2fbcd5701ee644532e05fd967c84dcfd"
+COMPLEMENT_BASE="c8ef1cca52f7a5c3445638a54cde8b4abe9b1122"
 HYBRID_BASE="b863c6f5ccc771a08f7d99a5e140665b49685993"
 PREVIOUS_BASE="bba2df84838b6f7c5cebe35fc0d3068b53da6427"
 HISTORICAL_BASE="75353f8baf4253190bbb7cdf6f71bb0a910d9daf"
@@ -12,6 +13,7 @@ PRIOR_SOURCE="02c80585434db08fb55c5d00678cebe6c019411b"
 HISTORICAL_HANDOFF="aead605246ef5df22754cb9d2a198a97e8fae0e9"
 PRIOR_HANDOFF="5be3941a6d418aa31bee134e1303c4f7e34ba9aa"
 OLD="4b314be289051e9682bb8cdc88b9d67448fc4ab4"
+CLAIM_SOURCE="c0c8a5a9935b5317835a170c2814b8ea76ef035a"
 HYBRID_HANDOFF="015ab702b6e142bd14f95c31d4c9f79b7c128710"
 OLD_POSTRACE="13c5eeb532b28e2c5f6a590d456196501e7b6720"
 NEW_POSTRACE="4a1bbad63efa3b44a2736d73ea70d871e3c3a5ca"
@@ -25,17 +27,15 @@ def main():
     assert old.count(HISTORICAL_SOURCE.encode())==1 and previous==old.replace(HISTORICAL_SOURCE.encode(),HISTORICAL_HANDOFF.encode())
     hybrid=show(P,HYBRID_BASE)
     assert previous.count(HISTORICAL_HANDOFF.encode())==1 and hybrid==previous.replace(HISTORICAL_HANDOFF.encode(),PRIOR_HANDOFF.encode())
-    assert hybrid.count(PRIOR_HANDOFF.encode())==1 and b==hybrid.replace(PRIOR_HANDOFF.encode(),HYBRID_HANDOFF.encode())
-    assert b.count(HYBRID_HANDOFF.encode())==1 and current==b.replace(HYBRID_HANDOFF.encode(),NEW.encode())
+    assert hybrid.count(PRIOR_HANDOFF.encode())==1 and show(P,COMPLEMENT_BASE)==hybrid.replace(PRIOR_HANDOFF.encode(),HYBRID_HANDOFF.encode())
+    complement=show(P,COMPLEMENT_BASE)
+    assert complement.count(HYBRID_HANDOFF.encode())==1 and b==complement.replace(HYBRID_HANDOFF.encode(),NEW.encode())
+    assert current==b
     paths=subprocess.check_output(["git","ls-tree","-r","--name-only",BASE,".github/workflows"],text=True).splitlines()
     for p in paths:
         expected=show(p)
-        if p==P:expected=expected.replace(HYBRID_HANDOFF.encode(),NEW.encode())
-        elif p==".github/workflows/kyoto-meeting-source.yml":
-            assert expected.count(OLD_POSTRACE.encode())==1
-            expected=expected.replace(OLD_POSTRACE.encode(),NEW_POSTRACE.encode())
-        elif p==".github/workflows/impl97-handoff-release.yml":
-            expected=expected.replace(HYBRID_HANDOFF.encode(),NEW.encode())
+        if p in (".github/workflows/kyoto-meeting-source.yml",".github/workflows/impl47-meeting-reservation-proof.yml",".github/workflows/impl97-handoff-release.yml"):
+            expected=expected.replace(OLD.encode(),CLAIM_SOURCE.encode())
         assert Path(p).read_bytes()==expected,p
     assert sorted(paths)==sorted(subprocess.check_output(["git","ls-tree","-r","--name-only","HEAD",".github/workflows"],text=True).splitlines())
     good_run(47040929828,PRIOR_SOURCE)
@@ -44,8 +44,9 @@ def main():
     good_run(47044209373,HYBRID_HANDOFF)
     good_run(47045258539,NEW_POSTRACE)
     good_run(47045358891,NEW)
+    good_run(47046711785,CLAIM_SOURCE)
     assert subprocess.check_output(["git","rev-parse","HEAD"],cwd="handoff-collector",text=True).strip()==NEW
-    assert subprocess.check_output(["git","rev-parse","HEAD"],cwd="old-collector",text=True).strip()==OLD
+    assert subprocess.check_output(["git","rev-parse","HEAD"],cwd="old-collector",text=True).strip()==CLAIM_SOURCE
     good_run(46570215485,"6ef2b9ddf26daf0f51d28e9e36a6f8f655e52394")
     raw=archive(15450031322,46570215485,"1aff00496dd0551ef32595e6360fc28f0b978c9c4820461b88a942aef02abeed")
     assert raw
@@ -60,7 +61,7 @@ def main():
     def api(path):
         assert P in path and head in path,path
         return {"encoding":"base64","content":base64.b64encode(current).decode(),"sha":sha,"path":P}
-    assert approved_handoff_signer(run,NEW,OLD,os.environ["GITHUB_REPOSITORY"],api)
-    assert not approved_handoff_signer(run,"f"*40,OLD,os.environ["GITHUB_REPOSITORY"],api)
+    assert approved_handoff_signer(run,NEW,CLAIM_SOURCE,os.environ["GITHUB_REPOSITORY"],api)
+    assert not approved_handoff_signer(run,"f"*40,CLAIM_SOURCE,os.environ["GITHUB_REPOSITORY"],api)
     print("P1_COLLECTION_HANDOFF_PIN_ONLY verified; protected workflows unchanged; collector accepts exact signer; E96 artifact reused; source HTTP 0")
 if __name__=="__main__":main()
