@@ -21,7 +21,7 @@ def valid_slot(slot):
 def valid_claim_key(value):
     if not isinstance(value,str):return False
     if re.fullmatch(r"2026112[1289]:[0-3]:(0[1-9]|1[0-2]):(PC|SP):(racecard|quinella|bracket_quinella|profile)",value):return True
-    m=re.fullmatch(r"v2:([0-9]{8}):([a-z0-9-]+):(0[1-9]|1[0-2]):(PC|SP):(racecard|quinella|bracket_quinella|profile)",value)
+    m=re.fullmatch(r"v[23]:([0-9]{8}):([a-z0-9-]+):(0[1-9]|1[0-2]):(PC|SP):(racecard|quinella|bracket_quinella|profile)",value)
     if m is None:return False
     from diagnostics.kyoto_acquisition_context import valid_meeting_day
     return valid_meeting_day(m[1]) and m[2] in GENERIC_SLOTS
