@@ -9,6 +9,73 @@ def programme(day="20270104",venue="京都"):
             f"<div>1回<span>{venue}</span>1日</div><table><tr><td>1レース</td></tr></table>"
             "<a>京都競馬場</a>").encode()
 
+class CalendarResilienceTests(unittest.TestCase):
+    # Minimal synthetic HTML reflecting independently observed official
+    # programme headings and cancellation wording, not archived source bytes.
+    def page(self,day,sections):
+        d=datetime.strptime(day,"%Y%m%d")
+        return (f"<h1>{d.year}年{d.month}月{d.day}日（月曜） 競馬番組</h1>"+sections).encode()
+    def test_observed_url_month_shape(self):
+        for day,month,filename in (("20260104","1","0104.html"),("20260209","2","0209.html"),("20261205","12","1205.html"),("20270104","1","0104.html")):
+            self.assertEqual(r.calendar_url(day),f"https://www.jra.go.jp/keiba/calendar{day[:4]}/{day[:4]}/{month}/{filename}")
+    def test_repeated_substitute_meeting_and_original_identity(self):
+        for day,month_date,next_day in (("20260208","2月9日","20260209"),("20260209","2月10日","20260210")):
+            raw=self.page(day,f"<h2>2回京都4日</h2><p>京都競馬は雪のため中止。</p><p>代替競馬は{month_date}（月曜）に実施。</p>")
+            result=r.parse_programme(raw,day)
+            self.assertEqual(result["state"],"KYOTO_CANCELLED")
+            self.assertEqual(result["replacement_days"],[next_day])
+        self.assertEqual(r.parse_programme(self.page("20260210","<h2>2回京都4日</h2><td>1レース</td>"),"20260210")["state"],"KYOTO_PLANNED")
+    def test_other_venue_cancellation_never_cancels_kyoto(self):
+        raw=self.page("20260208","<h2>2回京都4日</h2><td>1レース</td><h2>1回東京4日</h2><p>東京競馬は雪のため中止。</p>")
+        self.assertEqual(r.parse_programme(raw,"20260208")["state"],"KYOTO_PLANNED")
+    def test_race_only_keeps_other_races(self):
+        raw=self.page("20260208","<h2>2回京都4日</h2><td>1レース</td><p>京都競馬は第4レースを取りやめ。</p><td>5レース</td>")
+        result=r.parse_programme(raw,"20260208")
+        self.assertEqual(result["state"],"KYOTO_PLANNED")
+        self.assertEqual(result["cancelled_races"],[4])
+    def test_generic_disclaimer_is_not_cancellation(self):
+        raw=self.page("20260208","<p>レースの中止・延期といった変更情報が発生する場合があります。</p><h2>2回京都4日</h2><td>1レース</td>")
+        self.assertEqual(r.parse_programme(raw,"20260208")["state"],"KYOTO_PLANNED")
+    def test_full_cancellation_with_race_rows_is_not_normal_skip(self):
+        raw=self.page("20260208","<h2>2回京都4日</h2><p>京都競馬は雪のため中止。</p><td>1レース</td>")
+        self.assertEqual(r.parse_programme(raw,"20260208")["state"],"UNKNOWN_PROGRAMME_CONFLICT")
+    def test_no_meeting_requires_dated_positive_evidence(self):
+        day="20261203"
+        raw=self.page(day,"<p>本日は中央競馬の開催はありません。</p>")
+        self.assertEqual(r.parse_programme(raw,day)["state"],"NO_CENTRAL_MEETING_CONFIRMED")
+        self.assertEqual(r.parse_programme(raw,"20261204")["state"],"UNKNOWN_MEETING_IDENTITY")
+        self.assertEqual(r.parse_programme(self.page(day,"<p>空欄</p>"),day)["state"],"UNKNOWN_PROGRAMME_STRUCTURE")
+        self.assertEqual(r.parse_programme(self.page(day,"<p>本日は中央競馬の開催はありません。</p><h2>2回京都4日</h2>"),day)["state"],"UNKNOWN_PROGRAMME_CONFLICT")
+    def test_no_collection_error_for_known_nonmeeting_or_cancellation(self):
+        req=r.reservation("20261203","daytime","utc-0015")
+        for state,expected in (("NO_CENTRAL_MEETING_CONFIRMED","NO_CENTRAL_MEETING_PLANNED"),("KYOTO_CANCELLED","KYOTO_MEETING_CANCELLED"),("OTHER_VENUE_ONLY","NO_KYOTO_PLANNED")):
+            with self.subTest(state=state):
+                rows=r.route_opportunities(req,repo=REPO,calendar=lambda _:{"state":state},
+                    list_runs=lambda _:self.fail("no run lookup"),dispatch=lambda *_:self.fail("no dispatch"))
+                self.assertEqual([row["state"] for row in rows],[expected,expected])
+                self.assertTrue(all(row["acquisition_expected"] is False and not row["source_failure"] for row in rows))
+    def test_unknown_calendar_cannot_turn_into_normal_skip(self):
+        req=r.reservation("20261203","daytime","utc-0015")
+        for obs in (None,[],{"state":"UNKNOWN_HTTP","http_status":404},{"state":"UNKNOWN_HTTP","http_status":403},{"state":"UNKNOWN_HTTP","http_status":429},{"state":"UNKNOWN_PROGRAMME_FORMAT"}):
+            rows=r.route_opportunities(req,repo=REPO,calendar=lambda _:obs,list_runs=lambda _:[],dispatch=lambda *_:self.fail("no dispatch"))
+            self.assertTrue(all(x["state"]=="CALENDAR_UNRESOLVED" and x["acquisition_expected"] is None and x["calendar_decision_unresolved"] for x in rows))
+    def test_cancelled_meeting_followup_independent(self):
+        calls=[]
+        req=r.reservation("20260208","postrace","utc-1000")
+        out=r.route(req,repo=REPO,calendar=lambda _:{"state":"KYOTO_CANCELLED"},list_runs=lambda _:[],dispatch=lambda f,i:calls.append((f,i)))
+        self.assertEqual(out["state"],"DISPATCH_ACCEPTED_NOT_RUN_PROOF")
+        self.assertTrue(out["cancelled_meeting_followup"])
+        self.assertFalse(out["acquisition_proved"])
+        self.assertEqual(len(calls),1)
+    def test_nonmeeting_does_not_suppress_next_day_report(self):
+        calls=[]
+        rows=r.route_opportunities(r.reservation("20260210","handoff","utc-1200"),repo=REPO,
+            calendar=lambda day:{"state":"NO_CENTRAL_MEETING_CONFIRMED" if day=="20260210" else "KYOTO_CANCELLED"},
+            list_runs=lambda _:[],dispatch=lambda f,i:calls.append((f,i)))
+        self.assertEqual(rows[0]["state"],"NO_CENTRAL_MEETING_PLANNED")
+        self.assertEqual(rows[1]["state"],"DISPATCH_ACCEPTED_NOT_RUN_PROOF")
+        self.assertEqual(calls[0][0],r.SALE_REPORT)
+
 class ReservationTests(unittest.TestCase):
     def test_official_shape_date_and_venue_not_navigation(self):
         self.assertEqual(r.parse_programme(programme(),"20270104")["state"],"KYOTO_PLANNED")
@@ -16,7 +83,7 @@ class ReservationTests(unittest.TestCase):
         self.assertEqual(r.parse_programme(programme(),"20270105")["state"],"UNKNOWN_MEETING_IDENTITY")
         self.assertEqual(r.parse_programme(b"<h1>error</h1>","20270104")["state"],"UNKNOWN_PROGRAMME_FORMAT")
     def test_arbitrary_future_holiday_and_year_rollover(self):
-        self.assertEqual(r.calendar_url("20280101"),"https://www.jra.go.jp/keiba/calendar2028/2028/01/0101.html")
+        self.assertEqual(r.calendar_url("20280101"),"https://www.jra.go.jp/keiba/calendar2028/2028/1/0101.html")
         self.assertEqual(r.parse_programme(programme("20281231"),"20281231")["state"],"KYOTO_PLANNED")
         with self.assertRaises(ValueError):r.reservation("20270230","daytime","utc-0015")
     def test_late_native_slot_keeps_intended_day(self):
