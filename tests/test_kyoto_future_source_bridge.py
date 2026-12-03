@@ -122,10 +122,10 @@ class Bridge(unittest.TestCase):
             (root/"sp_discovery_receipt.json").write_text(json.dumps({"day":DAY,"not_pc_derived":True,"attempts":[{"file":"official_sp_discovery_1.html","url":"https://sp.jra.jp/","sha256":b.sha(nav),"captured_at_utc":T}]}))
             raw=('<html><h2>2027年1月4日 京都 1R 出馬表 3頭 発走時刻：11時00分</h2><table>'+''.join(f'<tr><td class="wban">{i}</td><td class="uban">{i}</td><td><a href="/JRADB/accessU.html">馬{i}</a></td></tr>' for i in (1,2,3))+'</table></html>').encode("cp932")
             (root/"r01_official_sp_racecard.html").write_bytes(raw)
-            rec={"day":DAY,"channel":"SP","race_number":n,"local_target_race_key":f"KYOTO:{DAY}:1","observed_sp_source_url":url,"racecard_fetched":True,"racecard_sha256":b.sha(raw),"racecard_captured_at_utc":T}
+            rec={"day":DAY,"channel":"SP","race_number":n,"local_target_race_key":f"KYOTO:{DAY}:01","observed_sp_source_url":url,"racecard_fetched":True,"racecard_sha256":b.sha(raw),"racecard_captured_at_utc":T}
             (root/"r01_sp_receipt.json").write_text(json.dumps(rec))
             s,_=b.sp_slot({},root,ref,DAY)
-            self.assertEqual(set(s["races"]),{"1"})
+            self.assertEqual(set(s["races"]),{"1"},(s,b.check_originals(root,day=DAY,channel="SP")))
             cache=b.merge_caches([b.cache_for(DAY,[ref],(),[s])],DAY)
             cards,conflicts=b.cached_cards(cache,DAY)
             self.assertFalse(conflicts);self.assertEqual(len(cards[(DAY,1)]["rows"]),3)
