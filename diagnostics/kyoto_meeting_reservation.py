@@ -109,7 +109,7 @@ def native_run_reservation(cron, *, repo, run_id, head_sha, observed_utc, api):
 
 def calendar_url(day):
     d=datetime.strptime(meeting_day(day),"%Y%m%d")
-    return f"https://www.jra.go.jp/keiba/calendar{d.year}/{d.year}/{d.month:02d}/{d.month:02d}{d.day:02d}.html"
+    return f"https://www.jra.go.jp/keiba/calendar{d.year}/{d.year}/{d.month}/{d.month:02d}{d.day:02d}.html"
 
 class ProgrammeText(HTMLParser):
     def __init__(self):
@@ -143,9 +143,47 @@ def parse_programme(raw, day, *, charset=None):
     venue=re.compile(rf"[0-9]+\s*回\s*({VENUES})\s*[0-9]+\s*日")
     if not any(date.fullmatch(x) for x in lines):
         return {"state":"UNKNOWN_MEETING_IDENTITY","venues":[]}
-    venues=sorted({m.group(1) for line in lines if (m:=venue.fullmatch(line))})
-    if not venues:return {"state":"UNKNOWN_PROGRAMME_STRUCTURE","venues":[]}
-    return {"state":"KYOTO_PLANNED" if "京都" in venues else "OTHER_VENUE_ONLY","venues":venues}
+    # Preserve the scope of each meeting heading. A generic disclaimer or
+    # a different course's cancellation must never cancel Kyoto.
+    headings=[(i,m.group(1)) for i,line in enumerate(lines) if (m:=venue.fullmatch(line))]
+    venues=sorted({v for _,v in headings})
+    explicit_no_meeting=any(re.fullmatch(r"(?:本日|当日|この日)(?:は|の)?(?:JRA|中央競馬)の開催(?:はありません|はございません|なし)[。]?",line) for line in lines)
+    if not venues:
+        return {"state":"NO_CENTRAL_MEETING_CONFIRMED" if explicit_no_meeting else "UNKNOWN_PROGRAMME_STRUCTURE","venues":[]}
+    if explicit_no_meeting:
+        return {"state":"UNKNOWN_PROGRAMME_CONFLICT","venues":venues}
+    if "京都" not in venues:return {"state":"OTHER_VENUE_ONLY","venues":venues}
+    sections=[]
+    for n,(i,v) in enumerate(headings):
+        if v=="京都":
+            sections.append(lines[i+1:headings[n+1][0] if n+1<len(headings) else len(lines)])
+    if len(sections)!=1:
+        return {"state":"UNKNOWN_PROGRAMME_CONFLICT","venues":venues}
+    section=sections[0]
+    # Exact full-meeting statements are distinct from race-level cancellations.
+    # Observed JRA Feb 8/9 wording: Kyoto meeting cancelled due to snow.
+    whole=re.compile(r"京都競馬は[、]?(?:[^。]{1,60}のため[、]?)?(?:開催を)?中止(?:します|となりました|いたします|です)?[。]?")
+    race_cancel=re.compile(r"京都競馬は第([1-9]|1[0-2])レースを(?:取りやめ|中止)(?:ます|します|とします)?[。]?")
+    cancelled=[line for line in section if whole.fullmatch(line)]
+    races=sorted({int(m.group(1)) for line in section if (m:=race_cancel.fullmatch(line))})
+    race_rows={int(m.group(1)) for line in section if (m:=re.fullmatch(r"([1-9]|1[0-2])レース",line))}
+    if cancelled:
+        if race_rows:
+            return {"state":"UNKNOWN_PROGRAMME_CONFLICT","venues":venues,"kyoto_change_scope":"CONFLICT"}
+        replacements=[]
+        for line in section:
+            m=re.fullmatch(r"代替競馬は([0-9]{1,2})月([0-9]{1,2})日(?:\([^)]*\))?に実施[。]?",line)
+            if m:
+                try:
+                    target=d.replace(month=int(m.group(1)),day=int(m.group(2)))
+                    if target<=d and d.month==12 and target.month==1:target=target.replace(year=d.year+1)
+                    if target>d:replacements.append(target.strftime("%Y%m%d"))
+                except ValueError:pass
+        return {"state":"KYOTO_CANCELLED","venues":venues,"kyoto_change_scope":"WHOLE_MEETING",
+                "replacement_days":sorted(set(replacements))}
+    return {"state":"KYOTO_PLANNED","venues":venues,
+            "kyoto_change_scope":"RACE_ONLY" if races else "NO_CONFIRMED_WHOLE_MEETING_CANCELLATION",
+            "cancelled_races":races}
 
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self,*args,**kwargs):return None
@@ -300,17 +338,30 @@ def route(request, *, repo, calendar, list_runs, dispatch, from_source_completio
         # collector directly or replaying old originals is always independent.
         try:observed=calendar(request["race_day"])
         except Exception as exc:observed={"state":"UNKNOWN_CALENDAR_ERROR","error_class":type(exc).__name__}
+        if not isinstance(observed,dict):
+            observed={"state":"UNKNOWN_CALENDAR_ERROR","error_class":"InvalidCalendarResult"}
         receipt["calendar"]=observed
-        if observed.get("state")!="KYOTO_PLANNED":
+        state=observed.get("state")
+        # A cancelled meeting may still need return/correction/archive work.
+        # Do not authorize a new pre-start acquisition on a cancelled meeting.
+        cancelled_followup=state=="KYOTO_CANCELLED" and request["phase"] in ("postrace","handoff","sale-report","final-odds")
+        if cancelled_followup:receipt["cancelled_meeting_followup"]=True
+        if state!="KYOTO_PLANNED" and not cancelled_followup:
             hint=None
-            if (request["phase"]=="sale-report" and observed.get("state")!="OTHER_VENUE_ONLY" and prior_meeting is not None):
+            if (request["phase"]=="sale-report" and state not in ("OTHER_VENUE_ONLY","NO_CENTRAL_MEETING_CONFIRMED","KYOTO_CANCELLED") and prior_meeting is not None):
                 try:hint=prior_meeting(request["race_day"])
                 except Exception as exc:receipt["issues"].append({"stage":"PRIOR_MEETING_HINT","error_class":type(exc).__name__})
             if (isinstance(hint,dict) and hint.get("state")=="POSTRACE_ARCHIVE_DISCOVERY_HINT"
                 and hint.get("day")==request["race_day"] and hint.get("acquisition_proved") is False):
                 receipt["planning_fallback"]=hint
             else:
-                receipt["state"]="NO_KYOTO_PLANNED" if observed.get("state")=="OTHER_VENUE_ONLY" else "CALENDAR_UNRESOLVED"
+                receipt["state"]={"OTHER_VENUE_ONLY":"NO_KYOTO_PLANNED",
+                    "NO_CENTRAL_MEETING_CONFIRMED":"NO_CENTRAL_MEETING_PLANNED",
+                    "KYOTO_CANCELLED":"KYOTO_MEETING_CANCELLED"}.get(state,"CALENDAR_UNRESOLVED")
+                receipt["acquisition_expected"]=receipt["state"]=="CALENDAR_UNRESOLVED" and None or False
+                if receipt["state"]=="CALENDAR_UNRESOLVED":receipt["acquisition_expected"]=None
+                receipt["source_failure"]=False
+                receipt["calendar_decision_unresolved"]=receipt["state"]=="CALENDAR_UNRESOLVED"
                 return receipt
     else:
         receipt["calendar"]={"state":"NOT_REQUIRED_FOR_ARCHIVE_REPLAY"}
@@ -359,6 +410,7 @@ def route_opportunities(request, *, repo, calendar, list_runs, dispatch, from_so
         if day not in observed:
             try:result=calendar(day)
             except Exception as exc:result={"state":"UNKNOWN_CALENDAR_ERROR","error_class":type(exc).__name__}
+            if not isinstance(result,dict):result={"state":"UNKNOWN_CALENDAR_ERROR","error_class":"InvalidCalendarResult"}
             # Do not propagate a transient transport failure to an independent
             # existing opportunity. Preserve HTTP refusal/rate-limit, redirects,
             # unknown HTML, and positive programme decisions without extra HTTP.
