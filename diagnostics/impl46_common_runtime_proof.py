@@ -93,6 +93,26 @@ def workflows():
         ".github/workflows/p1-postrace-checkpoint-proof.yml"}
     postrace_run=json.loads(gh("actions/runs/47029954349"))
     assert postrace_run["head_sha"]==postrace_pin and postrace_run["status"]=="completed" and postrace_run["conclusion"]=="success"
+    complement_post="4a1bbad63efa3b44a2736d73ea70d871e3c3a5ca"
+    complement_reader="3a769fb632ecfb6b2428bcfa30b56b3f506a142a"
+    shared={"diagnostics/kyoto_impl30_postrace_replay.py","diagnostics/kyoto_meeting_postrace_union.py","diagnostics/kyoto_postrace_crossrun.py","tests/test_p1_postrace_crossrun.py"}
+    changed=shared|{"diagnostics/kyoto_impl30_day_coverage.py"}
+    for parent,head,runid,files in (
+        (postrace_pin,complement_post,47045258539,changed|{"tests/test_kyoto_impl31_independent_track_union.py",".github/workflows/p1-postrace-crossrun-proof.yml"}),
+        (hybrid_reader_pin,complement_reader,47045358891,changed|{"diagnostics/p1_crossrun_actual_proof.py",".github/workflows/p1-postrace-crossrun-handoff-proof.yml"})):
+        delta=json.loads(gh(f"compare/{parent}...{head}"))
+        assert delta["ahead_by"]==2 and delta["behind_by"]==0
+        assert {f["filename"] for f in delta["files"]}==files
+        run=json.loads(gh(f"actions/runs/{runid}"))
+        assert run["head_sha"]==head and run["status"]=="completed" and run["conclusion"]=="success"
+    for path in shared:
+        assert json.loads(gh(f"contents/{path}?ref={complement_post}"))["sha"]==json.loads(gh(f"contents/{path}?ref={complement_reader}"))["sha"]
+    import base64
+    def coverage_code(pin):
+        return base64.b64decode(json.loads(gh(f"contents/diagnostics/kyoto_impl30_day_coverage.py?ref={pin}"))["content"])
+    for parent,head in ((postrace_pin,complement_post),(hybrid_reader_pin,complement_reader)):
+        assert coverage_code(parent).split(b"def include_postrace",1)[0]==coverage_code(head).split(b"def include_postrace",1)[0]
+    assert coverage_code(complement_post).split(b"def include_postrace",1)[1]==coverage_code(complement_reader).split(b"def include_postrace",1)[1]
     post_steps=live["jobs"]["postrace"]["steps"]
     capture=next(s for s in post_steps if s.get("name","").startswith("Capture postrace"))
     fallback=next(s for s in post_steps if s.get("name","").startswith("Recover latest authenticated postrace"))
@@ -107,7 +127,7 @@ def workflows():
         assert doc["concurrency"]["cancel-in-progress"]=="false"
         for name,job in doc["jobs"].items():
             assert "refs/heads/main" in job["if"] and "workflow_dispatch" in job["if"]
-            assert job["env"]["COLLECTOR_SHA"]==(CONDITION_PIN if doc is condition else "8c5e76e1bc31e4de67e12ad7980e5e36421453ed" if doc is final else hybrid_reader_pin if doc is h else hybrid_pin if (doc is live and name in ("pc","sp","auxiliary")) else postrace_pin if doc is live and name=="postrace" else PIN)
+            assert job["env"]["COLLECTOR_SHA"]==(CONDITION_PIN if doc is condition else "8c5e76e1bc31e4de67e12ad7980e5e36421453ed" if doc is final else complement_reader if doc is h else hybrid_pin if (doc is live and name in ("pc","sp","auxiliary")) else complement_post if doc is live and name=="postrace" else PIN)
             assert job["env"]["KYOTO_TARGET_DAY"]=="${{ inputs.race_day }}"
             assert any(s.get("with",{}).get("ref")=="${{ env.COLLECTOR_SHA }}" for s in job["steps"])
             assert any("require_meeting_day" in s.get("run","") for s in job["steps"])

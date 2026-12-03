@@ -25,7 +25,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: '015ab702b6e142bd14f95c31d4c9f79b7c128710'
+          ref: '3a769fb632ecfb6b2428bcfa30b56b3f506a142a'
           path: handoff-collector
           persist-credentials: false
       - uses: actions/checkout@v4
