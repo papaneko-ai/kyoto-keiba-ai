@@ -54,6 +54,22 @@ def workflows():
     assert {f["filename"] for f in handoff_delta["files"]}=={"diagnostics/kyoto_meeting_weight_adapter.py","diagnostics/kyoto_semantic_data.py","diagnostics/kyoto_sp_weight_union.py","tests/test_impl96_generic_weight_cancellation.py"}
     handoff_run=json.loads(gh("actions/runs/46570215485"))
     assert handoff_run["head_sha"]=="6ef2b9ddf26daf0f51d28e9e36a6f8f655e52394" and handoff_run["status"]=="completed" and handoff_run["conclusion"]=="success"
+    postrace_pin="13c5eeb532b28e2c5f6a590d456196501e7b6720"
+    postrace_delta=json.loads(gh(f"compare/{PIN}...{postrace_pin}"))
+    assert postrace_delta["ahead_by"]==1 and postrace_delta["behind_by"]==0
+    assert {f["filename"] for f in postrace_delta["files"]}=={
+        "diagnostics/kyoto_impl30_postrace_day.py","diagnostics/kyoto_impl30_postrace_runtime.py",
+        "diagnostics/kyoto_postrace_checkpoint.py","tests/test_kyoto_postrace_checkpoint.py",
+        ".github/workflows/p1-postrace-checkpoint-proof.yml"}
+    postrace_run=json.loads(gh("actions/runs/47029954349"))
+    assert postrace_run["head_sha"]==postrace_pin and postrace_run["status"]=="completed" and postrace_run["conclusion"]=="success"
+    post_steps=live["jobs"]["postrace"]["steps"]
+    capture=next(s for s in post_steps if s.get("name","").startswith("Capture postrace"))
+    fallback=next(s for s in post_steps if s.get("name","").startswith("Recover latest authenticated postrace"))
+    assert "--checkpoint-out postrace_checkpoint" in capture["run"] and "960 - 120 - elapsed" in capture["run"]
+    assert fallback["if"]=="always()" and "--restore postrace_checkpoint --out postrace_sealed" in fallback["run"]
+    assert post_steps.index(capture)<post_steps.index(fallback)
+    assert all(post_steps.index(fallback)<post_steps.index(s) and s["with"]["path"]=="postrace_sealed/" for s in post_steps if s.get("uses")=="actions/upload-artifact@v4")
     for doc in (live,h,condition,final,workout):
         assert set(doc["on"])=={"workflow_dispatch"}
         assert doc["on"]["workflow_dispatch"]["inputs"]["race_day"]["type"]=="string"
@@ -61,7 +77,7 @@ def workflows():
         assert doc["concurrency"]["cancel-in-progress"]=="false"
         for name,job in doc["jobs"].items():
             assert "refs/heads/main" in job["if"] and "workflow_dispatch" in job["if"]
-            assert job["env"]["COLLECTOR_SHA"]==(CONDITION_PIN if doc is condition else "8c5e76e1bc31e4de67e12ad7980e5e36421453ed" if doc is final else handoff_pin if doc is h else market_pin if (doc is live and name in ("pc","sp","auxiliary")) else PIN)
+            assert job["env"]["COLLECTOR_SHA"]==(CONDITION_PIN if doc is condition else "8c5e76e1bc31e4de67e12ad7980e5e36421453ed" if doc is final else handoff_pin if doc is h else market_pin if (doc is live and name in ("pc","sp","auxiliary")) else postrace_pin if doc is live and name=="postrace" else PIN)
             assert job["env"]["KYOTO_TARGET_DAY"]=="${{ inputs.race_day }}"
             assert any(s.get("with",{}).get("ref")=="${{ env.COLLECTOR_SHA }}" for s in job["steps"])
             assert any("require_meeting_day" in s.get("run","") for s in job["steps"])
