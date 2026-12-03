@@ -83,7 +83,7 @@ jobs:
           from zoneinfo import ZoneInfo
           now=datetime.now(ZoneInfo("Asia/Tokyo"))
           due=datetime.strptime(os.environ["KYOTO_TARGET_DAY"]+" 08:40","%Y%m%d %H:%M").replace(tzinfo=ZoneInfo("Asia/Tokyo"))
-          raise SystemExit(0 if now.date()==due.date() and now<=due else 1)
+          raise SystemExit(0 if now.date()==due.date() and now.replace(hour=8,minute=30,second=0,microsecond=0)<=now<=due else 1)
           PY
             then
               echo "started=false" >> "$GITHUB_OUTPUT"
@@ -122,7 +122,8 @@ jobs:
           path: pc_sealed/
           retention-days: 90
           if-no-files-found: error
-          overwrite: true      - name: Preserve optional runner deferral receipt (not source evidence)
+          overwrite: true
+      - name: Preserve optional runner deferral receipt (not source evidence)
         if: ${{ always() && steps.capture.outputs.started == 'false' }}
         uses: actions/upload-artifact@v4
         with:
@@ -182,7 +183,7 @@ jobs:
           from zoneinfo import ZoneInfo
           now=datetime.now(ZoneInfo("Asia/Tokyo"))
           due=datetime.strptime(os.environ["KYOTO_TARGET_DAY"]+" 09:00","%Y%m%d %H:%M").replace(tzinfo=ZoneInfo("Asia/Tokyo"))
-          raise SystemExit(0 if now.date()==due.date() and now<=due else 1)
+          raise SystemExit(0 if now.date()==due.date() and now.replace(hour=8,minute=30,second=0,microsecond=0)<=now<=due else 1)
           PY
             then
               echo "started=false" >> "$GITHUB_OUTPUT"
@@ -221,7 +222,8 @@ jobs:
           path: sp_sealed/
           retention-days: 90
           if-no-files-found: error
-          overwrite: true      - name: Preserve optional runner deferral receipt (not source evidence)
+          overwrite: true
+      - name: Preserve optional runner deferral receipt (not source evidence)
         if: ${{ always() && steps.capture.outputs.started == 'false' }}
         uses: actions/upload-artifact@v4
         with:
