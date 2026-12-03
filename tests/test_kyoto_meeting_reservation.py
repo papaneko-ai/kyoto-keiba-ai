@@ -388,3 +388,46 @@ class PrecoreQueueProtection(unittest.TestCase):
         calls=[]
         rows=r.route_opportunities(r.reservation("20270104","condition","utc-2330"),repo=REPO,calendar=lambda _:{"state":"KYOTO_PLANNED"},list_runs=lambda _:[],dispatch=lambda f,i:calls.append(f),clock=lambda:next(times))
         self.assertEqual(calls,[r.CONDITION]);self.assertEqual(rows[1]["state"],"OPTIONAL_PRECORE_DEFERRED_FOR_CORE_WINDOW")
+
+class NativeRunCreationClock(unittest.TestCase):
+    def row(self,created="2027-01-04T00:16:00Z",**change):
+        return {"id":123,"event":"schedule","head_branch":"main","head_sha":"a"*40,
+            "head_repository":{"full_name":REPO},"path":".github/workflows/kyoto-meeting-reservation.yml",
+            "created_at":created,"run_attempt":1,**change}
+    def invoke(self,row,cron="15 0 * * *",now=datetime(2027,1,5,0,30,tzinfo=timezone.utc)):
+        calls=[]
+        def api(path):
+            calls.append(path)
+            if isinstance(row,Exception):raise row
+            return row
+        req,timing=r.native_run_reservation(cron,repo=REPO,run_id="123",head_sha="a"*40,observed_utc=now,api=api)
+        self.assertEqual(calls,[f"repos/{REPO}/actions/runs/123"])
+        self.assertFalse(timing["provider_nominal_time_verified"])
+        return req,timing
+    def test_queue_crosses_next_nominal_slot_and_rerun_retains_day(self):
+        for attempt in (1,2):
+            req,t=self.invoke(self.row(run_attempt=attempt))
+            self.assertEqual(req,r.reservation("20270104","daytime","utc-0015"))
+            self.assertEqual(t["creation_to_runner_seconds"],87240)
+            self.assertEqual(t["basis"],"AUTHENTICATED_RUN_CREATED_AT")
+            self.assertTrue(t["run_creation_verified"])
+    def test_preceding_evening_and_jst_early_day(self):
+        req,t=self.invoke(self.row(created="2027-01-03T11:31:00Z"),"30 11 * * *")
+        self.assertEqual(req,r.reservation("20270104","workout","utc-1130"))
+        req,t=self.invoke(self.row(created="2027-01-03T23:31:00Z"),"30 23 * * *")
+        self.assertEqual(req,r.reservation("20270104","condition","utc-2330"))
+    def test_actual_delayed_creation_does_not_invent_provider_nominal_time(self):
+        req,t=self.invoke(self.row(created="2026-12-03T02:53:28Z"),"30 3 * * *",
+            datetime(2026,12,3,2,53,36,tzinfo=timezone.utc))
+        self.assertEqual(req,r.reservation("20261202","auxiliary","utc-0330"))
+        self.assertEqual(t["inferred_nominal_to_anchor_seconds"],84208)
+        self.assertEqual(t["creation_to_runner_seconds"],8)
+        self.assertFalse(t["provider_nominal_time_verified"])
+    def test_bad_or_unavailable_metadata_preserves_existing_route(self):
+        for row in (OSError(),self.row(id=999),self.row(head_sha="b"*40),
+                    self.row(event="workflow_dispatch"),self.row(created="2027-01-06T00:00:00Z")):
+            req,t=self.invoke(row)
+            self.assertEqual(req,r.reservation("20270105","daytime","utc-0015"))
+            self.assertFalse(t["run_creation_verified"])
+            self.assertEqual(t["basis"],"RUNNER_CLOCK_FALLBACK")
+            self.assertIn("metadata_error_class",t)
