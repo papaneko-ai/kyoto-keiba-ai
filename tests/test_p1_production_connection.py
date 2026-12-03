@@ -158,3 +158,26 @@ class LiveRouteConnectionTests(unittest.TestCase):
             self.assertTrue(callable(seen[0][1]))
             self.assertIsInstance(seen[0][2],RawOriginalJournal)
             self.assertIsNone(_ACTIVE.get())
+
+class ReadinessTests(unittest.TestCase):
+    def test_only_approved_main_proof_reads_existing_database(self):
+        from diagnostics.kyoto_p1_coordinator_readiness import inspect
+        from diagnostics.kyoto_durable_original_checkpoint import DurableOriginalCheckpoint
+        from diagnostics.kyoto_turso_capture_claims import TursoCaptureClaims
+        from tests.test_p1_generic_shared_claim import env
+        from tests.test_kyoto_turso_capture_claims import FakeRemote,URL,TOKEN
+        with tempfile.TemporaryDirectory() as tmp:
+            transport=FakeRemote(Path(tmp)/"remote.sqlite")
+            client=TursoCaptureClaims(url=URL,token=TOKEN,transport=transport)
+            client.prepare_schema();DurableOriginalCheckpoint(client,"ab"*32).prepare_schema()
+            e={**env(),"GITHUB_EVENT_NAME":"push","GITHUB_JOB":"verify","GITHUB_WORKFLOW_REF":"papaneko-ai/kyoto-keiba-ai/.github/workflows/impl97-handoff-release.yml@refs/heads/main"}
+            report=inspect(e,transport=transport)
+            self.assertTrue(report["claim_schema_readable"])
+            self.assertTrue(report["original_schema_readable"])
+            self.assertGreater(report["allocated_db_bytes"],0)
+            self.assertFalse(report["remote_write_verified"])
+            self.assertFalse(report["provider_quota_verified"])
+            for change in ({"GITHUB_REF":"refs/heads/test"},{"GITHUB_EVENT_NAME":"pull_request"},{"KYOTO_SHARED_CLAIM_PRODUCTION_APPROVED":"NO"}):
+                result=inspect({**e,**change},transport=object())
+                self.assertFalse(result["claim_schema_readable"])
+                self.assertFalse(result["original_schema_readable"])
