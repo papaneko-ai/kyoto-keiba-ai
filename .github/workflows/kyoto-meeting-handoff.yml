@@ -26,7 +26,7 @@ jobs:
     env:
       PYTHONPATH: .
       KYOTO_TARGET_DAY: ${{ inputs.race_day }}
-      COLLECTOR_SHA: 'aead605246ef5df22754cb9d2a198a97e8fae0e9'
+      COLLECTOR_SHA: '5be3941a6d418aa31bee134e1303c4f7e34ba9aa'
       GH_TOKEN: ${{ github.token }}
       ARCHIVE_KEY: ${{ secrets.KYOTO_JRA_ARCHIVE_AES256_HEX }}
       KYOTO_WEEKEND_HTTP_APPROVED: 'NO'
