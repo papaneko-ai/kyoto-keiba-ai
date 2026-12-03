@@ -100,12 +100,10 @@ def recover_one(*, root,channel,market,race_spec,active_runners,
     # prior receipts, so replay can audit the complete recovery independently.
     evidence=[("racecard","official_racecard.html",racecard),
               ("odds_menu","official_odds_menu.html",_verified_file(source,"official_odds_menu.html",steps["odds_menu"]))]
-    if strict_mobile:
-        for step in nav:
-            name="official_"+step+".html"
-            evidence.append((step,name,_verified_file(source,name,steps[step])))
-    elif chosen!="odds_menu":
-        evidence.append((chosen,menu_name,menu))
+    # Preserve every intermediate original in both PC and SP recoveries.
+    for step in nav:
+        name="official_"+step+".html"
+        evidence.append((step,name,_verified_file(source,name,steps[step])))
     recovery={"schema":"kyoto_missing_market_recovery.v1","race_id":race_spec.race_id,
               "channel":channel,"state":"CAPTURE_BLOCKED",
               "request_receipts":[],"recovered_market":market,
