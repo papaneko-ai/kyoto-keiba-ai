@@ -208,12 +208,18 @@ def official_fetcher(day,*,clock=None,opener=None,pacer=None):
     return fetch
 
 def main():
-    p=argparse.ArgumentParser();p.add_argument('--day',type=require_meeting_day,required=True);p.add_argument('--out',type=Path,required=True);a=p.parse_args()
+    p=argparse.ArgumentParser();p.add_argument('--day',type=require_meeting_day,required=True);p.add_argument('--out',type=Path,required=True);p.add_argument('--checkpoint-out',type=Path);a=p.parse_args()
     day=a.day;repo=os.environ['GITHUB_REPOSITORY'];rid=os.environ['GITHUB_RUN_ID'];key=os.environ['ARCHIVE_KEY']
     if os.environ.get('KYOTO_TARGET_DAY')!=day or os.environ.get('KYOTO_POSTRACE_HTTP_APPROVED')!='YES' or os.environ.get('GITHUB_EVENT_NAME') not in ('schedule','workflow_dispatch'):raise ValueError('live_postrace_not_authorized')
     now=datetime.now(timezone.utc)
     if not re.fullmatch(r'[a-fA-F0-9]{64}',key):raise ValueError('postrace_archive_key_invalid')
     a.out.parent.mkdir(parents=True,exist_ok=True)
+    checkpoint=None
+    if a.checkpoint_out is not None:
+        if a.checkpoint_out.resolve()==a.out.resolve():raise ValueError("postrace_checkpoint_destination_conflict")
+        from diagnostics.kyoto_postrace_checkpoint import snapshot
+        a.checkpoint_out.mkdir()
+        checkpoint=lambda root:snapshot(root,a.checkpoint_out,key_hex=key,repo=repo,run_id=rid,day=day)
     with tempfile.TemporaryDirectory(prefix='kyoto_postrace_runtime_') as tmp:
         raw=Path(tmp)/'raw'
         try:
@@ -252,7 +258,7 @@ def main():
                 raise ValueError('source_seed_origin_unestablished')
             report=collect_day(raw,day=day,seed_raw=seed,seed_sha256=sha256(seed).hexdigest(),
                 registered=roster,verified_starts=starts,fetch=fetch,seed_origin=seed_origin,
-                clock=lambda:datetime.now(timezone.utc).isoformat(),not_before_utc=cutoff.isoformat(),family_seeds=role_seeds)
+                clock=lambda:datetime.now(timezone.utc).isoformat(),not_before_utc=cutoff.isoformat(),family_seeds=role_seeds,checkpoint=checkpoint)
             (raw/'postrace_input_proof.json').write_text(json.dumps(proof,sort_keys=True,ensure_ascii=False),encoding='utf8')
             (raw/'postrace_seed.html').write_bytes(seed)
             if public_original is not None and public_original!=seed:
@@ -272,6 +278,6 @@ def main():
                 (raw/'receipt.json').write_text(json.dumps({'day':day,'state':'POSTRACE_INCOMPLETE','error_class':type(exc).__name__,'settlement_authorized':False}),encoding='utf8')
         finally:
             # The shared encrypted archive has an explicit postrace allowlist.
-            encrypt_evidence(raw,a.out,key_hex=key,repo=repo,run_id=rid)
+            encrypt_evidence(raw,a.out,key_hex=key,repo=repo,run_id=rid,day=day)
     print('POSTRACE_ENCRYPTED_SOURCE_ONLY=TRUE')
 if __name__=='__main__':main()

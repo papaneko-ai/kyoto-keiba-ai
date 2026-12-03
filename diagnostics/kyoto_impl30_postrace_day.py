@@ -6,7 +6,7 @@ The caller supplies the verified pre-race card and an official-only transport.
 """
 from datetime import datetime,timedelta,timezone
 from hashlib import sha256
-import json,re
+import json,re,os,tempfile
 from pathlib import Path
 from urllib.parse import urljoin,urlsplit,parse_qs
 from bs4 import BeautifulSoup
@@ -109,7 +109,7 @@ def parse_result(raw,*,day,race,url,registered):
         return {**result,'quinella':q,'bracket_quinella':b,'reason':'REFUND_CORRECTION_OR_EXCEPTION_REVIEW'}
     return {**result,'state':'RESULT_AND_PAYOUT_PARSED_FINAL_NOT_CERTIFIED','quinella':q,'bracket_quinella':b}
 
-def collect_day(root,*,day,seed_raw,seed_sha256,registered,fetch,clock,not_before_utc,verified_starts=None,seed_origin=HOST,prior_navigation=(),family_seeds=None):
+def collect_day(root,*,day,seed_raw,seed_sha256,registered,fetch,clock,not_before_utc,verified_starts=None,seed_origin=HOST,prior_navigation=(),family_seeds=None,checkpoint=None):
     """All 12 slots retained; observed raw pages saved before any parsing.
 
     fetch(method,url,token) returns {raw, captured_at_utc, requested_url, method,
@@ -126,6 +126,19 @@ def collect_day(root,*,day,seed_raw,seed_sha256,registered,fetch,clock,not_befor
     root=Path(root)
     if root.exists() or root.is_symlink() or not root.parent.is_dir():raise PostraceRejected('fresh_root_required')
     root.mkdir();report={'schema':'kyoto_impl30_postrace_day.v1','day':day,'seed_sha256':seed_sha256,'seed_origin':seed_origin,'requests':[],'races':{},'source_only':True,'settlement_authorized':False}
+    def persist(*,complete=False):
+        report["capture_in_progress"]=not complete
+        report["confirmed_final_races"]=0
+        fd,name=tempfile.mkstemp(prefix=".postrace_receipt_",dir=root.parent)
+        try:
+            with os.fdopen(fd,"w",encoding="utf8") as f:json.dump(report,f,ensure_ascii=False,sort_keys=True,indent=2)
+            os.replace(name,root/"receipt.json")
+        finally:
+            if os.path.exists(name):os.unlink(name)
+        if checkpoint is not None:
+            try:checkpoint(root)
+            except Exception as exc:
+                report.setdefault("checkpoint_errors",[]).append({"request_count":len(report["requests"]),"error_class":type(exc).__name__})
     def save(name,action):
         label,token,method,url=action
         response=fetch(method,url,token)
@@ -134,6 +147,7 @@ def collect_day(root,*,day,seed_raw,seed_sha256,registered,fetch,clock,not_befor
         utc(stamp)
         with (root/name).open('xb') as f:f.write(raw)
         report['requests'].append({'file':name,'sha256':sha256(raw).hexdigest(),'bytes':len(raw),'captured_at_utc':stamp,'source_url':url,'method':method,'action_token':token})
+        if checkpoint is not None:persist()
         return raw,url
     # Bind each independent observed entry page; never synthesize a link or
     # make availability of the other role a prerequisite.
@@ -148,6 +162,9 @@ def collect_day(root,*,day,seed_raw,seed_sha256,registered,fetch,clock,not_befor
         proof['prior_failure_revalidated']=((stage,proof['mode']) in prior_modes)
         report['navigation_recovery'].append(proof)
         return action,proof['meeting']
+    if checkpoint is not None:
+        (root/"postrace_seed.html").write_bytes(seed_raw)
+        persist()
     result_meeting=None
     result_meeting_key=None
     payout_meeting=None
@@ -198,5 +215,5 @@ def collect_day(root,*,day,seed_raw,seed_sha256,registered,fetch,clock,not_befor
         report['raw_result_races']=sum((root/f'r{n:02d}_result.html').is_file() for n in range(1,13))
         report['raw_payout_meeting_saved']=(root/'payout_meeting.html').is_file()
         report['confirmed_final_races']=0
-        with (root/'receipt.json').open('x',encoding='utf8') as f:json.dump(report,f,ensure_ascii=False,sort_keys=True,indent=2)
+        persist(complete=len(report['races'])==12)
     return report
