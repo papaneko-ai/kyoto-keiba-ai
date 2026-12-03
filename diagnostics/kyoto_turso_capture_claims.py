@@ -33,6 +33,9 @@ COMPLETE=(f"UPDATE {TABLE} SET state='DONE',receipt_sha256=? "
 ABANDON=(f"UPDATE {TABLE} SET expires_at=? "
          "WHERE claim_key=? AND owner=? AND generation=? AND state='LEASED' "
          "RETURNING generation")
+REOPEN_DURABLE=(f"UPDATE {TABLE} SET owner=?,generation=generation+1,expires_at=?,state='LEASED',receipt_sha256=NULL "
+                "WHERE claim_key=? AND generation=? AND state='DONE' AND receipt_sha256=? "
+                "RETURNING generation")
 class TursoClaimUnconfirmed(RuntimeError):pass
 
 def _text(v):
@@ -130,6 +133,18 @@ class TursoCaptureClaims:
             raise ReservationError("completion_invalid")
         rows=self._single(COMPLETE,sha256,claim_key,owner,generation)
         return {"state":"COMMITTED" if rows else "FENCE_REJECTED","committed":bool(rows)}
+    def reopen_durable(self,*,claim_key,owner,generation,digest,now_epoch,lease_seconds=1800):
+        if (not valid_claim_key(claim_key) or not claim_key.startswith("v3:")
+            or not re.fullmatch(r"[A-Za-z0-9_-]{5,100}",owner)
+            or type(generation) is not int or generation<1
+            or not isinstance(digest,str) or not re.fullmatch(r"[a-f0-9]{64}",digest)
+            or type(now_epoch) is not int or now_epoch<=0
+            or type(lease_seconds) is not int or not 30<=lease_seconds<=1800):
+            raise ReservationError("durable_reopen_identity_invalid")
+        rows=self._single(REOPEN_DURABLE,owner,now_epoch+lease_seconds,claim_key,generation,digest)
+        if not rows:return {"state":"LEASE_CHANGED_RECONCILE","must_fetch":False}
+        if rows!=[[str(generation+1)]]:raise TursoClaimUnconfirmed("durable_reopen_generation")
+        return {"state":"ACQUIRED","generation":generation+1,"must_fetch":True}
     def abandon(self,*,claim_key,owner,generation,now_epoch):
         if type(generation) is not int or generation<1 or type(now_epoch) is not int:
             raise ReservationError("abandon_invalid")
