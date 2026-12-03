@@ -84,6 +84,12 @@ def workflows():
         a=json.loads(gh(f"contents/{path}?ref={hybrid_pin}"))
         b=json.loads(gh(f"contents/{path}?ref={hybrid_reader_pin}"))
         assert a["sha"]==b["sha"]
+    shared_claim_pin="c0c8a5a9935b5317835a170c2814b8ea76ef035a"
+    shared_claim_delta=json.loads(gh(f"compare/{hybrid_pin}...{shared_claim_pin}"))
+    assert shared_claim_delta["ahead_by"]==2 and shared_claim_delta["behind_by"]==0
+    assert {f["filename"] for f in shared_claim_delta["files"]}==set([".github/workflows/p1-generic-shared-claim-proof.yml","diagnostics/kyoto_g06_all12_capture.py","diagnostics/kyoto_impl23_claim_preflight.py","diagnostics/kyoto_shared_capture_reservation.py","diagnostics/kyoto_turso_capture_claims.py","diagnostics/kyoto_weekend_capture.py","diagnostics/kyoto_weekend_remote_claim_runtime.py","tests/test_kyoto_weekend_interruption_and_pacing.py","tests/test_p1_generic_shared_claim.py","tests/test_p1_strict_seal_roundtrip.py"])
+    shared_claim_run=json.loads(gh("actions/runs/47046711785"))
+    assert shared_claim_run["head_sha"]==shared_claim_pin and shared_claim_run["status"]=="completed" and shared_claim_run["conclusion"]=="success"
     postrace_pin="13c5eeb532b28e2c5f6a590d456196501e7b6720"
     postrace_delta=json.loads(gh(f"compare/{PIN}...{postrace_pin}"))
     assert postrace_delta["ahead_by"]==1 and postrace_delta["behind_by"]==0
@@ -127,7 +133,7 @@ def workflows():
         assert doc["concurrency"]["cancel-in-progress"]=="false"
         for name,job in doc["jobs"].items():
             assert "refs/heads/main" in job["if"] and "workflow_dispatch" in job["if"]
-            assert job["env"]["COLLECTOR_SHA"]==(CONDITION_PIN if doc is condition else "8c5e76e1bc31e4de67e12ad7980e5e36421453ed" if doc is final else complement_reader if doc is h else hybrid_pin if (doc is live and name in ("pc","sp","auxiliary")) else complement_post if doc is live and name=="postrace" else PIN)
+            assert job["env"]["COLLECTOR_SHA"]==(CONDITION_PIN if doc is condition else "8c5e76e1bc31e4de67e12ad7980e5e36421453ed" if doc is final else complement_reader if doc is h else shared_claim_pin if (doc is live and name in ("pc","sp","auxiliary")) else complement_post if doc is live and name=="postrace" else PIN)
             assert job["env"]["KYOTO_TARGET_DAY"]=="${{ inputs.race_day }}"
             assert any(s.get("with",{}).get("ref")=="${{ env.COLLECTOR_SHA }}" for s in job["steps"])
             assert any("require_meeting_day" in s.get("run","") for s in job["steps"])
