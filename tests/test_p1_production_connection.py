@@ -66,3 +66,95 @@ class StartBoundaryTests(unittest.TestCase):
                 _extract(b"not a zip",Path(tmp),{})
             with patch("diagnostics.kyoto_durable_market_reuse._extract_unchecked",side_effect=OSError("local disk")):
                 with self.assertRaises(OSError):_extract(b"x",Path(tmp),{})
+
+class DurableJournalTests(unittest.TestCase):
+    def test_original_write_and_independent_runner_recovery(self):
+        from hashlib import sha256
+        from diagnostics.jra_one_shot_market_capture import persist_original_once
+        from diagnostics.kyoto_durable_original_checkpoint import DurableOriginalCheckpoint
+        from diagnostics.kyoto_durable_raw_journal import RawOriginalJournal,journal_scope
+        from diagnostics.kyoto_turso_capture_claims import TursoCaptureClaims
+        from tests.test_kyoto_turso_capture_claims import FakeRemote,URL,TOKEN
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            def checkpoint():
+                return DurableOriginalCheckpoint(TursoCaptureClaims(url=URL,token=TOKEN,transport=FakeRemote(root/"remote.sqlite")),"ab"*32)
+            ck=checkpoint();ck.prepare_schema()
+            rawroot=root/"raw";rawroot.mkdir()
+            journal=RawOriginalJournal(ck,rawroot,"raw/20261205/100/1/pc",operation_seconds=None)
+            content=b"exact official bytes"
+            receipt={"sha256":sha256(content).hexdigest(),"bytes":len(content),"captured_at_utc":"2026-12-05T01:00:00Z"}
+            with journal_scope(journal):
+                persist_original_once(rawroot,"official_racecard.html",content,receipt)
+                persist_original_once(rawroot,"official_odds_menu.html",content+b"x",{**receipt,"sha256":sha256(content+b"x").hexdigest(),"bytes":len(content)+1})
+            self.assertEqual(journal.report()["confirmed"],2)
+            import shutil
+            shutil.rmtree(rawroot)
+            recovered=RawOriginalJournal(checkpoint(),root/"lost","raw/20261205/100/1/pc",operation_seconds=None)
+            result=recovered.recover(root/"restored")
+            self.assertEqual(result["restored"],2)
+            self.assertEqual((root/"restored"/"official_racecard.html").read_bytes(),content)
+            self.assertFalse(result["full_batch_verified"])
+    def test_partial_index_does_not_block_next_original(self):
+        from hashlib import sha256
+        from diagnostics.jra_one_shot_market_capture import persist_original_once
+        from diagnostics.kyoto_durable_original_checkpoint import DurableOriginalCheckpoint
+        from diagnostics.kyoto_durable_raw_journal import RawOriginalJournal,journal_scope
+        from diagnostics.kyoto_turso_capture_claims import TursoCaptureClaims
+        from tests.test_kyoto_turso_capture_claims import FakeRemote,URL,TOKEN
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);rawroot=root/"raw";rawroot.mkdir()
+            remote=FakeRemote(root/"remote.sqlite")
+            ck=DurableOriginalCheckpoint(TursoCaptureClaims(url=URL,token=TOKEN,transport=remote),"ab"*32)
+            ck.prepare_schema()
+            journal=RawOriginalJournal(ck,rawroot,"raw/20261205/100/1/pc",operation_seconds=None)
+            raw=b"original";receipt={"sha256":sha256(raw).hexdigest(),"bytes":len(raw)}
+            with journal_scope(journal):
+                remote.fail_after_commit=True
+                persist_original_once(rawroot,"first.html",raw,receipt)
+                persist_original_once(rawroot,"second.html",raw,receipt)
+            self.assertEqual(journal.report()["confirmed"],1)
+            self.assertEqual((rawroot/"first.html").read_bytes(),raw)
+            recovered=journal.recover(root/"recovered")
+            self.assertEqual(recovered["restored"],1)
+            self.assertIn("UNCONFIRMED",recovered["files"]["first.html"])
+            self.assertEqual((root/"recovered"/"second.html").read_bytes(),raw)
+
+class LiveRouteConnectionTests(unittest.TestCase):
+    def test_live_pc_keeps_durable_reuse_when_sp_fallback_added(self):
+        import os
+        from diagnostics.kyoto_weekend_capture import capture
+        from diagnostics.kyoto_durable_market_reuse import DurableMarketReuse
+        from diagnostics.kyoto_durable_raw_journal import _ACTIVE,RawOriginalJournal
+        from unittest.mock import ExitStack
+        from tests.test_p1_generic_shared_claim import env
+        from tests.test_kyoto_turso_capture_claims import FakeRemote,URL,TOKEN
+        from diagnostics.kyoto_turso_capture_claims import TursoCaptureClaims
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);seen=[]
+            day="20261205"
+            db=TursoCaptureClaims(url=URL,token=TOKEN,transport=FakeRemote(root/"remote.sqlite"))
+            def observe(path,**kw):
+                Path(path).mkdir()
+                return {"state":"OFFLINE_MOCK","http_requests_started":0}
+            def run(path,**kw):
+                seen.append((kw.get("durable_reuse"),kw.get("sp_resolver"),_ACTIVE.get()))
+                return {"records":[],"verified_dual_market_races":0}
+            ctx={"enabled":True,"claim_client":db,"claim_slot":"utc-0015","claim_owner":"worker_one","claim_now_epoch":10000}
+            e={**env(),"KYOTO_TARGET_DAY":day,"GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ID":"123","GITHUB_RUN_ATTEMPT":"1",
+               "KYOTO_WEEKEND_HTTP_APPROVED":"YES","ARCHIVE_KEY":"ab"*32,
+               "KYOTO_DURABLE_MARKET_ACTIVATE":"YES","KYOTO_DURABLE_ORIGINAL_ACTIVATE":"YES","KYOTO_SHARED_TRANSPORT_ACTIVATE":"NO"}
+            with ExitStack() as stack:
+                stack.enter_context(patch.dict(os.environ,e))
+                stack.enter_context(patch("diagnostics.kyoto_impl30_nextday_adaptation.recover",return_value=("BASELINE","TEST")))
+                stack.enter_context(patch("diagnostics.kyoto_nov15_two_original_observer.observe",side_effect=observe))
+                stack.enter_context(patch("diagnostics.kyoto_g03_weekend_bridge.iter_after_observer",return_value=iter(())))
+                stack.enter_context(patch("diagnostics.kyoto_weekend_remote_claim_runtime.active_claims_for_weekend",return_value=ctx))
+                stack.enter_context(patch("diagnostics.kyoto_g06_all12_capture.run_twelve",side_effect=run))
+                stack.enter_context(patch("diagnostics.kyoto_g05_official_track.capture_kyoto_track",side_effect=ValueError("offline")))
+                capture(day,"PC",str(root/"raw"),live=True,opener=SimpleNamespace(open=lambda *a,**kw:self.fail("unexpected HTTP")))
+            self.assertEqual(len(seen),1)
+            self.assertIsInstance(seen[0][0],DurableMarketReuse)
+            self.assertTrue(callable(seen[0][1]))
+            self.assertIsInstance(seen[0][2],RawOriginalJournal)
+            self.assertIsNone(_ACTIVE.get())
