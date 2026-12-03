@@ -642,10 +642,25 @@ def seal(day: str, source: str, destination: str, *, key: str, repo: str,
     # The existing crypto's day binding derives from target-day environment.
     if os.getenv("KYOTO_TARGET_DAY") != day:
         raise ValueError("crypto_day_binding_invalid")
-    from diagnostics.kyoto_nov15_encrypted_evidence import encrypt_evidence
+    import tempfile
+    from hashlib import sha256
+    from diagnostics.kyoto_nov15_encrypted_evidence import encrypt_evidence,decrypt_evidence
     try:
         _preserve_interrupted_originals(src,day)
-        result = encrypt_evidence(src,dst,key_hex=key,repo=repo,run_id=run_id)
+        # A successfully returned encrypt() alone is not an independent
+        # read-back. Keep the original tree until the on-disk ciphertext
+        # is authenticated and its complete plaintext inventory matches.
+        with tempfile.TemporaryDirectory(prefix="kyoto_strict_seal_",dir=dst.parent) as tmp:
+            stage=Path(tmp)/"encrypted"
+            restored=Path(tmp)/"restored"
+            result=encrypt_evidence(src,stage,key_hex=key,repo=repo,run_id=run_id)
+            decrypt_evidence(stage,restored,key_hex=key,repo=repo,run_id=run_id)
+            def inventory(folder):
+                return {p.name:(p.stat().st_size,sha256(p.read_bytes()).hexdigest()) for p in folder.iterdir()}
+            if inventory(src)!=inventory(restored):raise ValueError("strict_archive_roundtrip_mismatch")
+            if dst.exists() or dst.is_symlink():raise ValueError("seal_destination_collision")
+            stage.rename(dst)
+            result["roundtrip_verified"]=True
     except (ValueError,OSError) as exc:
         if not salvage_partial:raise
         from diagnostics.kyoto_archive_salvage import salvage

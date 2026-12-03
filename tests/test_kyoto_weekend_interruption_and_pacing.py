@@ -158,8 +158,16 @@ class InterruptionAndPacingTests(unittest.TestCase):
                 "sha256":hashlib.sha256(raw).hexdigest()}]}))
             return {"state":"OBSERVED_UNIQUE_R12_SOURCE","network_requests_started":1,
                     "racecard_url":url}
-        def capture_sp(root,*,pacer,**kwargs):
+        from urllib.request import Request
+        from types import SimpleNamespace
+        class OfflineOpener:
+            def open(self,request,timeout):
+                return SimpleNamespace(status=200,geturl=lambda:request.full_url)
+        def capture_sp(root,*,pacer,opener,**kwargs):
             observed.append(pacer)
+            # Exercise the actual shared boundary; a mock receipt counter
+            # cannot establish an opener call.
+            opener.open(Request(url),timeout=10)
             (Path(root)/"sp_receipt.json").write_text('{"day":"20261121"}')
             return {"state":"SP_ORIGINAL_CAPTURED_NOT_ROSTER_VERIFIED",
                     "network_requests_started":1,"racecard_sha256":"ab","racecard_fetched":True}
@@ -169,7 +177,7 @@ class InterruptionAndPacingTests(unittest.TestCase):
                 "diagnostics.kyoto_weekend_capture.validate_day"),patch(
                 "diagnostics.kyoto_weekend_sp_discovery.discover",side_effect=discovery),patch(
                 "diagnostics.kyoto_sp_all12_observed_capture.capture_verified_sp_seed",side_effect=capture_sp):
-            result=capture("20261121","SP",str(self.root/"sp"),live=True,opener=object())
+            result=capture("20261121","SP",str(self.root/"sp"),live=True,opener=OfflineOpener())
         self.assertEqual(len(observed),2)
         self.assertIs(observed[0],observed[1])
         self.assertEqual(result["observed_http_requests_started"],2)
