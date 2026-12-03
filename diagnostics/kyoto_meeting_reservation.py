@@ -74,6 +74,39 @@ def scheduled_reservation(cron, observed_utc):
     day=target.strftime("%Y%m%d")
     return reservation(day,SLOTS[cron],f"utc-{int(h):02d}{int(m):02d}")
 
+def native_run_reservation(cron, *, repo, run_id, head_sha, observed_utc, api):
+    """Use the original run creation clock, not a delayed runner/re-run clock.
+    Provider delivery before creation remains unknown: never claim exact nominal
+    scheduled time or source success. Metadata failure retains the prior route.
+    """
+    if observed_utc.tzinfo is None or cron not in SLOTS:raise ValueError("invalid scheduled event")
+    now=observed_utc.astimezone(timezone.utc)
+    timing={"basis":"RUNNER_CLOCK_FALLBACK","runner_observed_utc":now.isoformat(),
+            "provider_nominal_time_verified":False,"run_creation_verified":False}
+    anchor=now
+    try:
+        if not re.fullmatch(r"[1-9][0-9]*",str(run_id)):raise ValueError("router_run_id")
+        row=api(f"repos/{repo}/actions/runs/{run_id}")
+        if (row.get("id")!=int(run_id) or row.get("event")!="schedule"
+            or row.get("head_branch")!="main" or row.get("head_sha")!=head_sha
+            or row.get("head_repository",{}).get("full_name")!=repo
+            or str(row.get("path","")).split("@",1)[0]!=".github/workflows/kyoto-meeting-reservation.yml"):
+            raise ValueError("router_run_identity")
+        created=datetime.fromisoformat(row["created_at"].replace("Z","+00:00"))
+        if created.utcoffset()!=timedelta(0) or created>now:raise ValueError("router_created_time")
+        anchor=created
+        timing.update(basis="AUTHENTICATED_RUN_CREATED_AT",run_creation_verified=True,
+            run_created_utc=created.isoformat(),creation_to_runner_seconds=int((now-created).total_seconds()),
+            run_attempt=row.get("run_attempt"))
+    except Exception as exc:
+        timing["metadata_error_class"]=type(exc).__name__
+    m,h,*_=cron.split()
+    nominal=anchor.replace(hour=int(h),minute=int(m),second=0,microsecond=0)
+    if nominal>anchor:nominal-=timedelta(days=1)
+    timing.update(inferred_nominal_utc=nominal.isoformat(),
+        inferred_nominal_to_anchor_seconds=int((anchor-nominal).total_seconds()))
+    return scheduled_reservation(cron,anchor),timing
+
 def calendar_url(day):
     d=datetime.strptime(meeting_day(day),"%Y%m%d")
     return f"https://www.jra.go.jp/keiba/calendar{d.year}/{d.year}/{d.month:02d}/{d.month:02d}{d.day:02d}.html"
@@ -414,8 +447,13 @@ def main():
     event_name=os.environ["GITHUB_EVENT_NAME"]
     event=json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf8"))
     out=Path("reservation-receipt");out.mkdir(exist_ok=True)
+    native_timing=None
     if event_name=="schedule":
-        request=scheduled_reservation(event["schedule"],datetime.now(timezone.utc))
+        request,native_timing=native_run_reservation(event["schedule"],repo=repo,
+            run_id=os.environ.get("GITHUB_RUN_ID"),head_sha=os.environ.get("GITHUB_SHA"),
+            observed_utc=datetime.now(timezone.utc),api=gh_api)
+        # Save the identity before calendar/dispatch calls, including if interrupted.
+        (out/"native_timing.json").write_text(json.dumps({"request":request,**native_timing},sort_keys=True)+"\n",encoding="utf8")
     elif event_name=="workflow_dispatch":
         i=event["inputs"];request=reservation(i["race_day"],i["phase"],i["slot_id"])
     elif event_name=="workflow_run":
@@ -433,6 +471,7 @@ def main():
         receipt["independent_opportunities"]=receipts[1:]
     receipt["router_run_id"]=os.environ.get("GITHUB_RUN_ID")
     receipt["router_event"]=event_name
+    if native_timing is not None:receipt["native_timing"]=native_timing
     (out/"receipt.json").write_text(json.dumps(receipt,ensure_ascii=False,sort_keys=True,indent=2)+"\n",encoding="utf8")
     print(json.dumps(receipt,ensure_ascii=False,sort_keys=True))
     # A failed dispatch or unresolved calendar has a retained failure receipt,
