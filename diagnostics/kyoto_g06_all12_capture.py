@@ -68,7 +68,7 @@ def _verify_saved_channel(folder, *, verified_start_utc):
 
 def run_twelve(root, *, records, authorized_live_http=False, runner=None,
                request_pacer=None,openers=None,claim_client=None,claim_slot=None,
-               claim_owner=None,claim_now_epoch=None,claim_clock=None,
+               claim_owner=None,claim_now_epoch=None,claim_clock=None,durable_reuse=None,
                capture_deadline_monotonic=None,monotonic_clock=None,before_race=None,
                market_primary_by_race=None,sp_resolver=None,market_seed_cache=None,record_supplier=None,expected_day=None,missing_record_capture=None):
     """records: 12 entries indexed 1..12; missing links explicitly None.
@@ -108,7 +108,11 @@ def run_twelve(root, *, records, authorized_live_http=False, runner=None,
             raise SourceChainError("g06_market_primary_scope_invalid")
     if claim_client is not None and (not authorized_live_http or runner is not None):
         raise SourceChainError("remote_claims_live_default_collector_only")
+    if durable_reuse is not None and (claim_client is None or not isinstance(claim_slot,str)
+            or not callable(getattr(claim_client,"reopen_durable",None))):
+        raise SourceChainError("durable_reuse_requires_generic_remote_claim")
     from diagnostics.kyoto_shared_capture_reservation import valid_slot
+    from diagnostics.kyoto_turso_capture_claims import TursoClaimUnconfirmed
     if claim_client is not None and (
         not valid_slot(claim_slot)
         or type(claim_owner) is not str or not claim_owner
@@ -205,6 +209,7 @@ def run_twelve(root, *, records, authorized_live_http=False, runner=None,
                 from diagnostics.kyoto_shared_capture_reservation import key
                 lease_key=key(day=spec.race_day,slot=claim_slot,race=race,
                               channel=item["primary_channel"],market="racecard")
+                if durable_reuse is not None:lease_key="v3:"+lease_key[3:]
                 try:
                     lease_now=int(claim_clock()) if claim_clock is not None else claim_now_epoch
                     if lease_now<=0:raise SourceChainError("remote_claim_clock_invalid")
@@ -217,6 +222,27 @@ def run_twelve(root, *, records, authorized_live_http=False, runner=None,
                     # uncoordinated requests when cross-host mode was chosen.
                     raise SourceChainError("remote_claim_unconfirmed_no_http") from None
                 entry["claim_state"]=lease["state"]
+                if durable_reuse is not None and lease["state"]=="DONE_REUSE_EXISTING":
+                    from diagnostics.kyoto_durable_original_checkpoint import CheckpointError
+                    try:
+                        reused=durable_reuse.restore(output,item=item,key=lease_key,
+                            generation=lease["generation"],digest=lease["receipt_sha256"])
+                    except CheckpointError as exc:
+                        # Only independently established missing/invalid bytes
+                        # permit a fenced reopening; an unknown DB result does not.
+                        entry["durable_reuse_state"]="RESTORE_REJECTED"
+                        entry["durable_reuse_error_class"]=type(exc).__name__
+                        lease_now=int(claim_clock()) if claim_clock is not None else claim_now_epoch
+                        lease=claim_client.reopen_durable(claim_key=lease_key,owner=claim_owner,
+                            generation=lease["generation"],digest=lease["receipt_sha256"],now_epoch=lease_now)
+                        entry["claim_state"]=lease["state"]
+                    else:
+                        entry.update(state="DURABLE_ORIGINALS_REUSED",durable_reuse_state="RESTORED_AND_REPLAYED",
+                            both_markets_verified=True,item_level_completed=True,
+                            cross_source_times_not_equated=True,item_level_recovery=reused,
+                            claim_commit_state="DURABLE_DONE_REUSED")
+                        results.append(entry)
+                        continue
                 if not lease.get("must_fetch"):
                     entry["state"]="SHARED_SLOT_OWNED_OR_DONE_REUSE_NEXT_SLOT"
                     results.append(entry)
@@ -338,7 +364,21 @@ def run_twelve(root, *, records, authorized_live_http=False, runner=None,
             if claim_client is not None and lease and lease["must_fetch"]:
                 import hashlib
                 try:
-                    if entry["both_markets_verified"] and isinstance(claim_slot,str):
+                    if entry["both_markets_verified"] and durable_reuse is not None:
+                        try:
+                            digest=durable_reuse.publish(output,item=item,key=lease_key,generation=lease["generation"])
+                        except Exception as exc:
+                            entry["durable_reuse_state"]="PUBLISH_UNCONFIRMED_LOCAL_ORIGINALS_RETAINED"
+                            entry["durable_reuse_error_class"]=type(exc).__name__
+                            released=claim_client.abandon(claim_key=lease_key,owner=claim_owner,
+                                generation=lease["generation"],now_epoch=int(claim_clock()) if claim_clock is not None else lease_now)
+                            entry["claim_commit_state"]="RELEASED_FOR_RETRY" if released["released"] else "FENCE_REJECTED"
+                        else:
+                            committed=claim_client.complete(claim_key=lease_key,owner=claim_owner,
+                                generation=lease["generation"],sha256=digest)
+                            entry["durable_reuse_state"]="REMOTE_ORIGINALS_REPLAY_VERIFIED"
+                            entry["claim_commit_state"]=committed["state"]
+                    elif entry["both_markets_verified"] and isinstance(claim_slot,str):
                         # A verified local original is not yet an uploaded,
                         # independently reusable encrypted archive. Do not
                         # persist DONE in the new namespace. Existing same-day
@@ -358,7 +398,7 @@ def run_twelve(root, *, records, authorized_live_http=False, runner=None,
                 except Exception as exc:
                     entry["claim_commit_state"]="COORDINATOR_COMMIT_UNCONFIRMED"
                     entry["claim_error_class"]=type(exc).__name__
-        except (SourceChainError,ValueError,TypeError,KeyError,AttributeError,OSError) as exc:
+        except (SourceChainError,ValueError,TypeError,KeyError,AttributeError,OSError,TursoClaimUnconfirmed) as exc:
             entry.update(state="INPUT_OR_CAPTURE_REJECTED",
                          reason=type(exc).__name__+":"+str(exc)[:120])
             if claim_client is not None and lease and lease.get("must_fetch"):
