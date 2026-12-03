@@ -402,6 +402,8 @@ def persist_original_once(folder, name, original, receipt):
         raise SourceChainError("source_original_already_exists") from exc
     if sha256(target.read_bytes()).hexdigest()!=receipt["sha256"]:
         raise SourceChainError("source_written_bytes_digest_conflict")
+    from diagnostics.kyoto_durable_raw_journal import preserve_saved_original
+    preserve_saved_original(target,original,receipt)
     return target
 
 
