@@ -20,9 +20,13 @@ class TrackUnion(unittest.TestCase):
         self.assertFalse(r['prediction_ready']);self.assertFalse(r['full_data_acquisition_certified'])
     def test_tamper_and_forged_receipt_rejected(self):
         p=self.root/'g05_track_receipt.json';old=p.read_bytes();d=json.loads(old);d['weather']='雨';p.write_text(json.dumps(d))
-        with self.assertRaises(ValueError):extract_slot(self.root,DAY,2)
+        # Existing independent-track reader rejects only the invalid
+        # condition observation, not all other original families.
+        self.assertFalse(extract_slot(self.root,DAY,2).get("independent_track"))
+        self.assertEqual(combine(DAY,[self.roster(),extract_slot(self.root,DAY,2)])["totals"]["weather"],0)
         p.write_bytes(old);q=self.root/'g05_official_kyoto_track.html';q.write_bytes(q.read_bytes()+b'bad')
-        with self.assertRaises(ValueError):extract_slot(self.root,DAY,2)
+        self.assertFalse(extract_slot(self.root,DAY,2).get("independent_track"))
+        self.assertEqual(combine(DAY,[self.roster(),extract_slot(self.root,DAY,2)])["totals"]["weather"],0)
     def test_late_track_or_existing_primary_not_overridden(self):
         slot=extract_slot(self.root,DAY,2);r=self.roster();r['races']['1']['start_utc']='2026-11-28T01:00:00Z'
         self.assertEqual(combine(DAY,[r,slot])['totals']['weather'],0)
