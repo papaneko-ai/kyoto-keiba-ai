@@ -116,8 +116,13 @@ def recover_one(*, root,channel,market,race_spec,active_runners,
     try:
         if datetime.now(timezone.utc)>=cutoff and now_utc is None:
             raise SourceChainError("cutoff_reached_before_market_fetch")
-        response=http_fetch(client,channel,link["official_post_url"],cname=link["cname"],
-                            referer="https://"+host+"/JRADB/accessO.html",pacer=pacer)
+        from diagnostics.kyoto_shared_transport_opener import request_start_guard
+        def check_start():
+            if now_utc is None and datetime.now(timezone.utc)>=cutoff:
+                raise SourceChainError("cutoff_reached_during_market_recovery")
+        with request_start_guard(check_start):
+            response=http_fetch(client,channel,link["official_post_url"],cname=link["cname"],
+                                referer="https://"+host+"/JRADB/accessO.html",pacer=pacer)
         raw=response["raw"]
         # Preserve verified transport bytes before semantic validation, even on rejection.
         persist_original_once(target,market+"_original.html",raw,response)
