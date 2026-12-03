@@ -11,7 +11,8 @@ import json
 from pathlib import Path
 import re
 import tempfile
-from zipfile import ZipFile,ZipInfo,ZIP_DEFLATED
+from zipfile import ZipFile,ZipInfo,ZIP_DEFLATED,BadZipFile
+from zlib import error as CompressionError
 from diagnostics.kyoto_durable_original_checkpoint import CheckpointError,MAX_ORIGINAL
 from diagnostics.kyoto_shared_capture_reservation import valid_claim_key
 from diagnostics.kyoto_g06_item_level_recovery import recover_saved_markets,_utc
@@ -67,7 +68,7 @@ def _archive(root,item):
     if len(data)>MAX_ORIGINAL:raise CheckpointError("market_checkpoint_size")
     return data
 
-def _extract(payload,root,item):
+def _extract_unchecked(payload,root,item):
     with ZipFile(BytesIO(payload)) as z:
         infos=z.infolist()
         names=[x.filename for x in infos]
@@ -87,6 +88,17 @@ def _extract(payload,root,item):
             p=root/name
             p.parent.mkdir(parents=True,exist_ok=True)
             with p.open("xb") as f:f.write(data)
+
+def _extract(payload,root,item):
+    try:
+        _extract_unchecked(payload,root,item)
+    except CheckpointError:
+        raise
+    except (BadZipFile,CompressionError,UnicodeError,ValueError,TypeError,KeyError,AttributeError,RuntimeError,NotImplementedError):
+        # Authenticated but structurally invalid archives are local to this
+        # generation. Do not classify a local filesystem OSError or unknown
+        # database result as corrupt remote data.
+        raise CheckpointError("market_archive_structure_invalid") from None
 
 def _verify(root,item,now):
     proof=recover_saved_markets(root,race_spec=item["race_spec"],
