@@ -43,7 +43,7 @@ def preserve_saved_original(path,raw,receipt):
     if journal is not None:journal.record(path,raw,receipt)
 
 class RawOriginalJournal:
-    def __init__(self,checkpoint,root,identity,*,deadline=None,clock=time.monotonic,operation_seconds=5):
+    def __init__(self,checkpoint,root,identity,*,deadline=None,clock=time.monotonic,operation_seconds=5,total_seconds=45):
         if not re.fullmatch(r"raw/[0-9]{8}/[0-9]+/[0-9]+/(pc|sp|auxiliary)",identity):
             raise CheckpointError("raw_journal_identity")
         self.checkpoint=checkpoint
@@ -53,6 +53,8 @@ class RawOriginalJournal:
         self.deadline=deadline
         self.clock=clock
         self.operation_seconds=operation_seconds
+        self.total_seconds=total_seconds
+        self.spent_seconds=0.0
         self.attempted=0
         self.confirmed=0
         self.errors={}
@@ -64,6 +66,7 @@ class RawOriginalJournal:
     def record(self,path,raw,receipt):
         # Best effort does not veto acquisition of the next independent item.
         self.attempted+=1
+        began=self.clock()
         try:
             if self.attempted>MAX_ENTRIES:raise CheckpointError("raw_journal_entry_limit")
             name=_name(Path(path).absolute().relative_to(self.root).as_posix())
@@ -78,6 +81,7 @@ class RawOriginalJournal:
             try:
                 if self.operation_seconds is not None:
                     seconds=self.operation_seconds
+                    if self.total_seconds is not None:seconds=min(seconds,self.total_seconds-self.spent_seconds)
                     if self.deadline is not None:seconds=min(seconds,self.deadline()-self.clock())
                     if seconds<=0:raise TimeoutError("raw_journal_deadline")
                     timer=_OperationTimer(seconds);timer.start()
@@ -88,9 +92,10 @@ class RawOriginalJournal:
             finally:
                 if timer is not None:timer.stop()
         except Exception as exc:self._error(exc)
+        finally:self.spent_seconds+=max(0,self.clock()-began)
     def report(self):
         return {"schema":"kyoto_raw_journal.v1","identity":self.identity,"attempted":self.attempted,
-            "confirmed":self.confirmed,"errors":dict(sorted(self.errors.items())),
+            "confirmed":self.confirmed,"seconds":round(self.spent_seconds,3),"errors":dict(sorted(self.errors.items())),
             "full_batch_verified":False}
     def recover(self,destination):
         root=Path(destination)
