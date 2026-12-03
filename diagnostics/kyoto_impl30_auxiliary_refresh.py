@@ -162,6 +162,10 @@ def bounded_auxiliary_fetch(client,within,*,monotonic=time.monotonic,pacer=None,
         check(url)
         pacer.before_request()
         check(url)  # pacing can cross either deadline or the live window
+        from diagnostics.kyoto_shared_transport_opener import LeasedSourceOpener
+        if isinstance(client,LeasedSourceOpener):
+            client.deadline=lambda:end if url==KYOTO_TRACK_PAGE else end-16
+            client.allowed=lambda:within() and not state["refused"]
         state["requests"]+=1
         try:return post(client,token,referer) if token is not None else read(client,url)
         except HTTPError as exc:
@@ -198,8 +202,13 @@ def main():
             prior["errors"].append({"lane":"prior","error_class":type(exc).__name__})
     starts=prior["starts"] if recovery_enabled else prior_starts(day,repo,key)
     client=build_opener(NoRedirect(),HTTPCookieProcessor(CookieJar()))
+    from diagnostics.kyoto_weekend_remote_claim_runtime import active_transport_for_meeting
+    from diagnostics.kyoto_shared_transport_opener import LeasedSourceOpener
+    lease=active_transport_for_meeting(day)
     pacer=RequestPacer(min_gap_seconds=2.0)
     start=time.monotonic()
+    if lease is not None:
+        client=LeasedSourceOpener(client,lease,deadline=lambda:start+180,allowed=within)
     fetch,state=bounded_auxiliary_fetch(client,within,pacer=pacer,public_form_navigation=True)
     with tempfile.TemporaryDirectory(prefix="kyoto_aux_refresh_") as d:
         root=Path(d)/"raw";report=collect(root,day=day,starts=starts,fetch=fetch,clock=lambda:now().isoformat(),public_form_navigation=True)
