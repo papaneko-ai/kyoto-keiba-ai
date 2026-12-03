@@ -69,6 +69,21 @@ def workflows():
         a=json.loads(gh(f"contents/{path}?ref={collection_pin}"))
         b=json.loads(gh(f"contents/{path}?ref={reader_pin}"))
         assert a["sha"]==b["sha"]
+    hybrid_pin="4b314be289051e9682bb8cdc88b9d67448fc4ab4"
+    hybrid_reader_pin="015ab702b6e142bd14f95c31d4c9f79b7c128710"
+    hybrid_common={"diagnostics/kyoto_impl31_sp_gap_plan.py","diagnostics/kyoto_impl30_day_coverage.py","tests/test_p1_early_hybrid_planning.py"}
+    for parent,head,runid,files in (
+        (collection_pin,hybrid_pin,47044161564,hybrid_common|{"diagnostics/kyoto_impl30_auxiliary_refresh.py","tests/test_p1_aux_full_budget.py",".github/workflows/p1-early-hybrid-planning.yml"}),
+        (reader_pin,hybrid_reader_pin,47044209373,hybrid_common|{".github/workflows/p1-early-hybrid-handoff.yml"})):
+        delta=json.loads(gh(f"compare/{parent}...{head}"))
+        assert delta["ahead_by"]==1 and delta["behind_by"]==0
+        assert {f["filename"] for f in delta["files"]}==files
+        run=json.loads(gh(f"actions/runs/{runid}"))
+        assert run["head_sha"]==head and run["status"]=="completed" and run["conclusion"]=="success"
+    for path in hybrid_common:
+        a=json.loads(gh(f"contents/{path}?ref={hybrid_pin}"))
+        b=json.loads(gh(f"contents/{path}?ref={hybrid_reader_pin}"))
+        assert a["sha"]==b["sha"]
     postrace_pin="13c5eeb532b28e2c5f6a590d456196501e7b6720"
     postrace_delta=json.loads(gh(f"compare/{PIN}...{postrace_pin}"))
     assert postrace_delta["ahead_by"]==1 and postrace_delta["behind_by"]==0
@@ -92,7 +107,7 @@ def workflows():
         assert doc["concurrency"]["cancel-in-progress"]=="false"
         for name,job in doc["jobs"].items():
             assert "refs/heads/main" in job["if"] and "workflow_dispatch" in job["if"]
-            assert job["env"]["COLLECTOR_SHA"]==(CONDITION_PIN if doc is condition else "8c5e76e1bc31e4de67e12ad7980e5e36421453ed" if doc is final else reader_pin if doc is h else collection_pin if (doc is live and name in ("pc","sp","auxiliary")) else postrace_pin if doc is live and name=="postrace" else PIN)
+            assert job["env"]["COLLECTOR_SHA"]==(CONDITION_PIN if doc is condition else "8c5e76e1bc31e4de67e12ad7980e5e36421453ed" if doc is final else hybrid_reader_pin if doc is h else hybrid_pin if (doc is live and name in ("pc","sp","auxiliary")) else postrace_pin if doc is live and name=="postrace" else PIN)
             assert job["env"]["KYOTO_TARGET_DAY"]=="${{ inputs.race_day }}"
             assert any(s.get("with",{}).get("ref")=="${{ env.COLLECTOR_SHA }}" for s in job["steps"])
             assert any("require_meeting_day" in s.get("run","") for s in job["steps"])

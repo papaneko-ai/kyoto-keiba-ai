@@ -3,18 +3,23 @@ import subprocess,hashlib,base64,json,os,sys
 from pathlib import Path
 from diagnostics.impl78_fixed_evidence_integration import archive,member
 from diagnostics.impl89_fixed_progress import good_run
-BASE="bba2df84838b6f7c5cebe35fc0d3068b53da6427"
+BASE="b863c6f5ccc771a08f7d99a5e140665b49685993"
+PREVIOUS_BASE="bba2df84838b6f7c5cebe35fc0d3068b53da6427"
 HISTORICAL_BASE="75353f8baf4253190bbb7cdf6f71bb0a910d9daf"
-PRIOR_SOURCE="e3a71dbee061fab57ec489aeaddddf7ea81bd410"
-PRIOR_HANDOFF="aead605246ef5df22754cb9d2a198a97e8fae0e9"
-OLD="02c80585434db08fb55c5d00678cebe6c019411b"
-NEW="5be3941a6d418aa31bee134e1303c4f7e34ba9aa"
+HISTORICAL_SOURCE="e3a71dbee061fab57ec489aeaddddf7ea81bd410"
+PRIOR_SOURCE="02c80585434db08fb55c5d00678cebe6c019411b"
+HISTORICAL_HANDOFF="aead605246ef5df22754cb9d2a198a97e8fae0e9"
+PRIOR_HANDOFF="5be3941a6d418aa31bee134e1303c4f7e34ba9aa"
+OLD="4b314be289051e9682bb8cdc88b9d67448fc4ab4"
+NEW="015ab702b6e142bd14f95c31d4c9f79b7c128710"
 P=".github/workflows/kyoto-meeting-handoff.yml"
 def show(path,ref=BASE):return subprocess.check_output(["git","show",ref+":"+path])
 def main():
     b=show(P);current=Path(P).read_bytes()
     old=show(P,HISTORICAL_BASE)
-    assert old.count(PRIOR_SOURCE.encode())==1 and b==old.replace(PRIOR_SOURCE.encode(),PRIOR_HANDOFF.encode())
+    previous=show(P,PREVIOUS_BASE)
+    assert old.count(HISTORICAL_SOURCE.encode())==1 and previous==old.replace(HISTORICAL_SOURCE.encode(),HISTORICAL_HANDOFF.encode())
+    assert previous.count(HISTORICAL_HANDOFF.encode())==1 and b==previous.replace(HISTORICAL_HANDOFF.encode(),PRIOR_HANDOFF.encode())
     assert b.count(PRIOR_HANDOFF.encode())==1 and current==b.replace(PRIOR_HANDOFF.encode(),NEW.encode())
     paths=subprocess.check_output(["git","ls-tree","-r","--name-only",BASE,".github/workflows"],text=True).splitlines()
     for p in paths:
@@ -26,8 +31,10 @@ def main():
             expected=expected.replace(PRIOR_SOURCE.encode(),OLD.encode()).replace(PRIOR_HANDOFF.encode(),NEW.encode())
         assert Path(p).read_bytes()==expected,p
     assert sorted(paths)==sorted(subprocess.check_output(["git","ls-tree","-r","--name-only","HEAD",".github/workflows"],text=True).splitlines())
-    good_run(47040929828,OLD)
-    good_run(47041079132,NEW)
+    good_run(47040929828,PRIOR_SOURCE)
+    good_run(47041079132,PRIOR_HANDOFF)
+    good_run(47044161564,OLD)
+    good_run(47044209373,NEW)
     assert subprocess.check_output(["git","rev-parse","HEAD"],cwd="handoff-collector",text=True).strip()==NEW
     assert subprocess.check_output(["git","rev-parse","HEAD"],cwd="old-collector",text=True).strip()==OLD
     good_run(46570215485,"6ef2b9ddf26daf0f51d28e9e36a6f8f655e52394")
