@@ -34,7 +34,7 @@ jobs:
       PYTHONPATH: .
       KYOTO_TARGET_DAY: ${{ inputs.race_day }}
       KYOTO_SLOT_ID: ${{ inputs.slot_id }}
-      COLLECTOR_SHA: '993dfc184fd0fe9a625cad4b214b97357acd8407'
+      COLLECTOR_SHA: 'a2f765ce83c238558111bba94eea72e0fe232c46'
       GH_TOKEN: ${{ github.token }}
       ARCHIVE_KEY: ${{ secrets.KYOTO_JRA_ARCHIVE_AES256_HEX }}
       KYOTO_WEEKEND_HTTP_APPROVED: 'YES'
@@ -74,6 +74,10 @@ jobs:
         run: python -m diagnostics.kyoto_impl23_claim_preflight --day "$KYOTO_TARGET_DAY"
       - name: Capture independently observed PC sources
         id: capture
+        env:
+          KYOTO_SHARED_TRANSPORT_ACTIVATE: ${{ vars.KYOTO_SHARED_TRANSPORT_ACTIVATE || 'NO' }}
+          KYOTO_DURABLE_MARKET_ACTIVATE: ${{ vars.KYOTO_DURABLE_MARKET_ACTIVATE || 'NO' }}
+          KYOTO_DURABLE_ORIGINAL_ACTIVATE: ${{ vars.KYOTO_DURABLE_ORIGINAL_ACTIVATE || 'NO' }}
         run: |
           set -euo pipefail
           if [ "$KYOTO_SLOT_ID" = "precore-utc-2330" ]; then
@@ -141,7 +145,7 @@ jobs:
       PYTHONPATH: .
       KYOTO_TARGET_DAY: ${{ inputs.race_day }}
       KYOTO_SLOT_ID: ${{ inputs.slot_id }}
-      COLLECTOR_SHA: '993dfc184fd0fe9a625cad4b214b97357acd8407'
+      COLLECTOR_SHA: 'a2f765ce83c238558111bba94eea72e0fe232c46'
       GH_TOKEN: ${{ github.token }}
       ARCHIVE_KEY: ${{ secrets.KYOTO_JRA_ARCHIVE_AES256_HEX }}
       KYOTO_WEEKEND_HTTP_APPROVED: 'YES'
@@ -174,6 +178,13 @@ jobs:
         run: sleep 3
       - name: Capture independently observed SP sources
         id: capture
+        env:
+          KYOTO_SHARED_TRANSPORT_ACTIVATE: ${{ vars.KYOTO_SHARED_TRANSPORT_ACTIVATE || 'NO' }}
+          KYOTO_SHARED_CLAIM_TARGET: 'PRODUCTION'
+          KYOTO_SHARED_CLAIM_PRODUCTION_APPROVED: ${{ vars.KYOTO_SHARED_CLAIM_PRODUCTION_APPROVED || 'NO' }}
+          KYOTO_SHARED_CLAIM_APPROVED_PRODUCTION_HOST: ${{ vars.KYOTO_SHARED_CLAIM_APPROVED_PRODUCTION_HOST }}
+          KYOTO_SHARED_CLAIM_TURSO_URL: ${{ vars.KYOTO_SHARED_CLAIM_TURSO_URL }}
+          KYOTO_SHARED_CLAIM_TURSO_TOKEN: ${{ secrets.KYOTO_SHARED_CLAIM_TURSO_TOKEN }}
         run: |
           set -euo pipefail
           if [ "$KYOTO_SLOT_ID" = "precore-utc-2330" ]; then
@@ -239,7 +250,7 @@ jobs:
     env:
       PYTHONPATH: .
       KYOTO_TARGET_DAY: ${{ inputs.race_day }}
-      COLLECTOR_SHA: '993dfc184fd0fe9a625cad4b214b97357acd8407'
+      COLLECTOR_SHA: 'a2f765ce83c238558111bba94eea72e0fe232c46'
       GH_TOKEN: ${{ github.token }}
       ARCHIVE_KEY: ${{ secrets.KYOTO_JRA_ARCHIVE_AES256_HEX }}
       KYOTO_WEEKEND_HTTP_APPROVED: 'NO'
@@ -269,6 +280,13 @@ jobs:
           assert re.fullmatch(r'[0-9a-fA-F]{64}',os.environ['ARCHIVE_KEY'])
           PY
       - name: Capture auxiliary independently of other data families
+        env:
+          KYOTO_SHARED_TRANSPORT_ACTIVATE: ${{ vars.KYOTO_SHARED_TRANSPORT_ACTIVATE || 'NO' }}
+          KYOTO_SHARED_CLAIM_TARGET: 'PRODUCTION'
+          KYOTO_SHARED_CLAIM_PRODUCTION_APPROVED: ${{ vars.KYOTO_SHARED_CLAIM_PRODUCTION_APPROVED || 'NO' }}
+          KYOTO_SHARED_CLAIM_APPROVED_PRODUCTION_HOST: ${{ vars.KYOTO_SHARED_CLAIM_APPROVED_PRODUCTION_HOST }}
+          KYOTO_SHARED_CLAIM_TURSO_URL: ${{ vars.KYOTO_SHARED_CLAIM_TURSO_URL }}
+          KYOTO_SHARED_CLAIM_TURSO_TOKEN: ${{ secrets.KYOTO_SHARED_CLAIM_TURSO_TOKEN }}
         run: python -m diagnostics.kyoto_impl30_auxiliary_refresh --day "$KYOTO_TARGET_DAY" --out auxiliary_sealed
       - name: Preserve encrypted auxiliary archive
         if: always()

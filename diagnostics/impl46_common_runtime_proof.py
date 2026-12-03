@@ -96,6 +96,12 @@ def workflows():
     assert {f["filename"] for f in durable_delta["files"]}==set([".github/workflows/p1-shared-transport-boundary-proof.yml","diagnostics/kyoto_durable_market_reuse.py","diagnostics/kyoto_durable_original_checkpoint.py","diagnostics/kyoto_g06_all12_capture.py","diagnostics/kyoto_impl30_auxiliary_refresh.py","diagnostics/kyoto_impl39_aux_gap_recovery.py","diagnostics/kyoto_shared_capture_reservation.py","diagnostics/kyoto_shared_transport_lease.py","diagnostics/kyoto_shared_transport_opener.py","diagnostics/kyoto_turso_capture_claims.py","diagnostics/kyoto_weekend_capture.py","diagnostics/kyoto_weekend_remote_claim_runtime.py","tests/test_p1_durable_market_reuse.py","tests/test_p1_durable_original_checkpoint.py","tests/test_p1_lazy_sealing_deadline.py","tests/test_p1_shared_transport_lease.py","tests/test_p1_shared_transport_opener.py"])
     durable_run=json.loads(gh("actions/runs/47051175278"))
     assert durable_run["head_sha"]==durable_source_pin and durable_run["status"]=="completed" and durable_run["conclusion"]=="success"
+    connection_source_pin="a2f765ce83c238558111bba94eea72e0fe232c46"
+    connection_delta=json.loads(gh(f"compare/{durable_source_pin}...{connection_source_pin}"))
+    assert connection_delta["ahead_by"]==15 and connection_delta["behind_by"]==0
+    assert {f["filename"] for f in connection_delta["files"]}==set([".github/workflows/p1-shared-transport-boundary-proof.yml","diagnostics/jra_one_shot_market_capture.py","diagnostics/kyoto_durable_market_reuse.py","diagnostics/kyoto_durable_raw_journal.py","diagnostics/kyoto_g06_missing_market_retry.py","diagnostics/kyoto_p1_coordinator_readiness.py","diagnostics/kyoto_shared_transport_opener.py","diagnostics/kyoto_weekend_capture.py","tests/test_p1_production_connection.py"])
+    connection_run=json.loads(gh("actions/runs/47061301696"))
+    assert connection_run["head_sha"]==connection_source_pin and connection_run["status"]=="completed" and connection_run["conclusion"]=="success"
     postrace_pin="13c5eeb532b28e2c5f6a590d456196501e7b6720"
     postrace_delta=json.loads(gh(f"compare/{PIN}...{postrace_pin}"))
     assert postrace_delta["ahead_by"]==1 and postrace_delta["behind_by"]==0
@@ -139,7 +145,7 @@ def workflows():
         assert doc["concurrency"]["cancel-in-progress"]=="false"
         for name,job in doc["jobs"].items():
             assert "refs/heads/main" in job["if"] and "workflow_dispatch" in job["if"]
-            assert job["env"]["COLLECTOR_SHA"]==(CONDITION_PIN if doc is condition else "8c5e76e1bc31e4de67e12ad7980e5e36421453ed" if doc is final else complement_reader if doc is h else durable_source_pin if (doc is live and name in ("pc","sp","auxiliary")) else complement_post if doc is live and name=="postrace" else PIN)
+            assert job["env"]["COLLECTOR_SHA"]==(CONDITION_PIN if doc is condition else "8c5e76e1bc31e4de67e12ad7980e5e36421453ed" if doc is final else complement_reader if doc is h else connection_source_pin if (doc is live and name in ("pc","sp","auxiliary")) else complement_post if doc is live and name=="postrace" else PIN)
             assert job["env"]["KYOTO_TARGET_DAY"]=="${{ inputs.race_day }}"
             assert any(s.get("with",{}).get("ref")=="${{ env.COLLECTOR_SHA }}" for s in job["steps"])
             assert any("require_meeting_day" in s.get("run","") for s in job["steps"])
