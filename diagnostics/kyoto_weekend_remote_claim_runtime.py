@@ -65,6 +65,22 @@ def active_claims_for_weekend(day,*,environ=None,transport=None,now_epoch=None):
         if cron not in CRON_SLOTS[day]:
             raise ReservationError("scheduled_slot_not_recognized")
         slot=CRON_SLOTS[day][cron]
+    run=env.get("GITHUB_RUN_ID","")
+    job=env.get("GITHUB_JOB","")
+    owner="github_"+run+"_"+job
+    if generic:
+        attempt=env.get("GITHUB_RUN_ATTEMPT","")
+        if not re.fullmatch(r"[1-9][0-9]*",run) or not re.fullmatch(r"[1-9][0-9]*",attempt):raise ReservationError("unverified_lease_owner")
+        owner+="_"+attempt
+    if not re.fullmatch(r"[A-Za-z0-9_-]{5,100}",owner):
+        raise ReservationError("unverified_lease_owner")
+    client=_validated_claim_client(env,transport)
+    return {"enabled":True,"claim_client":client,
+            "claim_slot":slot,"claim_owner":owner,
+            "claim_now_epoch":int(time.time()) if now_epoch is None else now_epoch,
+            "claim_clock":time.time if now_epoch is None else (lambda: now_epoch)}
+
+def _validated_claim_client(env,transport=None):
     url=env.get("KYOTO_SHARED_CLAIM_TURSO_URL","")
     target=env.get("KYOTO_SHARED_CLAIM_TARGET","LAB")
     if target=="LAB":
@@ -84,18 +100,24 @@ def active_claims_for_weekend(day,*,environ=None,transport=None,now_epoch=None):
     token=env.get("KYOTO_SHARED_CLAIM_TURSO_TOKEN","")
     if not isinstance(token,str) or len(token)<16:
         raise ReservationError("shared_claim_token_missing")
-    run=env.get("GITHUB_RUN_ID","")
+    return TursoCaptureClaims(url=url,token=token,transport=transport or UrllibTransport())
+
+def active_transport_for_meeting(day,*,environ=None,transport=None):
+    """Explicit candidate transport opt-in, independent of per-race claims."""
+    env=environ if environ is not None else os.environ
+    if env.get("KYOTO_SHARED_TRANSPORT_ACTIVATE")!="YES":return None
+    from diagnostics.kyoto_acquisition_context import valid_meeting_day
+    from diagnostics.kyoto_shared_transport_lease import SharedTransportLease
+    repo="papaneko-ai/kyoto-keiba-ai"
     job=env.get("GITHUB_JOB","")
-    owner="github_"+run+"_"+job
-    if generic:
-        attempt=env.get("GITHUB_RUN_ATTEMPT","")
-        if not re.fullmatch(r"[1-9][0-9]*",run) or not re.fullmatch(r"[1-9][0-9]*",attempt):raise ReservationError("unverified_lease_owner")
-        owner+="_"+attempt
-    if not re.fullmatch(r"[A-Za-z0-9_-]{5,100}",owner):
-        raise ReservationError("unverified_lease_owner")
-    client=TursoCaptureClaims(url=url,token=token,
-           transport=transport or UrllibTransport())
-    return {"enabled":True,"claim_client":client,
-            "claim_slot":slot,"claim_owner":owner,
-            "claim_now_epoch":int(time.time()) if now_epoch is None else now_epoch,
-            "claim_clock":time.time if now_epoch is None else (lambda: now_epoch)}
+    run=env.get("GITHUB_RUN_ID","")
+    attempt=env.get("GITHUB_RUN_ATTEMPT","")
+    if (env.get("GITHUB_REPOSITORY")!=repo or env.get("GITHUB_REF")!="refs/heads/main"
+        or env.get("GITHUB_EVENT_NAME")!="workflow_dispatch"
+        or env.get("GITHUB_WORKFLOW_REF")!=repo+"/.github/workflows/kyoto-meeting-source.yml@refs/heads/main"
+        or job not in ("pc","sp","auxiliary") or env.get("KYOTO_TARGET_DAY")!=day
+        or not valid_meeting_day(day) or env.get("KYOTO_SHARED_CLAIM_TARGET")!="PRODUCTION"
+        or not re.fullmatch(r"[1-9][0-9]*",run) or not re.fullmatch(r"[1-9][0-9]*",attempt)):
+        raise ReservationError("shared_transport_runtime_scope_invalid")
+    return SharedTransportLease(_validated_claim_client(env,transport),
+        "github_"+run+"_"+job+"_"+attempt)
