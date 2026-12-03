@@ -112,6 +112,23 @@ jobs:
               assert 'started=false' in cap['run'] and 'started=true' in cap['run']
               assert 'OPTIONAL_PRECORE_DEFERRED_AT_RUNNER' in cap['run']
               assert any('Preserve optional runner deferral receipt' in s.get('name','') for s in job['steps'])
+              import os,json
+              with tempfile.TemporaryDirectory() as tmp:
+                  root=Path(tmp)
+                  env={**os.environ,'KYOTO_SLOT_ID':'precore-utc-2330','KYOTO_TARGET_DAY':'20000101','GITHUB_OUTPUT':str(root/'output')}
+                  subprocess.run(['bash','-e','-c',cap['run']],cwd=tmp,env=env,check=True)
+                  assert (root/'output').read_text().strip()=='started=false'
+                  receipt=json.loads((root/'precore_deferred/receipt.json').read_text())
+                  assert receipt['lane']==lane and receipt['state']=='OPTIONAL_PRECORE_DEFERRED_AT_RUNNER' and receipt['acquisition_proved'] is False
+                  # Exercise unchanged ordinary path without any source HTTP.
+                  stub=root/'timeout'
+                  stub.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > invoked\n')
+                  stub.chmod(0o755)
+                  env.update(KYOTO_SLOT_ID='utc-0015',KYOTO_JOB_START_SECONDS='0',GITHUB_OUTPUT=str(root/'normal'),PATH=str(root)+':'+env['PATH'])
+                  subprocess.run(['bash','-e','-c',cap['run']],cwd=tmp,env=env,check=True)
+                  assert (root/'normal').read_text().strip()=='started=true'
+                  assert 'diagnostics.kyoto_weekend_capture' in (root/'invoked').read_text()
+
           assert source['jobs']['sp']['needs']=='pc'
           assert source['concurrency']['cancel-in-progress']=='false'
           print('ACTUAL_WORKFLOW_ROUTING_CONTRACT_OK; no JRA HTTP or production dispatch')
