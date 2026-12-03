@@ -56,6 +56,7 @@ def saved_sunday_sp_navigation(directory,steps,race_spec,cutoff):
     Called inside authenticated original replay, never synthesizes a route.
     """
     from urllib.parse import urlsplit
+    from diagnostics.kyoto_acquisition_context import observed_meeting_day
     from diagnostics.kyoto_impl31_sp_saved_roster_audit import exact_mobile_race
     from diagnostics.jra_one_shot_market_capture import exact_odds_action,observed_next_market_action
     first=steps["racecard"]
@@ -67,7 +68,7 @@ def saved_sunday_sp_navigation(directory,steps,race_spec,cutoff):
     host=urlsplit(url).netloc
     post_url=f"https://{host}/JRADB/accessO.html"
     start=_utc(first["captured_at_utc"])
-    if start.strftime("%Y%m%d")!=race_spec.race_day or start>=cutoff:
+    if observed_meeting_day(start)!=race_spec.race_day or start>=cutoff:
         raise ValueError("saved_sp_card_time")
     raw=_read_verified(directory,"official_racecard.html",first)
     if not _html_race_identity(raw,race_spec.race_day,race_spec.venue,race_spec.race_number):
@@ -81,7 +82,7 @@ def saved_sunday_sp_navigation(directory,steps,race_spec,cutoff):
         stamp=_utc(st["captured_at_utc"])
         if (st.get("requested_url")!=post_url or st.get("response_url")!=post_url
             or st.get("method")!="POST" or st.get("observed_action_token")!=token
-            or stamp.strftime("%Y%m%d")!=race_spec.race_day or not start<=stamp<cutoff):
+            or observed_meeting_day(stamp)!=race_spec.race_day or not start<=stamp<cutoff):
             raise ValueError("saved_sp_navigation_origin_action_time")
         raw=_read_verified(directory,"official_"+name+".html",st)
         start=stamp
@@ -90,6 +91,29 @@ def saved_sunday_sp_navigation(directory,steps,race_spec,cutoff):
     if not _html_race_identity(raw,race_spec.race_day,race_spec.venue,race_spec.race_number):
         raise ValueError("saved_sp_menu_identity")
     return host
+
+def verified_navigation_inventory(directory,steps,race_spec,cutoff):
+    """Verify every observed intermediate page, not only the last menu.
+    A legacy receipt without transport fields stays a byte/UTC proof, not
+    proof of a reconstructed POST chain. Never discard independently saved
+    raw observations merely because a navigation proof is incomplete.
+    """
+    from diagnostics.kyoto_acquisition_context import observed_meeting_day
+    nav=sorted(k for k in steps if k.startswith("odds_navigation_"))
+    if nav not in ([],["odds_navigation_1"],["odds_navigation_1","odds_navigation_2"]):
+        raise ValueError("saved_navigation_gap")
+    disk={p.name for p in directory.glob("official_odds_navigation_*.html")}
+    if disk!={"official_"+k+".html" for k in nav}:
+        raise ValueError("saved_navigation_inventory_mismatch")
+    prev=None
+    for key in ("racecard","odds_menu",*nav):
+        item=steps[key]
+        raw=_read_verified(directory,"official_"+key+".html",item)
+        stamp=_utc(item["captured_at_utc"])
+        if observed_meeting_day(stamp)!=race_spec.race_day or stamp>=cutoff or (prev is not None and stamp<prev):
+            raise ValueError("saved_navigation_time_order")
+        prev=stamp
+    return nav
 
 def observed_market_origin(directory,steps,race_spec,cutoff,channel):
     """Select by observed source role, never by a particular meeting date.
@@ -112,6 +136,7 @@ def observed_market_origin(directory,steps,race_spec,cutoff,channel):
     if spec_host and observed_host and spec_host!=observed_host:
         raise ValueError("saved_market_origin_conflict")
     host=observed_host or spec_host or allowed[0]
+    verified_navigation_inventory(directory,steps,race_spec,cutoff)
     if channel=="SP":
         modern=host=="app.jra.jp" or bool(first.get("response_url")) or any(
             u and exact_mobile_race(u,race_spec.race_day,race_spec.race_number)
@@ -153,6 +178,7 @@ def observe_saved_market_originals(folder, *, race_id=None):
 def recover_saved_markets(folder, *, race_spec,active_runners,verified_start_utc,observe=True):
     """Keep individually verified market and time, never equate cross-channel quotes."""
     folder=Path(folder)
+    from diagnostics.kyoto_acquisition_context import observed_meeting_day
     cutoff=_utc(verified_start_utc)
     verified={}
     blocked=[]
@@ -202,7 +228,7 @@ def recover_saved_markets(folder, *, race_spec,active_runners,verified_start_utc
                     if _utc(step["captured_at_utc"])>=cutoff or _utc(steps[menu_step]["captured_at_utc"])>=cutoff:
                         raise ValueError("after_start")
                     link=links["markets"][market]
-                    if strict_mobile and (step.get("response_url")!=link["official_post_url"] or _utc(step["captured_at_utc"]).strftime("%Y%m%d")!=race_spec.race_day or _utc(step["captured_at_utc"])<_utc(steps[menu_step]["captured_at_utc"])):
+                    if strict_mobile and (step.get("response_url")!=link["official_post_url"] or observed_meeting_day(_utc(step["captured_at_utc"]))!=race_spec.race_day or _utc(step["captured_at_utc"])<_utc(steps[menu_step]["captured_at_utc"])):
                         raise ValueError("saved_sp_market_origin_time")
                     if (step.get("requested_url")!=link["official_post_url"] or
                         step.get("observed_action_token")!=link["cname"] or step.get("method")!="POST"):
