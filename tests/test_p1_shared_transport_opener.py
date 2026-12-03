@@ -79,3 +79,49 @@ class OpenerTests(unittest.TestCase):
         finally:timer.stop()
         self.assertEqual(signal.getsignal(signal.SIGALRM),old)
         self.assertEqual(signal.getitimer(signal.ITIMER_REAL),(0.0,0.0))
+
+class RuntimeScopeTests(unittest.TestCase):
+    def test_explicit_generic_job_scope(self):
+        from diagnostics.kyoto_weekend_remote_claim_runtime import active_transport_for_meeting
+        from diagnostics.kyoto_shared_capture_reservation import ReservationError
+        from tests.test_p1_generic_shared_claim import env,DAY
+        e={**env(),"KYOTO_SHARED_TRANSPORT_ACTIVATE":"YES"}
+        for job in ("pc","sp","auxiliary"):
+            lease=active_transport_for_meeting(DAY,environ={**e,"GITHUB_JOB":job})
+            self.assertTrue(lease.owner.endswith("_"+job+"_1"))
+        self.assertIsNone(active_transport_for_meeting(DAY,environ=env()))
+        for change in ({"GITHUB_REF":"refs/heads/test"},{"GITHUB_JOB":"postrace"},
+                       {"GITHUB_RUN_ATTEMPT":"0"},{"KYOTO_SHARED_CLAIM_PRODUCTION_APPROVED":"NO"}):
+            with self.assertRaises(ReservationError):
+                active_transport_for_meeting(DAY,environ={**e,**change})
+    def test_sp_actual_observed_source_opener_is_wrapped(self):
+        import os,tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from diagnostics.kyoto_weekend_capture import capture
+        lease=Lease()
+        source=type("Opener",(),{})()
+        seen=[]
+        def open_source(request,timeout):
+            self.assertTrue(lease.active)
+            seen.append(request)
+            return Response(lease)
+        source.open=open_source
+        def discover(root,*,day,opener,pacer):
+            self.assertIsInstance(opener,LeasedSourceOpener)
+            with opener.open("observed-SP-navigation",timeout=12) as response:
+                self.assertEqual(response.read(),b"official bytes")
+            Path(root).mkdir()
+            (Path(root)/"official_sp_discovery_1.html").write_bytes(b"official bytes")
+            return {"state":"SP_NO_LINK","network_requests_started":1,"racecard_url":""}
+        with tempfile.TemporaryDirectory() as root,patch.dict(os.environ,
+                {"KYOTO_TARGET_DAY":"20261121","GITHUB_EVENT_NAME":"workflow_dispatch",
+                 "KYOTO_WEEKEND_HTTP_APPROVED":"YES","ARCHIVE_KEY":"ab"*32}),patch(
+                "diagnostics.kyoto_weekend_remote_claim_runtime.active_transport_for_meeting",return_value=lease),patch(
+                "diagnostics.kyoto_impl30_nextday_adaptation.recover",return_value=("BASELINE","TEST")),patch(
+                "diagnostics.kyoto_weekend_sp_discovery.discover",side_effect=discover):
+            out=capture("20261121","SP",str(Path(root)/"raw"),live=True,opener=source)
+            self.assertEqual(out["state"],"SP_NO_LINK")
+            self.assertEqual((Path(root)/"raw"/"official_sp_discovery_1.html").read_bytes(),b"official bytes")
+        self.assertEqual(seen,["observed-SP-navigation"])
+        self.assertFalse(lease.active)
