@@ -33,6 +33,7 @@ jobs:
     env:
       PYTHONPATH: .
       KYOTO_TARGET_DAY: ${{ inputs.race_day }}
+      KYOTO_SLOT_ID: ${{ inputs.slot_id }}
       COLLECTOR_SHA: 'e3a71dbee061fab57ec489aeaddddf7ea81bd410'
       GH_TOKEN: ${{ github.token }}
       ARCHIVE_KEY: ${{ secrets.KYOTO_JRA_ARCHIVE_AES256_HEX }}
@@ -72,21 +73,39 @@ jobs:
         continue-on-error: true
         run: python -m diagnostics.kyoto_impl23_claim_preflight --day "$KYOTO_TARGET_DAY"
       - name: Capture independently observed PC sources
+        id: capture
         run: |
           set -euo pipefail
+          if [ "$KYOTO_SLOT_ID" = "precore-utc-2330" ]; then
+            if ! python - <<'PY'
+          import os
+          from datetime import datetime
+          from zoneinfo import ZoneInfo
+          now=datetime.now(ZoneInfo("Asia/Tokyo"))
+          due=datetime.strptime(os.environ["KYOTO_TARGET_DAY"]+" 08:40","%Y%m%d %H:%M").replace(tzinfo=ZoneInfo("Asia/Tokyo"))
+          raise SystemExit(0 if now.date()==due.date() and now<=due else 1)
+          PY
+            then
+              echo "started=false" >> "$GITHUB_OUTPUT"
+              mkdir -p precore_deferred
+              python -c 'import json,os,datetime; print(json.dumps(dict(state="OPTIONAL_PRECORE_DEFERRED_AT_RUNNER",lane="pc",day=os.environ["KYOTO_TARGET_DAY"],observed_utc=datetime.datetime.now(datetime.timezone.utc).isoformat(),acquisition_proved=False)))' > precore_deferred/receipt.json
+              exit 0
+            fi
+          fi
+          echo "started=true" >> "$GITHUB_OUTPUT"
           elapsed=$(( $(cut -d. -f1 /proc/uptime) - KYOTO_JOB_START_SECONDS ))
           remaining=$(( 1200 - 120 - elapsed ))
           if (( remaining < 1 )); then remaining=1; fi
           timeout --signal=TERM --kill-after=5s "${remaining}s" python -m diagnostics.kyoto_weekend_capture --day "$KYOTO_TARGET_DAY" --channel PC --source pc_raw --destination pc_sealed
       - name: Inspect saved originals without suppressing preservation
-        if: always()
+        if: ${{ always() && steps.capture.outputs.started != 'false' }}
         continue-on-error: true
         run: python -m diagnostics.kyoto_weekend_postflight --day "$KYOTO_TARGET_DAY" --channel PC --root pc_raw
       - name: Seal available originals even after a local failure
-        if: always()
+        if: ${{ always() && steps.capture.outputs.started != 'false' }}
         run: python -m diagnostics.kyoto_weekend_capture --day "$KYOTO_TARGET_DAY" --channel PC --source pc_raw --destination pc_sealed --seal-only
       - name: Preserve encrypted pc archive
-        if: always()
+        if: ${{ always() && steps.capture.outputs.started != 'false' }}
         id: upload_primary
         continue-on-error: true
         uses: actions/upload-artifact@v4
@@ -96,14 +115,22 @@ jobs:
           retention-days: 90
           if-no-files-found: error
       - name: Retry the same archive upload after failure
-        if: ${{ always() && steps.upload_primary.outcome == 'failure' }}
+        if: ${{ always() && steps.capture.outputs.started != 'false' && steps.upload_primary.outcome == 'failure' }}
         uses: actions/upload-artifact@v4
         with:
           name: kyoto-pc-${{ github.run_id }}-${{ env.KYOTO_TARGET_DAY }}
           path: pc_sealed/
           retention-days: 90
           if-no-files-found: error
-          overwrite: true
+          overwrite: true      - name: Preserve optional runner deferral receipt (not source evidence)
+        if: ${{ always() && steps.capture.outputs.started == 'false' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: kyoto-precore-deferred-pc-${{ github.run_id }}-${{ env.KYOTO_TARGET_DAY }}
+          path: precore_deferred/
+          retention-days: 90
+          if-no-files-found: error
+
   sp:
     needs: pc
     if: ${{ always() && github.repository == 'papaneko-ai/kyoto-keiba-ai' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && (inputs.phase == 'daytime' || inputs.phase == 'SP') }}
@@ -112,6 +139,7 @@ jobs:
     env:
       PYTHONPATH: .
       KYOTO_TARGET_DAY: ${{ inputs.race_day }}
+      KYOTO_SLOT_ID: ${{ inputs.slot_id }}
       COLLECTOR_SHA: 'e3a71dbee061fab57ec489aeaddddf7ea81bd410'
       GH_TOKEN: ${{ github.token }}
       ARCHIVE_KEY: ${{ secrets.KYOTO_JRA_ARCHIVE_AES256_HEX }}
@@ -144,21 +172,39 @@ jobs:
       - name: Preserve cross-job request separation
         run: sleep 3
       - name: Capture independently observed SP sources
+        id: capture
         run: |
           set -euo pipefail
+          if [ "$KYOTO_SLOT_ID" = "precore-utc-2330" ]; then
+            if ! python - <<'PY'
+          import os
+          from datetime import datetime
+          from zoneinfo import ZoneInfo
+          now=datetime.now(ZoneInfo("Asia/Tokyo"))
+          due=datetime.strptime(os.environ["KYOTO_TARGET_DAY"]+" 09:00","%Y%m%d %H:%M").replace(tzinfo=ZoneInfo("Asia/Tokyo"))
+          raise SystemExit(0 if now.date()==due.date() and now<=due else 1)
+          PY
+            then
+              echo "started=false" >> "$GITHUB_OUTPUT"
+              mkdir -p precore_deferred
+              python -c 'import json,os,datetime; print(json.dumps(dict(state="OPTIONAL_PRECORE_DEFERRED_AT_RUNNER",lane="sp",day=os.environ["KYOTO_TARGET_DAY"],observed_utc=datetime.datetime.now(datetime.timezone.utc).isoformat(),acquisition_proved=False)))' > precore_deferred/receipt.json
+              exit 0
+            fi
+          fi
+          echo "started=true" >> "$GITHUB_OUTPUT"
           elapsed=$(( $(cut -d. -f1 /proc/uptime) - KYOTO_JOB_START_SECONDS ))
           remaining=$(( 720 - 120 - elapsed ))
           if (( remaining < 1 )); then remaining=1; fi
           timeout --signal=TERM --kill-after=5s "${remaining}s" python -m diagnostics.kyoto_weekend_capture --day "$KYOTO_TARGET_DAY" --channel SP --source sp_raw --destination sp_sealed
       - name: Inspect saved originals without suppressing preservation
-        if: always()
+        if: ${{ always() && steps.capture.outputs.started != 'false' }}
         continue-on-error: true
         run: python -m diagnostics.kyoto_weekend_postflight --day "$KYOTO_TARGET_DAY" --channel SP --root sp_raw
       - name: Seal available originals even after a local failure
-        if: always()
+        if: ${{ always() && steps.capture.outputs.started != 'false' }}
         run: python -m diagnostics.kyoto_weekend_capture --day "$KYOTO_TARGET_DAY" --channel SP --source sp_raw --destination sp_sealed --seal-only
       - name: Preserve encrypted sp archive
-        if: always()
+        if: ${{ always() && steps.capture.outputs.started != 'false' }}
         id: upload_primary
         continue-on-error: true
         uses: actions/upload-artifact@v4
@@ -168,14 +214,22 @@ jobs:
           retention-days: 90
           if-no-files-found: error
       - name: Retry the same archive upload after failure
-        if: ${{ always() && steps.upload_primary.outcome == 'failure' }}
+        if: ${{ always() && steps.capture.outputs.started != 'false' && steps.upload_primary.outcome == 'failure' }}
         uses: actions/upload-artifact@v4
         with:
           name: kyoto-sp-${{ github.run_id }}-${{ env.KYOTO_TARGET_DAY }}
           path: sp_sealed/
           retention-days: 90
           if-no-files-found: error
-          overwrite: true
+          overwrite: true      - name: Preserve optional runner deferral receipt (not source evidence)
+        if: ${{ always() && steps.capture.outputs.started == 'false' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: kyoto-precore-deferred-sp-${{ github.run_id }}-${{ env.KYOTO_TARGET_DAY }}
+          path: precore_deferred/
+          retention-days: 90
+          if-no-files-found: error
+
   auxiliary:
     if: ${{ github.repository == 'papaneko-ai/kyoto-keiba-ai' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.phase == 'auxiliary' }}
     runs-on: ubuntu-latest

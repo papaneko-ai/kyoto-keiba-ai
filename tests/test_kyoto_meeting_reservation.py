@@ -127,7 +127,7 @@ class ReservationTests(unittest.TestCase):
         self.assertEqual(req,r.reservation("20270105","condition","utc-2330"))
         calls=[]
         rows=r.route_opportunities(req,repo=REPO,calendar=lambda _:{"state":"KYOTO_PLANNED"},
-            list_runs=lambda _:[],dispatch=lambda f,i:calls.append((f,i)))
+            list_runs=lambda _:[],dispatch=lambda f,i:calls.append((f,i)),clock=lambda:datetime(2027,1,4,23,38,tzinfo=timezone.utc))
         self.assertEqual([f for f,_ in calls],[r.CONDITION,r.SOURCE])
         self.assertEqual(calls[1][1],{"race_day":"20270105","phase":"daytime","slot_id":"precore-utc-2330"})
         self.assertEqual(calls[0][1]["race_day"],"20270105")
@@ -314,6 +314,8 @@ class LegacyReportCompletion(unittest.TestCase):
                        {"event":"pull_request"},{"head_branch":"candidate"}):
             self.assertIsNone(r.trusted_source_handoff({"workflow_run":{**row,**change}},REPO))
 
+def precore_clock():return datetime(2027,1,3,23,30,tzinfo=timezone.utc)
+
 class PrecoreCollection(unittest.TestCase):
     def test_precore_failure_isolation(self):
         req=r.reservation("20270104","condition","utc-2330")
@@ -324,7 +326,7 @@ class PrecoreCollection(unittest.TestCase):
             def dispatch(f,i):
                 calls.append((f,i))
                 if f==failed:raise OSError()
-            rows=r.route_opportunities(req,repo=REPO,calendar=calendar,list_runs=lambda _:[],dispatch=dispatch)
+            rows=r.route_opportunities(req,repo=REPO,calendar=calendar,list_runs=lambda _:[],dispatch=dispatch,clock=precore_clock)
             self.assertEqual(cal,["20270104"])
             self.assertEqual([f for f,_ in calls],[r.CONDITION,r.SOURCE])
             self.assertEqual(calls[1][1],{"race_day":"20270104","phase":"daytime","slot_id":"precore-utc-2330"})
@@ -334,7 +336,7 @@ class PrecoreCollection(unittest.TestCase):
         req=r.reservation("20270104","condition","utc-2330")
         for obs in ({"state":"OTHER_VENUE_ONLY"},{"state":"UNKNOWN_HTTP","http_status":403},{"state":"UNKNOWN_HTTP","http_status":429}):
             cal=[]
-            rows=r.route_opportunities(req,repo=REPO,calendar=lambda day:(cal.append(day),obs)[1],list_runs=lambda _:self.fail("no lookup"),dispatch=lambda *_:self.fail("no dispatch"))
+            rows=r.route_opportunities(req,repo=REPO,calendar=lambda day:(cal.append(day),obs)[1],list_runs=lambda _:self.fail("no lookup"),dispatch=lambda *_:self.fail("no dispatch"),clock=precore_clock)
             self.assertEqual(cal,["20270104"])
             self.assertEqual(len(rows),2)
             self.assertTrue(all(not x["dispatch_attempted"] for x in rows))
@@ -344,14 +346,45 @@ class PrecoreCollection(unittest.TestCase):
         workflow,_,title=r.request_target(early)
         active={"id":10,"head_repository":{"full_name":REPO},"head_branch":"main","event":"workflow_dispatch","path":".github/workflows/"+workflow,"display_title":title,"status":"in_progress"}
         calls=[]
-        rows=r.route_opportunities(req,repo=REPO,calendar=lambda _:{"state":"KYOTO_PLANNED"},list_runs=lambda f:[active] if f==workflow else [],dispatch=lambda f,i:calls.append(f))
+        rows=r.route_opportunities(req,repo=REPO,calendar=lambda _:{"state":"KYOTO_PLANNED"},list_runs=lambda f:[active] if f==workflow else [],dispatch=lambda f,i:calls.append(f),clock=precore_clock)
         self.assertEqual(calls,[r.CONDITION])
         self.assertEqual(rows[1]["state"],"EXACT_SLOT_ALREADY_ACTIVE")
         self.assertEqual({k:v for k,v in r.SLOTS.items() if v in ("daytime","auxiliary")},{"15 0 * * *":"daytime","15 1 * * *":"daytime","10 2 * * *":"daytime","55 2 * * *":"daytime","30 3 * * *":"auxiliary","30 4 * * *":"auxiliary","30 5 * * *":"auxiliary","30 6 * * *":"auxiliary"})
     def test_precore_positive_calendar_recovers_unattempted_condition(self):
         observations=iter([{"state":"UNKNOWN_TRANSPORT","error_class":"TimeoutError"},{"state":"KYOTO_PLANNED"}])
         calls=[]
-        rows=r.route_opportunities(r.reservation("20270104","condition","utc-2330"),repo=REPO,calendar=lambda _:next(observations),list_runs=lambda _:[],dispatch=lambda f,i:calls.append(f))
+        rows=r.route_opportunities(r.reservation("20270104","condition","utc-2330"),repo=REPO,calendar=lambda _:next(observations),list_runs=lambda _:[],dispatch=lambda f,i:calls.append(f),clock=precore_clock)
         self.assertEqual(calls,[r.SOURCE,r.CONDITION])
         self.assertEqual(rows[0]["recovered_from_calendar_receipt"]["state"],"CALENDAR_UNRESOLVED")
         self.assertTrue(all(x["state"]=="DISPATCH_ACCEPTED_NOT_RUN_PROOF" for x in rows))
+
+class PrecoreQueueProtection(unittest.TestCase):
+    def test_late_optional_never_blocks_normal_slots(self):
+        req=r.reservation("20270104","condition","utc-2330")
+        calls=[]
+        late=lambda:datetime(2027,1,3,23,41,tzinfo=timezone.utc)
+        rows=r.route_opportunities(req,repo=REPO,calendar=lambda _:{"state":"KYOTO_PLANNED"},list_runs=lambda _:[],dispatch=lambda f,i:calls.append(f),clock=late)
+        self.assertEqual(calls,[r.CONDITION])
+        self.assertEqual(rows[1]["state"],"OPTIONAL_PRECORE_DEFERRED_FOR_CORE_WINDOW")
+        regular=r.route(r.reservation("20270104","daytime","utc-0015"),repo=REPO,calendar=lambda _:{"state":"KYOTO_PLANNED"},list_runs=lambda _:[],dispatch=lambda f,i:calls.append(f),clock=late)
+        self.assertEqual(regular["state"],"DISPATCH_ACCEPTED_NOT_RUN_PROOF")
+    def test_active_same_day_source_and_final(self):
+        for workflow,title in ((r.SOURCE,"kyoto-meeting:20270104:daytime:utc-0015"),(r.FINAL,"kyoto-final-odds:20270104:source-19")):
+            active={"id":19,"head_repository":{"full_name":REPO},"head_branch":"main","event":"workflow_dispatch","path":".github/workflows/"+workflow,"display_title":title,"status":"queued"}
+            calls=[]
+            rows=r.route_opportunities(r.reservation("20270104","condition","utc-2330"),repo=REPO,calendar=lambda _:{"state":"KYOTO_PLANNED"},list_runs=lambda f:[active] if f==workflow else [],dispatch=lambda f,i:calls.append(f),clock=precore_clock)
+            self.assertEqual(calls,[r.CONDITION])
+            self.assertEqual(rows[1]["state"],"OPTIONAL_PRECORE_DEFERRED_FOR_ACTIVE_SOURCE")
+            self.assertEqual(rows[1]["active_run_ids"],[19])
+    def test_unknown_queue_optional_only(self):
+        def broken(f):
+            if f==r.FINAL:raise OSError()
+            return []
+        calls=[]
+        rows=r.route_opportunities(r.reservation("20270104","condition","utc-2330"),repo=REPO,calendar=lambda _:{"state":"KYOTO_PLANNED"},list_runs=broken,dispatch=lambda f,i:calls.append(f),clock=precore_clock)
+        self.assertEqual(calls,[r.CONDITION]);self.assertEqual(rows[1]["state"],"OPTIONAL_PRECORE_DEFERRED_FOR_QUEUE_UNKNOWN")
+    def test_time_crosses_window_during_lookup(self):
+        times=iter([precore_clock(),datetime(2027,1,3,23,41,tzinfo=timezone.utc)])
+        calls=[]
+        rows=r.route_opportunities(r.reservation("20270104","condition","utc-2330"),repo=REPO,calendar=lambda _:{"state":"KYOTO_PLANNED"},list_runs=lambda _:[],dispatch=lambda f,i:calls.append(f),clock=lambda:next(times))
+        self.assertEqual(calls,[r.CONDITION]);self.assertEqual(rows[1]["state"],"OPTIONAL_PRECORE_DEFERRED_FOR_CORE_WINDOW")
