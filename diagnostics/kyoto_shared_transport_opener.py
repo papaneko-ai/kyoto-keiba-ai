@@ -115,11 +115,11 @@ class LeasedSourceOpener:
             self._check()
             remaining=min(45.0,90.0-(self.clock()-started),self._remaining())
             if remaining<=0:raise SharedTransportUnavailable("shared_transport_grant_budget_exhausted")
+            self._report("ACQUIRED")
             timer=self.timer_factory(remaining)
             timer.start()
             response=self.opener.open(request,timeout=min(timeout,remaining))
         except BaseException:
             finish()
             raise
-        self._report("ACQUIRED")
         return _LeasedResponse(response,finish)
