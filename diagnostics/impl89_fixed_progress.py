@@ -87,7 +87,7 @@ def main():
     assert subprocess.check_output(["git","rev-parse","HEAD"],cwd=runtime,text=True).strip()==PIN
     for f,lanes in (("kyoto-meeting-source.yml",("pc","sp","auxiliary")),("kyoto-meeting-handoff.yml",("handoff",))):
         d=yaml.load((root/".github/workflows"/f).read_text(),Loader=yaml.BaseLoader)
-        assert all(d["jobs"][n]["env"]["COLLECTOR_SHA"]==("3a769fb632ecfb6b2428bcfa30b56b3f506a142a" if f=="kyoto-meeting-handoff.yml" else "c0c8a5a9935b5317835a170c2814b8ea76ef035a") for n in lanes)
+        assert all(d["jobs"][n]["env"]["COLLECTOR_SHA"]==("3a769fb632ecfb6b2428bcfa30b56b3f506a142a" if f=="kyoto-meeting-handoff.yml" else "993dfc184fd0fe9a625cad4b214b97357acd8407") for n in lanes)
     from diagnostics.kyoto_generic_source_recovery import READER
     assert READER==PIN
     production=os.environ["GITHUB_EVENT_NAME"]=="push" and os.environ["GITHUB_REF"]=="refs/heads/main"
