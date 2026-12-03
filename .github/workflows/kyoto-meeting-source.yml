@@ -296,7 +296,7 @@ jobs:
     env:
       PYTHONPATH: .
       KYOTO_TARGET_DAY: ${{ inputs.race_day }}
-      COLLECTOR_SHA: '162377d6be654569fbbf05c6669a1d5b4d549852'
+      COLLECTOR_SHA: '13c5eeb532b28e2c5f6a590d456196501e7b6720'
       GH_TOKEN: ${{ github.token }}
       ARCHIVE_KEY: ${{ secrets.KYOTO_JRA_ARCHIVE_AES256_HEX }}
       KYOTO_WEEKEND_HTTP_APPROVED: 'NO'
@@ -326,7 +326,18 @@ jobs:
           assert re.fullmatch(r'[0-9a-fA-F]{64}',os.environ['ARCHIVE_KEY'])
           PY
       - name: Capture postrace independently of other data families
-        run: python -m diagnostics.kyoto_impl30_postrace_runtime --day "$KYOTO_TARGET_DAY" --out postrace_sealed
+        run: |
+          set -euo pipefail
+          elapsed=$(( $(cut -d. -f1 /proc/uptime) - KYOTO_JOB_START_SECONDS ))
+          remaining=$(( 960 - 120 - elapsed ))
+          if (( remaining < 1 )); then remaining=1; fi
+          timeout --signal=TERM --kill-after=5s "${remaining}s" python -m diagnostics.kyoto_impl30_postrace_runtime --day "$KYOTO_TARGET_DAY" --out postrace_sealed --checkpoint-out postrace_checkpoint
+      - name: Recover latest authenticated postrace checkpoint when final archive is absent
+        if: always()
+        run: |
+          if [ ! -d postrace_sealed ] && [ -d postrace_checkpoint ]; then
+            python -m diagnostics.kyoto_postrace_checkpoint --day "$KYOTO_TARGET_DAY" --restore postrace_checkpoint --out postrace_sealed
+          fi
       - name: Preserve encrypted postrace archive
         if: always()
         id: upload_primary
