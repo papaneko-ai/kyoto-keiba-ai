@@ -7,7 +7,7 @@ import re,time
 from concurrent.futures import ThreadPoolExecutor
 from diagnostics.kyoto_impl31_handoff_budget import _invoke, _index
 from diagnostics.kyoto_impl25_c12_all_runs_handoff import WEEKENDS
-from diagnostics.kyoto_acquisition_context import valid_meeting_day
+from diagnostics.kyoto_acquisition_context import valid_meeting_day, observed_meeting_day
 
 DAYS=("20261128","20261129")
 RACES=list(range(1,13))
@@ -20,7 +20,7 @@ def utc(s):
     return t
 
 def plan_from_pc(pc,day,rid,now,previous=None):
-    if not valid_meeting_day(day) or now.utcoffset()!=timedelta(0):
+    if not valid_meeting_day(day) or now.utcoffset()!=timedelta(0) or observed_meeting_day(now)!=day:
         return None
     slot=pc.get("market_planning_slot",pc.get("day_coverage_slot",{}))
     if (pc.get("ciphertext_authenticated") is not True or pc.get("source_original_sha_utc_checked") is not True
@@ -33,7 +33,7 @@ def plan_from_pc(pc,day,rid,now,previous=None):
         try:
             if not re.fullmatch(r"[0-9a-f]{64}",row["racecard"]["sha256"]):raise ValueError("racecard_digest")
             stamp=utc(row["racecard"]["utc"]);start=utc(row["start_utc"])
-            if stamp.strftime("%Y%m%d")!=day or start.strftime("%Y%m%d")!=day or stamp>now or stamp>=start:raise ValueError("racecard_time")
+            if observed_meeting_day(stamp)!=day or observed_meeting_day(start)!=day or stamp>now or stamp>=start:raise ValueError("racecard_time")
             cutoff=start-timedelta(minutes=10)
         except (KeyError,TypeError,ValueError,AttributeError):
             unknown.append(n);continue
@@ -49,7 +49,7 @@ def plan_from_pc(pc,day,rid,now,previous=None):
                         m=markets[family];t=utc(m["utc"])
                         if (m["channel"] in ("PC","SP") and re.fullmatch(r"[a-f0-9]{64}",m["sha256"])
                             and type(m["pair_count"]) is int and m["pair_count"]>0
-                            and stamp<=t<=now and t<start and t.strftime("%Y%m%d")==day):
+                            and stamp<=t<=now and t<start and observed_meeting_day(t)==day):
                             proven.add(family)
                     except (KeyError,TypeError,ValueError,AttributeError):continue
             order=list(sorted(MARKETS,key=lambda m:m in proven))
@@ -117,7 +117,7 @@ def feedback(plan,raw_receipt,post,day,rid):
         or plan.get("official_market_success_claimed") is not False
         or sorted(plan.get("race_order",[]))!=RACES):raise ValueError("plan_identity")
     start=utc(plan["selected_at_utc"])
-    if start.strftime("%Y%m%d")!=day:raise ValueError("plan_time")
+    if observed_meeting_day(start)!=day:raise ValueError("plan_time")
     byname={r["filename"]:r for r in post.get("source_rows",[])}
     failed=[];recovered=[];unknown=[];measured={}
     if plan.get("window_seconds")!=EVALUATION_SECONDS:raise ValueError("window")
@@ -126,7 +126,7 @@ def feedback(plan,raw_receipt,post,day,rid):
         n=int(key)
         if n not in RACES or str(n)!=key:raise ValueError("target")
         cutoff=utc(until)
-        if cutoff<=start or cutoff.strftime("%Y%m%d")!=day:raise ValueError("cutoff")
+        if cutoff<=start or observed_meeting_day(cutoff)!=day:raise ValueError("cutoff")
         if cutoff<window_end:
             unknown.append(n);continue
         prefix=f"r{n:02d}_official_sp_"
