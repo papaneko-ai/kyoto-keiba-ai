@@ -191,6 +191,15 @@ class RecoveryTransport:
         remaining=limit-self.monotonic()
         if not profile:remaining=min(remaining,(cutoff-_utc(self.clock())).total_seconds())
         if remaining<=0:raise ValueError("aux_recovery_boundary")
+        from diagnostics.kyoto_shared_transport_opener import LeasedSourceOpener
+        if isinstance(self.client,LeasedSourceOpener):
+            def still_allowed():
+                # Count is incremented for this attempt below, so do not
+                # reapply the pre-increment request-count gate after waiting.
+                return (not self.refused and not self.state["refused"] and self.within()
+                    and (profile or _utc(self.clock())<cutoff))
+            self.client.allowed=still_allowed
+            self.client.deadline=lambda:limit if profile else min(limit,self.monotonic()+(cutoff-_utc(self.clock())).total_seconds())
         self.state["requests"]+=1
         try:return self.client.open(request,timeout=min(timeout,remaining))
         except HTTPError as exc:
