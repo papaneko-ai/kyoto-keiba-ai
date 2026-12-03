@@ -20,3 +20,29 @@ jobs:
           python-version: '3.11.18'
       - run: python -m pip install --no-deps beautifulsoup4==4.15.0 soupsieve==4.1.3 typing-extensions==4.16.0 cryptography==46.0.7 cffi==2.1.1 pycparser==3.12
       - run: python -m unittest -v tests.test_p1_market_navigation_continuity tests.test_kyoto_g06_item_level_recovery tests.test_kyoto_impl30_day_coverage
+  actual:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    permissions:
+      contents: read
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ARCHIVE_KEY: ${{ secrets.KYOTO_JRA_ARCHIVE_AES256_HEX }}
+      KYOTO_TARGET_DAY: '20261129'
+      KYOTO_WEEKEND_HTTP_APPROVED: 'NO'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11.18'
+      - run: python -m pip install --no-deps beautifulsoup4==4.15.0 soupsieve==4.1.3 typing-extensions==4.16.0 cryptography==46.0.7 cffi==2.1.1 pycparser==3.12
+      - run: python -m diagnostics.p1_market_original_regression
+      - uses: actions/upload-artifact@v4
+        with:
+          name: p1-market-original-regression
+          path: p1-market-original-regression/
+          if-no-files-found: error
+          retention-days: 90
