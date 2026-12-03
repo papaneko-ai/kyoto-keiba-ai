@@ -239,14 +239,29 @@ def capture(day: str, channel: str, output: str, *, live: bool,
                                 route_options["missing_record_capture"]=missing_sp
                         else:
                             route_options["openers"]={"PC":pc_client}
-                        markets=run_twelve(g06_root,records=source_inputs,
-                            capture_deadline_monotonic=g06_sealing_reserve_deadline,
-                            monotonic_clock=time.monotonic,
-                            authorized_live_http=live,
-                            request_pacer=pc_pacer,**route_options,
-                            **({"market_seed_cache":market_seed_cache} if market_seed_cache is not None else {}),
-                            **({"record_supplier":advance,"expected_day":day} if incremental else {}),
-                            **claim_options)
+                        from diagnostics.kyoto_durable_raw_journal import RawOriginalJournal,journal_scope
+                        journal=None
+                        if live and os.getenv("KYOTO_DURABLE_ORIGINAL_ACTIVATE")=="YES" and claim_context["enabled"]:
+                            try:
+                                from diagnostics.kyoto_durable_original_checkpoint import DurableOriginalCheckpoint
+                                identity="raw/"+day+"/"+os.environ["GITHUB_RUN_ID"]+"/"+os.environ["GITHUB_RUN_ATTEMPT"]+"/pc"
+                                journal=RawOriginalJournal(DurableOriginalCheckpoint(
+                                    claim_context["claim_client"],os.environ["ARCHIVE_KEY"]),g06_root,identity,
+                                    deadline=g06_sealing_reserve_deadline)
+                            except Exception as exc:
+                                out["g06_raw_journal_setup_error_class"]=type(exc).__name__
+                        try:
+                            with journal_scope(journal):
+                                markets=run_twelve(g06_root,records=source_inputs,
+                                    capture_deadline_monotonic=g06_sealing_reserve_deadline,
+                                    monotonic_clock=time.monotonic,
+                                    authorized_live_http=live,
+                                    request_pacer=pc_pacer,**route_options,
+                                    **({"market_seed_cache":market_seed_cache} if market_seed_cache is not None else {}),
+                                    **({"record_supplier":advance,"expected_day":day} if incremental else {}),
+                                    **claim_options)
+                        finally:
+                            if journal is not None:out["g06_raw_journal"]=journal.report()
                         out["g06_individual_race_inputs_usable"]=sum(x is not None for x in source_inputs.values())
                         out["g06_incremental_card_market_interleaving"]=incremental
                         # Configuration is not evidence of a completed remote lease.
