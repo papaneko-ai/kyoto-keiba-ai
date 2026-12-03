@@ -51,7 +51,7 @@ def build(day,coverage,candidates,*,repo,key,get,fetch_zip,sale_report_loader=No
         except Exception as exc:errors.append({"scope":"strict_coverage_join","error_class":type(exc).__name__})
     united={"schema":"kyoto_meeting_postrace_union.v1","day":day,"roster_races":len(starts),
         "result_seed_races":len(selected),"item_observation_counts":counts,"item_chains":revisions.get("item_chains",{}),
-        "postrace_revisions":revisions,"final_markets":markets,"final_market_counts":final_counts,
+        "postrace_revisions":revisions,"cross_run_source_support":revisions.get("cross_run_source_support",{}),"final_markets":markets,"final_market_counts":final_counts,
         "history_errors":parent_errors+final_errors+errors,"history_index_complete":not(parent_errors or final_errors or errors) and revisions.get("prior_artifact_index_complete") is True,
         "source_network_requests":0,"settlement_authorized":False,"full_data_acquisition_certified":False}
     # Reuse the existing independently verified observation ledger, including
