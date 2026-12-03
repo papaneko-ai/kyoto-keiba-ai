@@ -25,12 +25,12 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: 'aead605246ef5df22754cb9d2a198a97e8fae0e9'
+          ref: '5be3941a6d418aa31bee134e1303c4f7e34ba9aa'
           path: handoff-collector
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: 'e3a71dbee061fab57ec489aeaddddf7ea81bd410'
+          ref: '02c80585434db08fb55c5d00678cebe6c019411b'
           path: old-collector
           persist-credentials: false
       - uses: actions/setup-python@v5

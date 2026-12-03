@@ -1,19 +1,33 @@
-"""Reuse verified E96 receipt; verify only handoff pin changed. No source HTTP."""
+"""Reuse E96 and verify exact P1 collection/handoff pin-only deployment. No source HTTP."""
 import subprocess,hashlib,base64,json,os,sys
 from pathlib import Path
 from diagnostics.impl78_fixed_evidence_integration import archive,member
 from diagnostics.impl89_fixed_progress import good_run
-BASE="75353f8baf4253190bbb7cdf6f71bb0a910d9daf"
-OLD="e3a71dbee061fab57ec489aeaddddf7ea81bd410"
-NEW="aead605246ef5df22754cb9d2a198a97e8fae0e9"
+BASE="bba2df84838b6f7c5cebe35fc0d3068b53da6427"
+HISTORICAL_BASE="75353f8baf4253190bbb7cdf6f71bb0a910d9daf"
+PRIOR_SOURCE="e3a71dbee061fab57ec489aeaddddf7ea81bd410"
+PRIOR_HANDOFF="aead605246ef5df22754cb9d2a198a97e8fae0e9"
+OLD="02c80585434db08fb55c5d00678cebe6c019411b"
+NEW="5be3941a6d418aa31bee134e1303c4f7e34ba9aa"
 P=".github/workflows/kyoto-meeting-handoff.yml"
-def show(path):return subprocess.check_output(["git","show",BASE+":"+path])
+def show(path,ref=BASE):return subprocess.check_output(["git","show",ref+":"+path])
 def main():
     b=show(P);current=Path(P).read_bytes()
-    assert b.count(OLD.encode())==1 and current==b.replace(OLD.encode(),NEW.encode())
+    old=show(P,HISTORICAL_BASE)
+    assert old.count(PRIOR_SOURCE.encode())==1 and b==old.replace(PRIOR_SOURCE.encode(),PRIOR_HANDOFF.encode())
+    assert b.count(PRIOR_HANDOFF.encode())==1 and current==b.replace(PRIOR_HANDOFF.encode(),NEW.encode())
     paths=subprocess.check_output(["git","ls-tree","-r","--name-only",BASE,".github/workflows"],text=True).splitlines()
     for p in paths:
-        if p!=P:assert Path(p).read_bytes()==show(p),p
+        expected=show(p)
+        if p==P:expected=expected.replace(PRIOR_HANDOFF.encode(),NEW.encode())
+        elif p in (".github/workflows/kyoto-meeting-source.yml",".github/workflows/impl47-meeting-reservation-proof.yml"):
+            expected=expected.replace(PRIOR_SOURCE.encode(),OLD.encode())
+        elif p==".github/workflows/impl97-handoff-release.yml":
+            expected=expected.replace(PRIOR_SOURCE.encode(),OLD.encode()).replace(PRIOR_HANDOFF.encode(),NEW.encode())
+        assert Path(p).read_bytes()==expected,p
+    assert sorted(paths)==sorted(subprocess.check_output(["git","ls-tree","-r","--name-only","HEAD",".github/workflows"],text=True).splitlines())
+    good_run(47040929828,OLD)
+    good_run(47041079132,NEW)
     assert subprocess.check_output(["git","rev-parse","HEAD"],cwd="handoff-collector",text=True).strip()==NEW
     assert subprocess.check_output(["git","rev-parse","HEAD"],cwd="old-collector",text=True).strip()==OLD
     good_run(46570215485,"6ef2b9ddf26daf0f51d28e9e36a6f8f655e52394")
@@ -32,5 +46,5 @@ def main():
         return {"encoding":"base64","content":base64.b64encode(current).decode(),"sha":sha,"path":P}
     assert approved_handoff_signer(run,NEW,OLD,os.environ["GITHUB_REPOSITORY"],api)
     assert not approved_handoff_signer(run,"f"*40,OLD,os.environ["GITHUB_REPOSITORY"],api)
-    print("E97_HANDOFF_PIN_ONLY verified; protected workflows unchanged; old reader accepts new exact signer; E96 artifact reused; source HTTP 0")
+    print("P1_COLLECTION_HANDOFF_PIN_ONLY verified; protected workflows unchanged; collector accepts exact signer; E96 artifact reused; source HTTP 0")
 if __name__=="__main__":main()
