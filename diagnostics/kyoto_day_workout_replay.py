@@ -17,7 +17,8 @@ def digest(obj):
 def replay(day,rosters,archives,key):
     from diagnostics.kyoto_impl33_workout_runtime import read_snapshot,combine_primary,secondary_record,utc
     from diagnostics.kyoto_impl33_hybrid_workout import recover
-    if day not in ("20261128","20261129") or len(key)!=32:
+    from diagnostics.kyoto_acquisition_context import valid_meeting_day
+    if not valid_meeting_day(day) or len(key)!=32:
         raise ValueError("day_or_key")
     items={};errors=[];authenticated=0;size=0;seen_runs=set()
     for rid,folder in sorted(archives,key=lambda x:int(x[0]),reverse=True):
