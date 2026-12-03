@@ -125,3 +125,46 @@ class RuntimeScopeTests(unittest.TestCase):
             self.assertEqual((Path(root)/"raw"/"official_sp_discovery_1.html").read_bytes(),b"official bytes")
         self.assertEqual(seen,["observed-SP-navigation"])
         self.assertFalse(lease.active)
+
+class AuxiliaryLeaseDeadlineTests(unittest.TestCase):
+    def test_auxiliary_wait_respects_track_reserve(self):
+        from diagnostics.kyoto_impl30_auxiliary_refresh import bounded_auxiliary_fetch,KYOTO_TRACK_PAGE
+        lease=Lease()
+        clock=[0.0]
+        source=type("Opener",(),{})()
+        calls=[]
+        def open_source(request,timeout):
+            calls.append(request)
+            return Response(lease)
+        source.open=open_source
+        wrapper=LeasedSourceOpener(source,lease,clock=lambda:clock[0],timer_factory=Timer)
+        pacer=type("Pacer",(),{"before_request":lambda self:None})()
+        def read(client,url):
+            with client.open(url,timeout=12) as reply:return reply.read()
+        fetch,state=bounded_auxiliary_fetch(wrapper,lambda:True,
+            monotonic=lambda:clock[0],pacer=pacer,read=read)
+        lease.advance=lambda:clock.__setitem__(0,165.0)
+        with self.assertRaises(SharedTransportUnavailable):
+            fetch("https://jra.jp/JRADB/accessD.html")
+        self.assertEqual(calls,[])
+        self.assertEqual(fetch(KYOTO_TRACK_PAGE),b"official bytes")
+        self.assertEqual(calls,[KYOTO_TRACK_PAGE])
+    def test_auxiliary_recovery_rechecks_race_start_after_wait(self):
+        from datetime import datetime,timezone,timedelta
+        from urllib.request import Request
+        from diagnostics.kyoto_impl39_aux_gap_recovery import RecoveryTransport
+        lease=Lease()
+        clock=[0.0]
+        now=datetime(2026,11,21,tzinfo=timezone.utc)
+        source=type("Opener",(),{})()
+        source.open=lambda *args,**kw:self.fail("official request past cutoff")
+        wrapper=LeasedSourceOpener(source,lease,clock=lambda:clock[0],timer_factory=Timer)
+        pacer=type("Pacer",(),{"before_request":lambda self:None})()
+        transport=RecoveryTransport(wrapper,lambda:True,pacer,{"requests":0,"refused":False},
+            start=0,monotonic=lambda:clock[0])
+        transport.clock=lambda:(now+timedelta(seconds=clock[0])).isoformat()
+        transport.race_cutoff=now+timedelta(seconds=3)
+        lease.advance=lambda:clock.__setitem__(0,4.0)
+        with self.assertRaises(SharedTransportUnavailable):
+            transport.open(Request("https://jra.jp/JRADB/accessO.html"),timeout=12)
+        self.assertFalse(lease.active)
