@@ -238,7 +238,26 @@ def historical_postrace_hint(day,repo,api):
             except Exception:continue
     return None
 
-def route(request, *, repo, calendar, list_runs, dispatch, from_source_completion=False, prior_meeting=None):
+def precore_window(day, now):
+    # Only the supplemental 08:30 opportunity is subject to this admission.
+    # 35 minutes before 09:15 = PC 20 + SP 12 + 3 minutes dispatch reserve.
+    start=datetime.strptime(day,"%Y%m%d").replace(tzinfo=JST,hour=8,minute=30)
+    return start<=now.astimezone(JST)<=start+timedelta(minutes=10)
+
+def source_day_active(rows, day, repo, workflow):
+    prefix="kyoto-meeting:"+day+":" if workflow==SOURCE else "kyoto-final-odds:"+day
+    active={"queued","in_progress","waiting","pending","requested"}
+    found=[]
+    for row in rows:
+        title=row.get("display_title") or row.get("name") or ""
+        if (row.get("head_repository",{}).get("full_name")==repo and row.get("head_branch")=="main"
+            and row.get("event")=="workflow_dispatch" and str(row.get("path","")).split("@")[0]==".github/workflows/"+workflow
+            and row.get("status") in active and type(row.get("id")) is int
+            and (title.startswith(prefix) if workflow==SOURCE else title==prefix or title.startswith(prefix+":"))):
+            found.append(row["id"])
+    return found
+
+def route(request, *, repo, calendar, list_runs, dispatch, from_source_completion=False, prior_meeting=None, clock=lambda:datetime.now(timezone.utc)):
     workflow,inputs,title=request_target(request)
     receipt={"schema":"kyoto_meeting_reservation.v1","request":request,
              "workflow":workflow,"expected_run_title":title,"acquisition_proved":False,
@@ -262,12 +281,31 @@ def route(request, *, repo, calendar, list_runs, dispatch, from_source_completio
                 return receipt
     else:
         receipt["calendar"]={"state":"NOT_REQUIRED_FOR_ARCHIVE_REPLAY"}
+    optional=request["phase"]=="daytime" and request["slot_id"]=="precore-utc-2330"
+    if optional:
+        checked=clock()
+        receipt["optional_admission_utc"]=checked.astimezone(timezone.utc).isoformat()
+        if not precore_window(request["race_day"],checked):
+            receipt["state"]="OPTIONAL_PRECORE_DEFERRED_FOR_CORE_WINDOW"
+            return receipt
     try:
-        matching=active_match(list_runs(workflow),title,repo,workflow)
+        rows=list_runs(workflow)
+        matching=active_match(rows,title,repo,workflow)
         if matching:
             receipt.update(state="EXACT_SLOT_ALREADY_ACTIVE",active_run_ids=matching)
             return receipt
+        if optional:
+            busy=source_day_active(rows,request["race_day"],repo,SOURCE)+source_day_active(list_runs(FINAL),request["race_day"],repo,FINAL)
+            if busy:
+                receipt.update(state="OPTIONAL_PRECORE_DEFERRED_FOR_ACTIVE_SOURCE",active_run_ids=sorted(set(busy)))
+                return receipt
+            if not precore_window(request["race_day"],clock()):
+                receipt["state"]="OPTIONAL_PRECORE_DEFERRED_FOR_CORE_WINDOW"
+                return receipt
     except Exception as exc:
+        if optional:
+            receipt.update(state="OPTIONAL_PRECORE_DEFERRED_FOR_QUEUE_UNKNOWN",error_class=type(exc).__name__)
+            return receipt
         # Metadata lookup failure never vetoes an otherwise due dispatch.
         receipt["issues"].append({"stage":"ACTIVE_SLOT_LOOKUP","error_class":type(exc).__name__})
     receipt["dispatch_attempted"]=True
@@ -278,7 +316,7 @@ def route(request, *, repo, calendar, list_runs, dispatch, from_source_completio
         receipt.update(state="DISPATCH_FAILED",error_class=type(exc).__name__)
     return receipt
 
-def route_opportunities(request, *, repo, calendar, list_runs, dispatch, from_source_completion=False, prior_meeting=None, checkpoint=None):
+def route_opportunities(request, *, repo, calendar, list_runs, dispatch, from_source_completion=False, prior_meeting=None, checkpoint=None, clock=lambda:datetime.now(timezone.utc)):
     # The eight existing daytime/auxiliary opportunities also make the two
     # course-level source families available. No previous run or primary
     # dispatch failure vetoes the condition dispatch, or vice versa.
@@ -300,7 +338,7 @@ def route_opportunities(request, *, repo, calendar, list_runs, dispatch, from_so
         return observed[day]
     def one(req, *, replace_unattempted=None):
         receipt=route(req,repo=repo,calendar=once,list_runs=list_runs,dispatch=dispatch,
-                     from_source_completion=from_source_completion,prior_meeting=prior_meeting)
+                     from_source_completion=from_source_completion,prior_meeting=prior_meeting,clock=clock)
         if replace_unattempted is None:
             receipts.append(receipt)
         else:
