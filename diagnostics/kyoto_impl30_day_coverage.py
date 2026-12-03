@@ -469,6 +469,9 @@ def include_postrace(coverage,revisions,*,roster,starts):
         raise ValueError("postrace_day_or_schema")
     report["postrace_history_index_complete"]=revisions.get("prior_artifact_index_complete") is True
     report["totals"].update(official_result=0,official_payout=0,dual_page_published_source=0,official_published_payout=0)
+    crossrun=revisions.get("cross_run_source_support",{})
+    if crossrun.get("schema")=="kyoto_postrace_crossrun_support.v1" and crossrun.get("day")==day:
+        report["totals"]["cross_run_payout_content_support"]=0
     for race in range(1,13):
         row=report["races"][str(race)]
         post=revisions["races"].get(str(race),{})
@@ -478,6 +481,14 @@ def include_postrace(coverage,revisions,*,roster,starts):
         if row["named_roster_digest"]!=digest(roster[race]) or _utc(row["start_utc"])!=_utc(starts[race]):
             row["postrace"]["state"]="ROSTER_OR_START_CONFLICT"
             continue
+        support=crossrun.get("races",{}).get(str(race),{})
+        if (crossrun.get("schema")=="kyoto_postrace_crossrun_support.v1" and crossrun.get("day")==day
+            and support.get("state")=="CROSS_RUN_SUPPORT_AVAILABLE"
+            and support.get("named_roster_digest")==row["named_roster_digest"]
+            and support.get("start_utc")==starts[race]
+            and support.get("strict_finality_credit") is False and support.get("settlement_authorized") is False):
+            row["cross_run_postrace_support"]=copy.deepcopy(support)
+            report["totals"]["cross_run_payout_content_support"]+=1
         # Source publication and explicit finality are separate; no settlement
         # permission is implied by either acquisition counter.
         chain=revisions.get("published_payout_chains",{}).get(str(race),{})

@@ -15,8 +15,9 @@ from diagnostics.p6_virtual_settlement_fixture_lab import _utc
 WORKFLOW='kyoto-20261128-29-postrace-evidence.yml'
 NAME='Kyoto Nov28-29 postrace result and payout evidence'
 
-def reopen_navigation(root,day,*,only_results=False):
+def reopen_navigation(root,day,*,only_results=False,only_payouts=False):
     """Reconstruct exact saved navigation. Absence is distinct from tampering."""
+    if only_results and only_payouts:raise ValueError("conflicting_navigation_scope")
     root=Path(root)
     def read(name):
         p=root/name
@@ -32,6 +33,7 @@ def reopen_navigation(root,day,*,only_results=False):
     if set(by)-expected:raise FinalEvidenceRejected('unexpected_navigation_receipt')
     for name in expected:
         if only_results and name.startswith('payout_'):continue
+        if only_payouts and not name.startswith('payout_'):continue
         p=root/name
         if (p.exists() or p.is_symlink())!=(name in by):raise FinalEvidenceRejected('receipt_original_inventory_mismatch')
     def bound(name,action,parent_stamp=None):
@@ -45,6 +47,7 @@ def reopen_navigation(root,day,*,only_results=False):
     pages={};proofs=[];missing=[];results_key=None
     for market,(path,label) in MENU.items():
         if only_results and market=='payout':continue
+        if only_payouts and market!='payout':continue
         menu_name=market+'_menu.html';meeting_name=market+'_meeting.html'
         if menu_name not in by:
             if meeting_name in by:raise FinalEvidenceRejected('orphan_meeting')
@@ -72,6 +75,7 @@ def reopen_navigation(root,day,*,only_results=False):
             continue
         meeting,meta=bound(meeting_name,action,mm['captured_at_utc']);pages[meeting_name]=(meeting,meta)
         if market=='results':results_key=proof['meeting']
+    if only_payouts:return pages,proofs,missing
     for race in range(1,13):
         name=f'r{race:02d}_result.html'
         if 'results_meeting.html' not in pages:
@@ -98,15 +102,25 @@ def saved_navigation_recovery(root,day):
     _,proofs,missing=reopen_navigation(root,day)
     return {'schema':'kyoto_postrace_navigation_recovery.v1','day':day,'recovery_candidates':proofs,'missing_originals':missing,'new_source_http_requests':0,'automatic_code_promotion':False}
 
-def saved_observations(root,day,roster,starts,*,item_observations=None,navigation_errors=None):
+def saved_observations(root,day,roster,starts,*,item_observations=None,navigation_errors=None,page_sink=None):
     try:pages,_,missing=reopen_navigation(root,day)
     except (ValueError,KeyError,TypeError,OSError) as exc:
         if item_observations is None:raise
+        # Preserve the independently valid payout lane even if the result
+        # entrance or result inventory is corrupt. Neither lane authorizes
+        # a strict same-run reconciliation after a full navigation failure.
+        if page_sink is not None:
+            try:
+                payout_pages,_,_=reopen_navigation(root,day,only_payouts=True)
+                page_sink(payout_pages)
+            except (ValueError,KeyError,TypeError,OSError) as payout_exc:
+                if navigation_errors is not None:navigation_errors['payout_navigation']=type(payout_exc).__name__
         # Reopen the independent result lane only. Shared seed or result
         # integrity failure still rejects it; never grant full payout credit.
         pages,_,missing=reopen_navigation(root,day,only_results=True)
         missing.append('payout_meeting.html')
         if navigation_errors is not None:navigation_errors['full_navigation']=type(exc).__name__+':'+str(exc)[:100]
+    if page_sink is not None:page_sink(pages)
     outcomes={}
     for race in range(1,13):
         name=f'r{race:02d}_result.html'
@@ -193,12 +207,14 @@ def published_history(entries,*,day,race):
 
 def replay_history(current,*,day,repo,key,current_run,roster,starts,cached_prior=None,archive_entries=None,index_complete=True):
     """Reconstruct version sequence from authenticated bytes per race, never overwrite previous source."""
+    from diagnostics.kyoto_postrace_crossrun import LatestOriginals
+    crossrun=LatestOriginals()
     reports=[];complete=index_complete;observations={i:[] for i in range(1,13)};published={i:[] for i in range(1,13)};item_rows={i:[] for i in range(1,13)}
     def add(rid,raw):
         nonlocal complete
         try:
             items={};navigation_errors={}
-            verified=saved_observations(raw,day,roster,starts,item_observations=items,navigation_errors=navigation_errors)
+            verified=saved_observations(raw,day,roster,starts,item_observations=items,navigation_errors=navigation_errors,page_sink=lambda pages:crossrun.add(rid,pages))
             if navigation_errors:complete=False
             for race,v in items.items():item_rows[race].append({'run_id':rid,'items':v})
             for race,obs in verified.items():
@@ -226,4 +242,6 @@ def replay_history(current,*,day,repo,key,current_run,roster,starts,cached_prior
                     conflict=True;changes.append({'run_id':rid,'state':'REVISION_CONFLICT','reason':type(exc).__name__})
             races[str(race)]={'revisions':changes,'state':'CONFLICT' if conflict else 'SOURCE_REVISION_CHAIN' if changes else 'NO_EXPLICIT_FINAL_OBSERVATION'}
     from diagnostics.kyoto_impl43_postrace_items import chains
-    return {'item_chains':chains(item_rows,day),'schema':'kyoto_impl30_postrace_replay.v1','day':day,'prior_artifact_index_complete':complete,'run_evidence':reports,'races':races,'published_source_observations':{str(k):v for k,v in published.items()},'published_payout_chains':{str(k):published_history(v,day=day,race=k) for k,v in published.items()},'settlement_authorized':False}
+    item_chains=chains(item_rows,day)
+    support=crossrun.match(day,roster,starts,item_chains)
+    return {'cross_run_source_support':support,'item_chains':item_chains,'schema':'kyoto_impl30_postrace_replay.v1','day':day,'prior_artifact_index_complete':complete,'run_evidence':reports,'races':races,'published_source_observations':{str(k):v for k,v in published.items()},'published_payout_chains':{str(k):published_history(v,day=day,race=k) for k,v in published.items()},'settlement_authorized':False}
