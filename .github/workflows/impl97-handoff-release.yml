@@ -30,7 +30,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: '993dfc184fd0fe9a625cad4b214b97357acd8407'
+          ref: 'a2f765ce83c238558111bba94eea72e0fe232c46'
           path: old-collector
           persist-credentials: false
       - uses: actions/setup-python@v5
@@ -38,3 +38,18 @@ jobs:
           python-version: '3.11.18'
       - run: python -m pip install --no-deps beautifulsoup4==4.15.0 soupsieve==2.8.3 typing-extensions==4.16.0 cryptography==46.0.7 cffi==2.0.0 pycparser==3.0 PyYAML==6.0.2 pymupdf==1.26.5
       - run: python -m diagnostics.impl97_handoff_release
+      - name: Read-only readiness of the already approved production coordinator
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        timeout-minutes: 2
+        working-directory: old-collector
+        env:
+          KYOTO_SHARED_CLAIM_ACTIVATE: ${{ vars.KYOTO_SHARED_CLAIM_ACTIVATE || 'NO' }}
+          KYOTO_SHARED_TRANSPORT_ACTIVATE: ${{ vars.KYOTO_SHARED_TRANSPORT_ACTIVATE || 'NO' }}
+          KYOTO_SHARED_CLAIM_TARGET: 'PRODUCTION'
+          KYOTO_SHARED_CLAIM_PRODUCTION_APPROVED: ${{ vars.KYOTO_SHARED_CLAIM_PRODUCTION_APPROVED || 'NO' }}
+          KYOTO_SHARED_CLAIM_APPROVED_PRODUCTION_HOST: ${{ vars.KYOTO_SHARED_CLAIM_APPROVED_PRODUCTION_HOST }}
+          KYOTO_SHARED_CLAIM_TURSO_URL: ${{ vars.KYOTO_SHARED_CLAIM_TURSO_URL }}
+          KYOTO_SHARED_CLAIM_TURSO_TOKEN: ${{ secrets.KYOTO_SHARED_CLAIM_TURSO_TOKEN }}
+          KYOTO_DURABLE_MARKET_ACTIVATE: ${{ vars.KYOTO_DURABLE_MARKET_ACTIVATE || 'NO' }}
+          KYOTO_DURABLE_ORIGINAL_ACTIVATE: ${{ vars.KYOTO_DURABLE_ORIGINAL_ACTIVATE || 'NO' }}
+        run: python -m diagnostics.kyoto_p1_coordinator_readiness
