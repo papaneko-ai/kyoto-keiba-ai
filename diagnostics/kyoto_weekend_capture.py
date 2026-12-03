@@ -72,6 +72,11 @@ def capture(day: str, channel: str, output: str, *, live: bool,
     if live and not re.fullmatch(r"[0-9a-fA-F]{64}",os.getenv("ARCHIVE_KEY","")):
         raise ValueError("archive_key_missing_zero_http")
     root.mkdir()
+    from diagnostics.kyoto_weekend_remote_claim_runtime import active_transport_for_meeting
+    from diagnostics.kyoto_shared_transport_opener import LeasedSourceOpener
+    transport_lease=active_transport_for_meeting(day) if live else None
+    def source_opener(client,deadline=None):
+        return LeasedSourceOpener(client,transport_lease,deadline=deadline) if transport_lease is not None else client
     # Only the preverified policy table can alter budgets. An unavailable
     # Saturday artifact never stops Sunday acquisition.
     from diagnostics.kyoto_impl30_nextday_adaptation import recover,budgets,POLICY
@@ -120,6 +125,7 @@ def capture(day: str, channel: str, output: str, *, live: bool,
         pc_capture_start_monotonic=time.monotonic()
         g06_sealing_reserve_deadline=pc_capture_start_monotonic+market_seconds
         g04_market_reserve_deadline=pc_capture_start_monotonic+1020.0
+        pc_client=source_opener(pc_client,lambda:g04_market_reserve_deadline)
         try:
             result = observe(
                 root / "pc_originals", now_utc=datetime.now(timezone.utc).isoformat(),
@@ -192,6 +198,7 @@ def capture(day: str, channel: str, output: str, *, live: bool,
                 out["g06_individual_race_input_rejections"]=rejected_inputs
                 if incremental or any(x is not None for x in source_inputs.values()):
                     g06_root=root/"g06_unsealed"
+                    if transport_lease is not None:pc_client.deadline=lambda:g06_sealing_reserve_deadline
                     try:
                         from diagnostics.kyoto_weekend_remote_claim_runtime import active_claims_for_weekend
                         claim_context=active_claims_for_weekend(day) if live else {"enabled":False}
@@ -205,7 +212,8 @@ def capture(day: str, channel: str, output: str, *, live: bool,
                         if live:
                             from diagnostics.kyoto_g06_sp_bridge import ObservedSPFallback
                             from diagnostics.kyoto_sp_all12_observed_capture import _SPTransportBoundary
-                            sp_transport=_SPTransportBoundary(opener if opener is not None else build_opener(NoRedirect(),HTTPCookieProcessor(CookieJar())),g06_sealing_reserve_deadline,time.monotonic)
+                            sp_client=source_opener(opener if opener is not None else build_opener(NoRedirect(),HTTPCookieProcessor(CookieJar())),lambda:g06_sealing_reserve_deadline)
+                            sp_transport=_SPTransportBoundary(sp_client,g06_sealing_reserve_deadline,time.monotonic)
                             bridge=ObservedSPFallback(root/"sp_discovery",day,sp_transport,pc_pacer,
                                 deadline=g06_sealing_reserve_deadline,clock=time.monotonic)
                             route_options={"sp_resolver":bridge}
@@ -254,6 +262,7 @@ def capture(day: str, channel: str, output: str, *, live: bool,
                         out["g06_source_state"]="MARKET_BATCH_EXCEPTION_PARTIAL_ORIGINALS_SAVED"
                         out["g06_error_class"]=type(exc).__name__
                     finally:
+                        if transport_lease is not None:pc_client.deadline=lambda:g04_market_reserve_deadline
                         if g06_root.is_dir():
                             from diagnostics.kyoto_g06_nested_bundle import (
                                 BundleError,bundle_interrupted_g06)
@@ -423,6 +432,8 @@ def capture(day: str, channel: str, output: str, *, live: bool,
     from diagnostics.jra_one_shot_market_capture import RequestPacer
     shared_sp_pacer=RequestPacer(min_gap_seconds=2.0)
     shared_sp_client=opener or build_opener(NoRedirect(), HTTPCookieProcessor(CookieJar()))
+    sp_absolute_deadline=time.monotonic()+600.0
+    shared_sp_client=source_opener(shared_sp_client,lambda:sp_absolute_deadline)
     discovery_requests=0
     if live:
         # Runtime URL is only an unverified hint. Live requests must originate
@@ -468,6 +479,7 @@ def capture(day: str, channel: str, output: str, *, live: bool,
             # Conserve time for AES sealing and evidence upload before the
             # 12-minute SP job hard limit. Never start another race past 4 min.
             deadline=time.monotonic()+sp_seconds
+            if transport_lease is not None:shared_sp_client.deadline=lambda:min(deadline,sp_absolute_deadline)
             plan=None
             plan_error=None
             if live:
