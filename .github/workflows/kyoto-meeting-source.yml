@@ -98,14 +98,14 @@ jobs:
           if (( remaining < 1 )); then remaining=1; fi
           timeout --signal=TERM --kill-after=5s "${remaining}s" python -m diagnostics.kyoto_weekend_capture --day "$KYOTO_TARGET_DAY" --channel PC --source pc_raw --destination pc_sealed
       - name: Inspect saved originals without suppressing preservation
-        if: ${{ always() && steps.capture.outputs.started != 'false' }}
+        if: always()
         continue-on-error: true
         run: python -m diagnostics.kyoto_weekend_postflight --day "$KYOTO_TARGET_DAY" --channel PC --root pc_raw
       - name: Seal available originals even after a local failure
-        if: ${{ always() && steps.capture.outputs.started != 'false' }}
+        if: always()
         run: python -m diagnostics.kyoto_weekend_capture --day "$KYOTO_TARGET_DAY" --channel PC --source pc_raw --destination pc_sealed --seal-only
       - name: Preserve encrypted pc archive
-        if: ${{ always() && steps.capture.outputs.started != 'false' }}
+        if: always()
         id: upload_primary
         continue-on-error: true
         uses: actions/upload-artifact@v4
@@ -115,7 +115,7 @@ jobs:
           retention-days: 90
           if-no-files-found: error
       - name: Retry the same archive upload after failure
-        if: ${{ always() && steps.capture.outputs.started != 'false' && steps.upload_primary.outcome == 'failure' }}
+        if: ${{ always() && steps.upload_primary.outcome == 'failure' }}
         uses: actions/upload-artifact@v4
         with:
           name: kyoto-pc-${{ github.run_id }}-${{ env.KYOTO_TARGET_DAY }}
@@ -198,14 +198,14 @@ jobs:
           if (( remaining < 1 )); then remaining=1; fi
           timeout --signal=TERM --kill-after=5s "${remaining}s" python -m diagnostics.kyoto_weekend_capture --day "$KYOTO_TARGET_DAY" --channel SP --source sp_raw --destination sp_sealed
       - name: Inspect saved originals without suppressing preservation
-        if: ${{ always() && steps.capture.outputs.started != 'false' }}
+        if: always()
         continue-on-error: true
         run: python -m diagnostics.kyoto_weekend_postflight --day "$KYOTO_TARGET_DAY" --channel SP --root sp_raw
       - name: Seal available originals even after a local failure
-        if: ${{ always() && steps.capture.outputs.started != 'false' }}
+        if: always()
         run: python -m diagnostics.kyoto_weekend_capture --day "$KYOTO_TARGET_DAY" --channel SP --source sp_raw --destination sp_sealed --seal-only
       - name: Preserve encrypted sp archive
-        if: ${{ always() && steps.capture.outputs.started != 'false' }}
+        if: always()
         id: upload_primary
         continue-on-error: true
         uses: actions/upload-artifact@v4
@@ -215,7 +215,7 @@ jobs:
           retention-days: 90
           if-no-files-found: error
       - name: Retry the same archive upload after failure
-        if: ${{ always() && steps.capture.outputs.started != 'false' && steps.upload_primary.outcome == 'failure' }}
+        if: ${{ always() && steps.upload_primary.outcome == 'failure' }}
         uses: actions/upload-artifact@v4
         with:
           name: kyoto-sp-${{ github.run_id }}-${{ env.KYOTO_TARGET_DAY }}
