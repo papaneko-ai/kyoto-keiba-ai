@@ -143,7 +143,7 @@ def run_twelve(root, *, records, authorized_live_http=False, runner=None,
         entry={"race":race,"state":"NOT_ATTEMPTED","both_markets_verified":False}
         # The lazy supplier can issue official racecard HTTP. Check the
         # sealing reserve before invoking it, not just before market capture.
-        if capture_deadline_monotonic is not None and budget_clock()>=capture_deadline_monotonic:
+        if record_supplier is not None and capture_deadline_monotonic is not None and budget_clock()>=capture_deadline_monotonic:
             entry["state"]="G06_TIME_BUDGET_RESERVED_FOR_SEALING"
             entry["reason"]="global_capture_budget_exhausted_no_new_http"
             results.append(entry)
