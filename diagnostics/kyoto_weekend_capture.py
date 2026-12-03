@@ -209,6 +209,14 @@ def capture(day: str, channel: str, output: str, *, live: bool,
                         # Reuse its originals within this batch; a healthy PC
                         # path adds no discovery requests.
                         route_options={}
+                        if live and os.getenv("KYOTO_DURABLE_MARKET_ACTIVATE")=="YES":
+                            if claim_context["enabled"] and isinstance(claim_context["claim_slot"],str):
+                                from diagnostics.kyoto_durable_original_checkpoint import DurableOriginalCheckpoint
+                                from diagnostics.kyoto_durable_market_reuse import DurableMarketReuse
+                                route_options["durable_reuse"]=DurableMarketReuse(DurableOriginalCheckpoint(
+                                    claim_context["claim_client"],os.environ["ARCHIVE_KEY"]))
+                            else:
+                                out["g06_durable_market_state"]="NOT_CONFIGURED_EXISTING_CAPTURE_RETAINED"
                         if live:
                             from diagnostics.kyoto_g06_sp_bridge import ObservedSPFallback
                             from diagnostics.kyoto_sp_all12_observed_capture import _SPTransportBoundary
