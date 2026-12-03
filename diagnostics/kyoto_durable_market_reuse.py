@@ -30,7 +30,7 @@ def _binding(item):
         "named":item["expected_named_runners"],"primary":item["primary_channel"]})).hexdigest()
 
 def _identity(key,generation):
-    if not valid_claim_key(key) or not key.startswith("v2:") or type(generation) is not int or generation<1:
+    if not valid_claim_key(key) or not key.startswith("v3:") or type(generation) is not int or generation<1:
         raise CheckpointError("invalid_durable_market_identity")
     return "market/"+key+"/"+str(generation)
 
