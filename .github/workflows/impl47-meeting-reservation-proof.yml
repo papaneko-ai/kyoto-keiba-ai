@@ -105,7 +105,7 @@ jobs:
           source=load(r.SOURCE)
           for lane,limit in (('pc','08:40'),('sp','09:00')):
               job=source['jobs'][lane]
-              assert job['env']['COLLECTOR_SHA']=='a2f765ce83c238558111bba94eea72e0fe232c46'
+              assert job['env']['COLLECTOR_SHA']=='4d5eb3d044e26c0c615b3417ad1d01255d45c39c'
               cap=next(s for s in job['steps'] if s.get('id')=='capture')
               assert 'precore-utc-2330' in cap['run'] and limit in cap['run']
               assert 'timeout --signal=TERM --kill-after=5s' in cap['run']
