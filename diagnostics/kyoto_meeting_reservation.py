@@ -164,11 +164,18 @@ def parse_programme(raw, day, *, charset=None):
     # Exact full-meeting statements are distinct from race-level cancellations.
     # Observed JRA Feb 8/9 wording: Kyoto meeting cancelled due to snow.
     whole=re.compile(r"京都競馬は[、]?(?:(?:雪|積雪|降雪|悪天候|台風|強風|大雨|馬場状態|地震)(?:の影響)?のため[、]?)?(?:開催を)?中止(?:します|となりました|いたします|です)?[。]?")
-    race_cancel=re.compile(r"京都競馬は第([1-9]|1[0-2])レースを(?:取りやめ|中止)(?:ます|します|とします)?[。]?")
+    race_cancel=re.compile(r"京都競馬は[、]?第([1-9]|1[0-2])レース(?:(?:から|〜|~|～)第?([1-9]|1[0-2])レース|(以降))?を(?:取りやめ|中止)(?:ます|します|とします|といたします|いたします)?[。]?")
     cancelled=[line for line in section if whole.fullmatch(line)]
-    races=sorted({int(m.group(1)) for line in section if (m:=race_cancel.fullmatch(line))})
+    race_ids=set();recognized=set()
+    for line in section:
+        m=race_cancel.fullmatch(line)
+        if m:
+            start=int(m.group(1));end=12 if m.group(3) else int(m.group(2) or start)
+            if end>=start:
+                race_ids.update(range(start,end+1));recognized.add(line)
+    races=sorted(race_ids)
     race_rows={int(m.group(1)) for line in section if (m:=re.fullmatch(r"([1-9]|1[0-2])レース",line))}
-    ambiguous=[line for line in section if line.startswith("京都競馬は") and ("中止" in line or "取りやめ" in line) and not whole.fullmatch(line) and not race_cancel.fullmatch(line)]
+    ambiguous=[line for line in section if line.startswith("京都競馬は") and ("中止" in line or "取りやめ" in line) and not whole.fullmatch(line) and line not in recognized]
     if ambiguous:
         return {"state":"UNKNOWN_PROGRAMME_CONFLICT","venues":venues,"kyoto_change_scope":"UNRECOGNIZED_CHANGE"}
     if cancelled:
