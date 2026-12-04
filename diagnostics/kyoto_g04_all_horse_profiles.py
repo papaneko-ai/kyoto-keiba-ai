@@ -213,6 +213,8 @@ def capture(*,root,day,fetch,clock,allowed=False,allow_partial=False,
             item["source_sha256"]=hashlib.sha256(raw).hexdigest()
             item["source_bytes"]=len(raw)
             item["captured_at_utc"]=after.isoformat()
+            from diagnostics.kyoto_durable_raw_journal import preserve_saved_original
+            preserve_saved_original(destination,raw,{"sha256":item["source_sha256"],"bytes":len(raw),"captured_at_utc":item["captured_at_utc"]})
             item["source_original_saved"]=True
             item["source_observation_phase"]="POSTSTART_RESEARCH" if after>=cutoff else "PRESTART_OBSERVATION"
             item["state"]="ORIGINAL_SAVED_PENDING_PARSE"
