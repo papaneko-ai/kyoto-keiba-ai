@@ -181,3 +181,55 @@ class ReadinessTests(unittest.TestCase):
                 result=inspect({**e,**change},transport=object())
                 self.assertFalse(result["claim_schema_readable"])
                 self.assertFalse(result["original_schema_readable"])
+
+
+class DurableRecoveryIsolationTests(unittest.TestCase):
+    def test_bad_index_entries_do_not_veto_valid_original(self):
+        import json
+        from hashlib import sha256
+        from diagnostics.kyoto_durable_original_checkpoint import DurableOriginalCheckpoint
+        from diagnostics.kyoto_durable_raw_journal import RawOriginalJournal,INDEX
+        from diagnostics.kyoto_turso_capture_claims import TursoCaptureClaims
+        from tests.test_kyoto_turso_capture_claims import FakeRemote,URL,TOKEN
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);rawroot=root/"raw";rawroot.mkdir()
+            ck=DurableOriginalCheckpoint(TursoCaptureClaims(url=URL,token=TOKEN,transport=FakeRemote(root/"remote.sqlite")),"ab"*32)
+            ck.prepare_schema()
+            journal=RawOriginalJournal(ck,rawroot,"raw/20261205/100/1/pc",operation_seconds=None)
+            raw=b"exact original";receipt={"sha256":sha256(raw).hexdigest(),"bytes":len(raw)}
+            journal.record(rawroot/"valid.html",raw,receipt)
+            self.assertEqual(journal.report()["confirmed"],1)
+            original=ck.client._single
+            def mixed(sql,*args):
+                if sql==INDEX:
+                    return [[json.dumps(["valid.html",{"bad":1},"../unsafe.html","valid.html",None])]]
+                return original(sql,*args)
+            with patch.object(ck.client,"_single",side_effect=mixed):
+                result=journal.recover(root/"restored")
+            self.assertEqual(result["restored"],1)
+            self.assertEqual((root/"restored"/"valid.html").read_bytes(),raw)
+            self.assertFalse((root/"unsafe.html").exists())
+            self.assertEqual([x["state"] for x in result["index_issues"]],
+                ["INVALID_INDEX_ENTRY","INVALID_INDEX_ENTRY","DUPLICATE_INDEX_ENTRY","INVALID_INDEX_ENTRY"])
+            self.assertFalse(result["full_batch_verified"])
+            self.assertFalse(result["prediction_ready"])
+
+    def test_readiness_distinguishes_missing_and_present_schema(self):
+        from diagnostics.kyoto_p1_coordinator_readiness import inspect
+        from diagnostics.kyoto_durable_original_checkpoint import DurableOriginalCheckpoint
+        from diagnostics.kyoto_turso_capture_claims import TursoCaptureClaims
+        from tests.test_p1_generic_shared_claim import env
+        from tests.test_kyoto_turso_capture_claims import FakeRemote,URL,TOKEN
+        with tempfile.TemporaryDirectory() as tmp:
+            transport=FakeRemote(Path(tmp)/"remote.sqlite")
+            client=TursoCaptureClaims(url=URL,token=TOKEN,transport=transport)
+            client.prepare_schema()
+            e={**env(),"GITHUB_EVENT_NAME":"push","GITHUB_JOB":"verify","GITHUB_WORKFLOW_REF":"papaneko-ai/kyoto-keiba-ai/.github/workflows/impl97-handoff-release.yml@refs/heads/main"}
+            before=inspect(e,transport=transport)
+            self.assertEqual(before["claim_schema_state"],"PRESENT_READABLE")
+            self.assertEqual(before["original_schema_state"],"ABSENT_FROM_READABLE_CATALOG")
+            self.assertFalse(before["remote_write_verified"])
+            DurableOriginalCheckpoint(client,"ab"*32).prepare_schema()
+            after=inspect(e,transport=transport)
+            self.assertEqual(after["original_schema_state"],"PRESENT_READABLE")
+            self.assertFalse(after["provider_quota_verified"])
