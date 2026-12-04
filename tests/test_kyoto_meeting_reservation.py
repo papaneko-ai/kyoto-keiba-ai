@@ -208,6 +208,39 @@ class OfficialNoticeReconciliation(unittest.TestCase):
             self.assertEqual(r.observe_official_calendar(day,opener=opener)["http_status"],status)
             self.assertEqual(calls,urls[:1])
 
+
+    def test_rescheduled_meeting_identity_is_stable_across_three_days(self):
+        d=["20260208","20260209","20260210"]
+        rows=[]
+        for i,day in enumerate(d):
+            x=datetime.strptime(day,"%Y%m%d")
+            section="<h2>2回京都4日</h2>"
+            if i<2:
+                section+="<p>京都競馬は雪のため中止。</p>"+f"<p>代替競馬は2月{9+i}日（月曜）に実施。</p>"
+            else:
+                section+="<td>1レース</td>"
+            raw=(f"<h1>{x.year}年{x.month}月{x.day}日（月曜）競馬番組</h1>"+section).encode()
+            rows.append(r.parse_programme(raw,day))
+        self.assertEqual([x["meeting_id"] for x in rows],["2026:KYOTO:2:4"]*3)
+        self.assertEqual([x["replacement_days"] for x in rows[:2]],[[d[1]],[d[2]]])
+        self.assertEqual([x["state"] for x in rows],["KYOTO_CANCELLED","KYOTO_CANCELLED","KYOTO_PLANNED"])
+
+    def test_notice_replacement_scope_and_identity_conflict(self):
+        raw=self.notice()+("<p>第2回京都競馬第4日（代替競馬）　第1レースから第12レース</p>"
+             "<p>本日の京都競馬の代替競馬は、2月10日（火曜）に出馬投票をやり直さずに開催します。</p>").encode()
+        notice=r.parse_cancellation_notice(raw,"20260209")
+        self.assertEqual(notice["meeting_id"],"2026:KYOTO:2:4")
+        self.assertEqual(notice["replacement_days"],["20260210"])
+        self.assertTrue(notice["replacement_is_plan_only"])
+        notice["sha256"]="a"*64
+        plan={"race_day":"20260209","state":"KYOTO_PLANNED","meeting_id":"2026:KYOTO:2:4"}
+        result=r.resolve_official_calendar(plan,notice)
+        self.assertEqual(result["state"],"KYOTO_CANCELLED")
+        self.assertEqual(result["replacement_days"],["20260210"])
+        self.assertTrue(result["replacement_is_plan_only"])
+        plan["meeting_id"]="2026:KYOTO:3:4"
+        self.assertEqual(r.resolve_official_calendar(plan,notice)["state"],"UNKNOWN_PROGRAMME_CONFLICT")
+
 class ReservationTests(unittest.TestCase):
     def test_official_shape_date_and_venue_not_navigation(self):
         self.assertEqual(r.parse_programme(programme(),"20270104")["state"],"KYOTO_PLANNED")
