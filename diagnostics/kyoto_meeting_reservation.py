@@ -211,7 +211,7 @@ def cancellation_notice_urls(raw, day):
         def handle_endtag(self,tag):
             if tag!="a" or self.href is None:return
             text=" ".join(unicodedata.normalize("NFKC","".join(self.parts)).split())
-            text=re.sub(r"^(?:馬券関連|レース関連)\s*","",text).replace("【","[").replace("】","]")
+            text=re.sub(r"^(?:馬券関連|レース関連)\s*","",text).replace("【","[").replace("】","]").replace("〖","[").replace("〗","]")
             url=urljoin(f"https://www.jra.go.jp{prefix}",self.href)
             parts=urlsplit(url)
             if (parts.scheme=="https" and parts.netloc=="www.jra.go.jp" and not parts.query and not parts.fragment
@@ -225,7 +225,7 @@ def cancellation_notice_urls(raw, day):
 
 def parse_cancellation_notice(raw, day):
     d=datetime.strptime(meeting_day(day),"%Y%m%d")
-    parser=ProgrammeText();parser.feed(raw.decode("utf-8-sig"));lines=[x.replace("【","[").replace("】","]") for x in parser.lines()]
+    parser=ProgrammeText();parser.feed(raw.decode("utf-8-sig"));lines=[x.replace("【","[").replace("】","]").replace("〖","[").replace("〗","]") for x in parser.lines()]
     date=rf"{d.month}月{d.day}日\([^)]*\)"
     title=re.compile(rf"(?:\[!\])?本日\[{date}\]の(?:東京競馬および)?京都競馬は開催を中止します[。]?")
     body=re.compile(rf"本日\[{date}\]の(?:東京競馬および)?京都競馬は[、]?(?:(?:雪|積雪|降雪|悪天候|台風|強風|大雨|馬場状態|地震)(?:の影響)?のため[、]?)?開催を中止します[。]?")
@@ -288,6 +288,69 @@ def observe_calendar(day, *, opener=None, evidence_dir=None):
     except Exception as exc:
         result["error_class"]=type(exc).__name__
     return result
+
+
+def observe_change_notice(day, *, opener=None, evidence_dir=None):
+    """Bounded positive discovery; one index, at most one confirmed article.
+    No retries or alternate endpoints after rejection, redirect or throttling.
+    """
+    d=datetime.strptime(meeting_day(day),"%Y%m%d")
+    index=f"https://www.jra.go.jp/news/{d:%Y%m}/"
+    result={"state":"UNKNOWN_NOTICE","index_url":index,"notice_day":day,
+            "observed_at_utc":datetime.now(timezone.utc).isoformat(),"sources":[]}
+    opener=opener or build_opener(NoRedirect())
+    def read(url,kind):
+        receipt={"url":url,"kind":kind};result["sources"].append(receipt)
+        with opener.open(Request(url,headers={"User-Agent":"KyotoResearchCalendar/1.0","Accept":"text/html"}),timeout=8) as response:
+            if response.geturl()!=url:raise ValueError("unexpected official notice URL")
+            raw=response.read(2_000_001)
+            if len(raw)>2_000_000:raise ValueError("notice response exceeds read budget")
+        digest=hashlib.sha256(raw).hexdigest()
+        receipt.update(sha256=digest,bytes=len(raw))
+        if evidence_dir is not None:
+            tmp=None
+            try:
+                root=Path(evidence_dir);root.mkdir(parents=True,exist_ok=True)
+                dest=root/(day+"-"+kind+"-"+digest+".html")
+                if not dest.exists() or hashlib.sha256(dest.read_bytes()).hexdigest()!=digest:
+                    with tempfile.NamedTemporaryFile(dir=root,prefix=".notice-",delete=False) as f:
+                        tmp=Path(f.name);f.write(raw);f.flush();os.fsync(f.fileno())
+                    tmp.replace(dest)
+                receipt.update(original_preserved=True,original_file=dest.name)
+            except Exception as exc:
+                receipt.update(original_preserved=False,original_error_class=type(exc).__name__)
+            finally:
+                if tmp is not None:tmp.unlink(missing_ok=True)
+        return raw
+    try:
+        urls=cancellation_notice_urls(read(index,"news-index"),day)
+        if len(urls)!=1:
+            result["state"]="NO_MATCHING_NOTICE_OBSERVED" if not urls else "UNKNOWN_MULTIPLE_NOTICES"
+            result["candidate_count"]=len(urls)
+            return result
+        raw=read(urls[0],"cancellation")
+        result.update(parse_cancellation_notice(raw,day),url=urls[0],sha256=hashlib.sha256(raw).hexdigest())
+    except HTTPError as exc:
+        result.update(state="UNKNOWN_NOTICE_HTTP",http_status=exc.code)
+        if exc.headers and exc.headers.get("Retry-After"):result["retry_after"]=exc.headers["Retry-After"]
+    except Exception as exc:
+        result.update(state="UNKNOWN_NOTICE_ERROR",error_class=type(exc).__name__)
+    return result
+
+def observe_official_calendar(day, *, opener=None, evidence_dir=None):
+    programme=observe_calendar(day,opener=opener,evidence_dir=evidence_dir)
+    # Do not pursue supplementary requests after an official HTTP refusal,
+    # throttle, redirect or transport failure. A missing page is not a veto
+    # on independently published positive change evidence.
+    if (programme.get("state")=="UNKNOWN_HTTP" and programme.get("http_status")!=404
+        or programme.get("state")=="UNKNOWN_TRANSPORT"):
+        return programme
+    # The programme already has positive cancellation or explicit nonmeeting;
+    # don't add traffic for a known cancelled meeting or unrelated venues.
+    if programme.get("state") not in ("KYOTO_PLANNED","UNKNOWN_HTTP","UNKNOWN_PROGRAMME_CONFLICT"):
+        return programme
+    notice=observe_change_notice(day,opener=opener,evidence_dir=evidence_dir)
+    return resolve_official_calendar(programme,notice)
 
 def trusted_source_handoff(event, repo):
     run=event.get("workflow_run",{})
@@ -595,7 +658,7 @@ def main():
     if request is None:
         receipt={"state":"NO_POSTRACE_HANDOFF_EVENT","acquisition_proved":False,"dispatch_attempted":False}
     else:
-        receipts=route_opportunities(request,repo=repo,calendar=lambda day:observe_calendar(day,evidence_dir=out/"calendar-originals"),
+        receipts=route_opportunities(request,repo=repo,calendar=lambda day:observe_official_calendar(day,evidence_dir=out/"calendar-originals"),
             list_runs=lambda f:gh_api(f"repos/{repo}/actions/workflows/{f}/runs?branch=main&per_page=100")["workflow_runs"],
             dispatch=lambda f,i:gh_api(f"repos/{repo}/actions/workflows/{f}/dispatches",payload={"ref":"main","inputs":i}),
             from_source_completion=event_name=="workflow_run",prior_meeting=lambda day:historical_postrace_hint(day,repo,gh_api),
