@@ -449,115 +449,127 @@ def capture(day: str, channel: str, output: str, *, live: bool,
             if not (root / "receipt.json").exists():
                 _write_receipt(root, out)
             return out
-    from diagnostics.kyoto_sp_observed_source import capture_verified_sp_seed
-    from diagnostics.kyoto_p1_nov14_official_one_shot_nav import NoRedirect
-    # No SP token is generated from PC's CNAME. Runtime supply alone is not
-    # an independently verified original: the date/race is checked by parser.
-    from diagnostics.jra_one_shot_market_capture import RequestPacer
-    shared_sp_pacer=RequestPacer(min_gap_seconds=2.0)
-    shared_sp_client=opener or build_opener(NoRedirect(), HTTPCookieProcessor(CookieJar()))
-    sp_absolute_deadline=time.monotonic()+600.0
-    shared_sp_client=source_opener(shared_sp_client,lambda:sp_absolute_deadline)
-    discovery_requests=0
+    from diagnostics.kyoto_weekend_remote_claim_runtime import active_original_journal
+    from diagnostics.kyoto_durable_raw_journal import journal_scope
+    journal=None;setup_error=None
     if live:
-        # Runtime URL is only an unverified hint. Live requests must originate
-        # from saved same-day official SP navigation bytes, never a variable.
-        sp_source_url=""
-        from diagnostics.kyoto_weekend_sp_discovery import discover
-        discovery_root=root / "sp_discovery"
         try:
-            found=discover(discovery_root,day=day,opener=shared_sp_client,pacer=shared_sp_pacer)
-            discovery_requests=found["network_requests_started"]
-            sp_source_url=found["racecard_url"]
-        except Exception as exc:
-            found={"state":"SP_DISCOVERY_EXCEPTION","network_requests_started":0,
-                   "error_class":type(exc).__name__}
-        finally:
-            if discovery_root.is_dir():
-                for item in discovery_root.iterdir():
-                    if item.is_file() and not item.is_symlink():
-                        item.rename(root / item.name)
-                discovery_root.rmdir()
-        if found.get("stop_followup_http") is True:
-            out=_no_claim(day,channel,"SP_DISCOVERY_TERMINAL_HTTP_STOP",
-                          observed_http_requests_started=discovery_requests,
-                          captured_originals=any(root.glob("official_sp_discovery_*.html")))
-            _write_receipt(root,out)
+            journal=active_original_journal(day,root,"sp",deadline=time.monotonic()+600)
+        except Exception as exc:setup_error=type(exc).__name__
+    def write_sp_receipt(out):
+        if journal is not None:out["sp_raw_journal"]=journal.report()
+        if setup_error is not None:out["sp_raw_journal_setup_error_class"]=setup_error
+        _write_receipt(root,out)
+    with journal_scope(journal):
+        from diagnostics.kyoto_sp_observed_source import capture_verified_sp_seed
+        from diagnostics.kyoto_p1_nov14_official_one_shot_nav import NoRedirect
+        # No SP token is generated from PC's CNAME. Runtime supply alone is not
+        # an independently verified original: the date/race is checked by parser.
+        from diagnostics.jra_one_shot_market_capture import RequestPacer
+        shared_sp_pacer=RequestPacer(min_gap_seconds=2.0)
+        shared_sp_client=opener or build_opener(NoRedirect(), HTTPCookieProcessor(CookieJar()))
+        sp_absolute_deadline=time.monotonic()+600.0
+        shared_sp_client=source_opener(shared_sp_client,lambda:sp_absolute_deadline)
+        discovery_requests=0
+        if live:
+            # Runtime URL is only an unverified hint. Live requests must originate
+            # from saved same-day official SP navigation bytes, never a variable.
+            sp_source_url=""
+            from diagnostics.kyoto_weekend_sp_discovery import discover
+            discovery_root=root / "sp_discovery"
+            try:
+                found=discover(discovery_root,day=day,opener=shared_sp_client,pacer=shared_sp_pacer)
+                discovery_requests=found["network_requests_started"]
+                sp_source_url=found["racecard_url"]
+            except Exception as exc:
+                found={"state":"SP_DISCOVERY_EXCEPTION","network_requests_started":0,
+                       "error_class":type(exc).__name__}
+            finally:
+                if discovery_root.is_dir():
+                    for item in discovery_root.iterdir():
+                        if item.is_file() and not item.is_symlink():
+                            item.rename(root / item.name)
+                    discovery_root.rmdir()
+            if found.get("stop_followup_http") is True:
+                out=_no_claim(day,channel,"SP_DISCOVERY_TERMINAL_HTTP_STOP",
+                              observed_http_requests_started=discovery_requests,
+                              captured_originals=any(root.glob("official_sp_discovery_*.html")))
+                _write_receipt(root,out)
+                return out
+            # R12 may be absent while other independently observed SP race links
+            # are available. Keep those races eligible for isolated collection.
+            if not sp_source_url and not (root / "sp_discovery_receipt.json").is_file():
+                out=_no_claim(day,channel,found["state"],
+                              observed_http_requests_started=discovery_requests,
+                              captured_originals=any(root.glob("official_sp_discovery_*.html")))
+                _write_receipt(root,out)
+                return out
+        if not sp_source_url and not live:
+            out = _no_claim(day, channel, "SP_OFFICIAL_LINK_NOT_SUPPLIED_ZERO_HTTP",
+                            observed_http_requests_started=0)
+            write_sp_receipt(out)
             return out
-        # R12 may be absent while other independently observed SP race links
-        # are available. Keep those races eligible for isolated collection.
-        if not sp_source_url and not (root / "sp_discovery_receipt.json").is_file():
-            out=_no_claim(day,channel,found["state"],
-                          observed_http_requests_started=discovery_requests,
-                          captured_originals=any(root.glob("official_sp_discovery_*.html")))
-            _write_receipt(root,out)
-            return out
-    if not sp_source_url and not live:
-        out = _no_claim(day, channel, "SP_OFFICIAL_LINK_NOT_SUPPLIED_ZERO_HTTP",
-                        observed_http_requests_started=0)
-        _write_receipt(root, out)
-        return out
-    if live:
-        from diagnostics.kyoto_sp_all12_observed_capture import capture_all
-        try:
-            # Conserve time for AES sealing and evidence upload before the
-            # 12-minute SP job hard limit. Never start another race past 4 min.
-            deadline=time.monotonic()+sp_seconds
-            if transport_lease is not None:shared_sp_client.deadline=lambda:min(deadline,sp_absolute_deadline)
-            plan=None
-            plan_error=None
-            if live:
-                try:
-                    from diagnostics.kyoto_impl31_sp_gap_plan import get_plan
-                    plan=get_plan(day,os.getenv("GITHUB_REPOSITORY",""),os.getenv("GITHUB_RUN_ID",""),deadline=deadline)
-                    if plan is not None:
-                        order=plan["race_order"]
-                        if (not isinstance(order,(list,tuple)) or
-                            any(type(n) is not int for n in order) or
-                            sorted(order)!=list(range(1,13))):
-                            raise ValueError("invalid_optional_race_order")
-                except Exception as exc:
-                    # Optional ordering cannot veto independently proved links.
-                    plan=None
-                    plan_error=type(exc).__name__
-            opts={"race_order":plan["race_order"]} if plan is not None else {}
-            if plan is not None and isinstance(plan.get("market_order_by_race"),dict):
-                opts["market_order_by_race"]=plan["market_order_by_race"]
-            multi = capture_all(root, day=day, opener=shared_sp_client,
-                                pacer=shared_sp_pacer,
-                                deadline_monotonic=deadline,**opts)
-            out = _no_claim(day, channel, "SP_ALL12_OBSERVED_ANCHORS_ATTEMPTED",
-                            observed_http_requests_started=discovery_requests + sum(
-                                x.get("network_requests_started", 0) for x in multi["races"].values()),
-                            sp_races_attempted=sum(x["state"] != "NO_UNIQUE_SAVED_OFFICIAL_SP_ANCHOR"
-                                                   for x in multi["races"].values()),
-                            sp_races_with_racecard=sum(x.get("racecard_fetched", False)
+        if live:
+            from diagnostics.kyoto_sp_all12_observed_capture import capture_all
+            try:
+                # Conserve time for AES sealing and evidence upload before the
+                # 12-minute SP job hard limit. Never start another race past 4 min.
+                deadline=time.monotonic()+sp_seconds
+                if transport_lease is not None:shared_sp_client.deadline=lambda:min(deadline,sp_absolute_deadline)
+                plan=None
+                plan_error=None
+                if live:
+                    try:
+                        from diagnostics.kyoto_impl31_sp_gap_plan import get_plan
+                        plan=get_plan(day,os.getenv("GITHUB_REPOSITORY",""),os.getenv("GITHUB_RUN_ID",""),deadline=deadline)
+                        if plan is not None:
+                            order=plan["race_order"]
+                            if (not isinstance(order,(list,tuple)) or
+                                any(type(n) is not int for n in order) or
+                                sorted(order)!=list(range(1,13))):
+                                raise ValueError("invalid_optional_race_order")
+                    except Exception as exc:
+                        # Optional ordering cannot veto independently proved links.
+                        plan=None
+                        plan_error=type(exc).__name__
+                opts={"race_order":plan["race_order"]} if plan is not None else {}
+                if plan is not None and isinstance(plan.get("market_order_by_race"),dict):
+                    opts["market_order_by_race"]=plan["market_order_by_race"]
+                multi = capture_all(root, day=day, opener=shared_sp_client,
+                                    pacer=shared_sp_pacer,
+                                    deadline_monotonic=deadline,**opts)
+                out = _no_claim(day, channel, "SP_ALL12_OBSERVED_ANCHORS_ATTEMPTED",
+                                observed_http_requests_started=discovery_requests + sum(
+                                    x.get("network_requests_started", 0) for x in multi["races"].values()),
+                                sp_races_attempted=sum(x["state"] != "NO_UNIQUE_SAVED_OFFICIAL_SP_ANCHOR"
                                                        for x in multi["races"].values()),
-                            sp_all12_source_proof="PER_RACE_EVIDENCE_NOT_FULL_CERTIFICATION",
-                            sp_gap_plan=plan,
-                            sp_gap_plan_error_class=plan_error,
-                            sp_discovery_pages_rejected=multi.get("discovery_pages_rejected",[]),
-                            sp_discovery_state=found.get("state"),
-                            sp_discovery_attempts=[{k:a[k] for k in ("state","error_class","bytes") if k in a} for a in found.get("attempts",[])],
-                            sp_discovery_candidate_counts={str(k):v.get("candidate_count",0) for k,v in found.get("per_race_observed_navigation_candidates",{}).items()})
+                                sp_races_with_racecard=sum(x.get("racecard_fetched", False)
+                                                           for x in multi["races"].values()),
+                                sp_all12_source_proof="PER_RACE_EVIDENCE_NOT_FULL_CERTIFICATION",
+                                sp_gap_plan=plan,
+                                sp_gap_plan_error_class=plan_error,
+                                sp_discovery_pages_rejected=multi.get("discovery_pages_rejected",[]),
+                                sp_discovery_state=found.get("state"),
+                                sp_discovery_attempts=[{k:a[k] for k in ("state","error_class","bytes") if k in a} for a in found.get("attempts",[])],
+                                sp_discovery_candidate_counts={str(k):v.get("candidate_count",0) for k,v in found.get("per_race_observed_navigation_candidates",{}).items()})
+            except Exception as exc:
+                out = _no_claim(day, channel, "SP_ALL12_CAPTURE_EXCEPTION",
+                                error_class=type(exc).__name__)
+            write_sp_receipt(out)
+            return out
+        try:
+            result = capture_verified_sp_seed(
+                root, race_day=day, race_number=12, source_url=sp_source_url,
+                opener=shared_sp_client, include_odds=True, pacer=shared_sp_pacer)
+            out = _no_claim(day, channel, result["state"],
+                            observed_http_requests_started=discovery_requests+result.get("network_requests_started", 0),
+                            captured_originals=bool(result.get("racecard_sha256")),
+                            source_discovery_claim="EXTERNAL_INDEPENDENT_SP_LINK_UNVERIFIED_AT_RUNTIME")
         except Exception as exc:
-            out = _no_claim(day, channel, "SP_ALL12_CAPTURE_EXCEPTION",
+            out = _no_claim(day, channel, "SP_CAPTURE_EXCEPTION",
                             error_class=type(exc).__name__)
-        _write_receipt(root, out)
+        write_sp_receipt(out)
         return out
-    try:
-        result = capture_verified_sp_seed(
-            root, race_day=day, race_number=12, source_url=sp_source_url,
-            opener=shared_sp_client, include_odds=True, pacer=shared_sp_pacer)
-        out = _no_claim(day, channel, result["state"],
-                        observed_http_requests_started=discovery_requests+result.get("network_requests_started", 0),
-                        captured_originals=bool(result.get("racecard_sha256")),
-                        source_discovery_claim="EXTERNAL_INDEPENDENT_SP_LINK_UNVERIFIED_AT_RUNTIME")
-    except Exception as exc:
-        out = _no_claim(day, channel, "SP_CAPTURE_EXCEPTION",
-                        error_class=type(exc).__name__)
-    _write_receipt(root, out)
-    return out
 
 
 def _preserve_interrupted_originals(src: Path, day: str) -> None:
