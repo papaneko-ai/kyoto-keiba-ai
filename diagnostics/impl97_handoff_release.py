@@ -4,6 +4,8 @@ from pathlib import Path
 from diagnostics.impl78_fixed_evidence_integration import archive,member
 from diagnostics.impl89_fixed_progress import good_run
 BASE="bf7295cc9a61ae14f330607a58ceb368bae73881"
+RELEASE_BASE="29dabe969254ab28132351156f40a37556f093b3"
+RECOVERY_SOURCE="4d5eb3d044e26c0c615b3417ad1d01255d45c39c"
 PRIOR_CLAIM_BASE="da6192fd2fbcd5701ee644532e05fd967c84dcfd"
 COMPLEMENT_BASE="c8ef1cca52f7a5c3445638a54cde8b4abe9b1122"
 HYBRID_BASE="b863c6f5ccc771a08f7d99a5e140665b49685993"
@@ -49,6 +51,17 @@ def main():
             new="      - run: python -m diagnostics.impl97_handoff_release\n      - name: Read-only readiness of the already approved production coordinator\n        if: github.event_name == 'push' && github.ref == 'refs/heads/main'\n        timeout-minutes: 2\n        working-directory: old-collector\n        env:\n          KYOTO_SHARED_CLAIM_ACTIVATE: ${{ vars.KYOTO_SHARED_CLAIM_ACTIVATE || 'NO' }}\n          KYOTO_SHARED_TRANSPORT_ACTIVATE: ${{ vars.KYOTO_SHARED_TRANSPORT_ACTIVATE || 'NO' }}\n          KYOTO_SHARED_CLAIM_TARGET: 'PRODUCTION'\n          KYOTO_SHARED_CLAIM_PRODUCTION_APPROVED: ${{ vars.KYOTO_SHARED_CLAIM_PRODUCTION_APPROVED || 'NO' }}\n          KYOTO_SHARED_CLAIM_APPROVED_PRODUCTION_HOST: ${{ vars.KYOTO_SHARED_CLAIM_APPROVED_PRODUCTION_HOST }}\n          KYOTO_SHARED_CLAIM_TURSO_URL: ${{ vars.KYOTO_SHARED_CLAIM_TURSO_URL }}\n          KYOTO_SHARED_CLAIM_TURSO_TOKEN: ${{ secrets.KYOTO_SHARED_CLAIM_TURSO_TOKEN }}\n          KYOTO_DURABLE_MARKET_ACTIVATE: ${{ vars.KYOTO_DURABLE_MARKET_ACTIVATE || 'NO' }}\n          KYOTO_DURABLE_ORIGINAL_ACTIVATE: ${{ vars.KYOTO_DURABLE_ORIGINAL_ACTIVATE || 'NO' }}\n        run: python -m diagnostics.kyoto_p1_coordinator_readiness\n"
             assert expected.count(old.encode())==1
             expected=expected.replace(old.encode(),new.encode())
+        # Independently preserve the entire preceding approved release.
+        assert expected==show(p,RELEASE_BASE),p
+        if p in (".github/workflows/kyoto-meeting-source.yml",".github/workflows/impl47-meeting-reservation-proof.yml",".github/workflows/impl97-handoff-release.yml"):
+            expected=expected.replace(CONNECTION_SOURCE.encode(),RECOVERY_SOURCE.encode())
+        if p==".github/workflows/kyoto-meeting-source.yml":
+            for title in ("Capture independently observed SP sources","Capture auxiliary independently of other data families"):
+                start=expected.index(("      - name: "+title+"\n").encode())
+                marker=b"          KYOTO_SHARED_TRANSPORT_ACTIVATE:"
+                pos=expected.index(marker,start)
+                end=expected.index(b"\n",pos)+1
+                expected=expected[:end]+b"          KYOTO_DURABLE_ORIGINAL_ACTIVATE: \x24{{ vars.KYOTO_DURABLE_ORIGINAL_ACTIVATE || 'NO' }}\n"+expected[end:]
         assert Path(p).read_bytes()==expected,p
     assert sorted(paths)==sorted(subprocess.check_output(["git","ls-tree","-r","--name-only","HEAD",".github/workflows"],text=True).splitlines())
     good_run(47040929828,PRIOR_SOURCE)
@@ -60,8 +73,9 @@ def main():
     good_run(47046711785,CLAIM_SOURCE)
     good_run(47051175278,DURABLE_SOURCE)
     good_run(47061301696,CONNECTION_SOURCE)
+    good_run(47244351714,RECOVERY_SOURCE)
     assert subprocess.check_output(["git","rev-parse","HEAD"],cwd="handoff-collector",text=True).strip()==NEW
-    assert subprocess.check_output(["git","rev-parse","HEAD"],cwd="old-collector",text=True).strip()==CONNECTION_SOURCE
+    assert subprocess.check_output(["git","rev-parse","HEAD"],cwd="old-collector",text=True).strip()==RECOVERY_SOURCE
     good_run(46570215485,"6ef2b9ddf26daf0f51d28e9e36a6f8f655e52394")
     raw=archive(15450031322,46570215485,"1aff00496dd0551ef32595e6360fc28f0b978c9c4820461b88a942aef02abeed")
     assert raw
@@ -76,7 +90,7 @@ def main():
     def api(path):
         assert P in path and head in path,path
         return {"encoding":"base64","content":base64.b64encode(current).decode(),"sha":sha,"path":P}
-    assert approved_handoff_signer(run,NEW,CONNECTION_SOURCE,os.environ["GITHUB_REPOSITORY"],api)
-    assert not approved_handoff_signer(run,"f"*40,CONNECTION_SOURCE,os.environ["GITHUB_REPOSITORY"],api)
+    assert approved_handoff_signer(run,NEW,RECOVERY_SOURCE,os.environ["GITHUB_REPOSITORY"],api)
+    assert not approved_handoff_signer(run,"f"*40,RECOVERY_SOURCE,os.environ["GITHUB_REPOSITORY"],api)
     print("P1_CONNECTION_SCOPE verified; protected workflow bytes unchanged outside exact pins, capture opt-ins and main read-only proof; collector accepts exact signer; E96 artifact reused; source HTTP 0")
 if __name__=="__main__":main()
