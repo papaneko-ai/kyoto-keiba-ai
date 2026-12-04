@@ -104,9 +104,22 @@ class RawOriginalJournal:
         rows=self.checkpoint.client._single(INDEX,self.cid)
         if len(rows)!=1 or len(rows[0])!=1:raise CheckpointError("raw_journal_index_shape")
         names=json.loads(rows[0][0])
-        if not isinstance(names,list) or len(names)>MAX_ENTRIES or len(set(names))!=len(names):
+        if not isinstance(names,list) or len(names)>MAX_ENTRIES:
             raise CheckpointError("raw_journal_index_invalid")
-        names=sorted(_name(n) for n in names)
+        # A malformed entry cannot suppress independent valid originals.
+        # Invalid index values are never used as filesystem paths, object
+        # identities, or output keys. Preserve their positions for diagnosis.
+        valid=set();index_issues=[]
+        for position,value in enumerate(names):
+            try:name=_name(value)
+            except (CheckpointError,TypeError,ValueError):
+                index_issues.append({"position":position,"state":"INVALID_INDEX_ENTRY"})
+                continue
+            if name in valid:
+                index_issues.append({"position":position,"state":"DUPLICATE_INDEX_ENTRY"})
+                continue
+            valid.add(name)
+        names=sorted(valid)
         root.mkdir()
         outcomes={}
         for name in names:
@@ -131,5 +144,5 @@ class RawOriginalJournal:
                 with path.with_suffix(path.suffix+".source.json").open("xb") as f:f.write(_canonical(receipt))
                 outcomes[name]="RESTORED_BYTES_ONLY"
             except Exception as exc:outcomes[name]="UNCONFIRMED:"+type(exc).__name__
-        return {"identity":self.identity,"files":outcomes,"restored":sum(v=="RESTORED_BYTES_ONLY" for v in outcomes.values()),
+        return {"identity":self.identity,"files":outcomes,"index_issues":index_issues,"restored":sum(v=="RESTORED_BYTES_ONLY" for v in outcomes.values()),
             "full_batch_verified":False,"prediction_ready":False}
