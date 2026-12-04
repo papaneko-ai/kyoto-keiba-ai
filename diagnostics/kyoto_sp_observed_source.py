@@ -15,6 +15,8 @@ from diagnostics.jra_odds_phase import source_odds_phase
 class SPSourceError(ValueError):
     pass
 
+from diagnostics.jra_one_shot_market_capture import persist_original_once
+
 def checkpoint_sp_receipt(root,receipt):
     """Persist the current source identities before the next HTTP or parser.
     Incomplete is not a complete capture and never authorizes prediction."""
@@ -75,7 +77,7 @@ def capture_observed_sp(out, *, navigation_original, navigation_url, race_day,
     try:
         page=http_fetch(opener, "SP", candidates[0]["url"],
                         pacer=pacer or RequestPacer(min_gap_seconds=2.0))
-        (root/"official_sp_racecard.html").write_bytes(page["raw"])
+        persist_original_once(root,"official_sp_racecard.html",page["raw"],page)
         receipt.update(racecard_sha256=page["sha256"],
                        racecard_bytes=page["bytes"],
                        racecard_captured_at_utc=page["captured_at_utc"],
@@ -135,7 +137,7 @@ def capture_verified_sp_seed(originals, *, race_day, race_number, source_url,
         page=http_fetch(opener,"SP",source_url,
                         pacer=shared_pacer)
         receipt["racecard_elapsed_ms"]=round((time.monotonic()-request_start)*1000,2)
-        (root/"official_sp_racecard.html").write_bytes(page["raw"])
+        persist_original_once(root,"official_sp_racecard.html",page["raw"],page)
         receipt.update(state="SP_ORIGINAL_CAPTURED_NOT_ROSTER_VERIFIED",
                        racecard_fetched=True,
                        racecard_sha256=page["sha256"],
@@ -176,7 +178,7 @@ def _capture_sp_observed_markets(root, opener, racecard, referer,
         receipt["network_requests_started"]+=1
         page=http_fetch(opener,"SP",f"https://{source_host}/JRADB/accessO.html",
                         cname=token,referer=referer,pacer=pacer)
-        (root/"official_sp_odds_menu.html").write_bytes(page["raw"])
+        persist_original_once(root,"official_sp_odds_menu.html",page["raw"],page)
         receipt["sp_odds_menu_sha256"]=page["sha256"]
         receipt["sp_odds_menu_captured_at_utc"]=page["captured_at_utc"]
         receipt["sp_odds_menu_action"]=token
@@ -217,7 +219,7 @@ def _capture_sp_observed_markets(root, opener, racecard, referer,
                                 cname=token,referer=f"https://{source_host}/JRADB/accessO.html",
                                 pacer=pacer)
                 name=f"official_sp_odds_navigation_{idx+1}.html"
-                (root/name).write_bytes(page["raw"])
+                persist_original_once(root,name,page["raw"],page)
                 receipt[f"sp_odds_navigation_{idx+1}_sha256"]=page["sha256"]
                 receipt[f"sp_odds_navigation_{idx+1}_captured_at_utc"]=page["captured_at_utc"]
                 receipt[f"sp_odds_navigation_{idx+1}_action"]=token
@@ -251,7 +253,7 @@ def _capture_sp_observed_markets(root, opener, racecard, referer,
                 # A different, independently observed market remains eligible.
                 # No retry of this action and no bypass of refusal/rate limit.
                 continue
-            (root/f"official_sp_{market}_odds.html").write_bytes(page["raw"])
+            persist_original_once(root,f"official_sp_{market}_odds.html",page["raw"],page)
             receipt[f"sp_{market}_sha256"]=page["sha256"]
             receipt[f"sp_{market}_captured_at_utc"]=page["captured_at_utc"]
             receipt[f"sp_{market}_action"]=item["cname"]
