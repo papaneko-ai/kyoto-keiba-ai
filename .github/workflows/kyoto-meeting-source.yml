@@ -34,7 +34,7 @@ jobs:
       PYTHONPATH: .
       KYOTO_TARGET_DAY: ${{ inputs.race_day }}
       KYOTO_SLOT_ID: ${{ inputs.slot_id }}
-      COLLECTOR_SHA: 'a2f765ce83c238558111bba94eea72e0fe232c46'
+      COLLECTOR_SHA: '4d5eb3d044e26c0c615b3417ad1d01255d45c39c'
       GH_TOKEN: ${{ github.token }}
       ARCHIVE_KEY: ${{ secrets.KYOTO_JRA_ARCHIVE_AES256_HEX }}
       KYOTO_WEEKEND_HTTP_APPROVED: 'YES'
@@ -145,7 +145,7 @@ jobs:
       PYTHONPATH: .
       KYOTO_TARGET_DAY: ${{ inputs.race_day }}
       KYOTO_SLOT_ID: ${{ inputs.slot_id }}
-      COLLECTOR_SHA: 'a2f765ce83c238558111bba94eea72e0fe232c46'
+      COLLECTOR_SHA: '4d5eb3d044e26c0c615b3417ad1d01255d45c39c'
       GH_TOKEN: ${{ github.token }}
       ARCHIVE_KEY: ${{ secrets.KYOTO_JRA_ARCHIVE_AES256_HEX }}
       KYOTO_WEEKEND_HTTP_APPROVED: 'YES'
@@ -180,6 +180,7 @@ jobs:
         id: capture
         env:
           KYOTO_SHARED_TRANSPORT_ACTIVATE: ${{ vars.KYOTO_SHARED_TRANSPORT_ACTIVATE || 'NO' }}
+          KYOTO_DURABLE_ORIGINAL_ACTIVATE: ${{ vars.KYOTO_DURABLE_ORIGINAL_ACTIVATE || 'NO' }}
           KYOTO_SHARED_CLAIM_TARGET: 'PRODUCTION'
           KYOTO_SHARED_CLAIM_PRODUCTION_APPROVED: ${{ vars.KYOTO_SHARED_CLAIM_PRODUCTION_APPROVED || 'NO' }}
           KYOTO_SHARED_CLAIM_APPROVED_PRODUCTION_HOST: ${{ vars.KYOTO_SHARED_CLAIM_APPROVED_PRODUCTION_HOST }}
@@ -250,7 +251,7 @@ jobs:
     env:
       PYTHONPATH: .
       KYOTO_TARGET_DAY: ${{ inputs.race_day }}
-      COLLECTOR_SHA: 'a2f765ce83c238558111bba94eea72e0fe232c46'
+      COLLECTOR_SHA: '4d5eb3d044e26c0c615b3417ad1d01255d45c39c'
       GH_TOKEN: ${{ github.token }}
       ARCHIVE_KEY: ${{ secrets.KYOTO_JRA_ARCHIVE_AES256_HEX }}
       KYOTO_WEEKEND_HTTP_APPROVED: 'NO'
@@ -282,6 +283,7 @@ jobs:
       - name: Capture auxiliary independently of other data families
         env:
           KYOTO_SHARED_TRANSPORT_ACTIVATE: ${{ vars.KYOTO_SHARED_TRANSPORT_ACTIVATE || 'NO' }}
+          KYOTO_DURABLE_ORIGINAL_ACTIVATE: ${{ vars.KYOTO_DURABLE_ORIGINAL_ACTIVATE || 'NO' }}
           KYOTO_SHARED_CLAIM_TARGET: 'PRODUCTION'
           KYOTO_SHARED_CLAIM_PRODUCTION_APPROVED: ${{ vars.KYOTO_SHARED_CLAIM_PRODUCTION_APPROVED || 'NO' }}
           KYOTO_SHARED_CLAIM_APPROVED_PRODUCTION_HOST: ${{ vars.KYOTO_SHARED_CLAIM_APPROVED_PRODUCTION_HOST }}
