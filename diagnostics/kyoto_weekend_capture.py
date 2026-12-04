@@ -494,7 +494,7 @@ def capture(day: str, channel: str, output: str, *, live: bool,
                 out=_no_claim(day,channel,"SP_DISCOVERY_TERMINAL_HTTP_STOP",
                               observed_http_requests_started=discovery_requests,
                               captured_originals=any(root.glob("official_sp_discovery_*.html")))
-                _write_receipt(root,out)
+                write_sp_receipt(out)
                 return out
             # R12 may be absent while other independently observed SP race links
             # are available. Keep those races eligible for isolated collection.
@@ -502,7 +502,7 @@ def capture(day: str, channel: str, output: str, *, live: bool,
                 out=_no_claim(day,channel,found["state"],
                               observed_http_requests_started=discovery_requests,
                               captured_originals=any(root.glob("official_sp_discovery_*.html")))
-                _write_receipt(root,out)
+                write_sp_receipt(out)
                 return out
         if not sp_source_url and not live:
             out = _no_claim(day, channel, "SP_OFFICIAL_LINK_NOT_SUPPLIED_ZERO_HTTP",
