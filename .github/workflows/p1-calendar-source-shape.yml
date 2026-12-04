@@ -1,0 +1,55 @@
+name: P1 isolated official calendar source shape evidence
+on:
+  push:
+    branches: [research/p1-calendar-source-shape]
+    paths: ['.github/workflows/p1-calendar-source-shape.yml']
+permissions:
+  contents: read
+jobs:
+  observe:
+    if: github.repository == 'papaneko-ai/kyoto-keiba-ai' && github.ref == 'refs/heads/research/p1-calendar-source-shape'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Observe one public calendar page without source dispatch
+        run: |
+          python - <<'PY'
+          import hashlib, json, re
+          from html.parser import HTMLParser
+          from urllib.request import Request, build_opener, HTTPRedirectHandler
+          from urllib.error import HTTPError
+          from datetime import datetime, timezone
+          class NoRedirect(HTTPRedirectHandler):
+              def redirect_request(self,*args,**kwargs): return None
+          url='https://www.jra.go.jp/keiba/calendar2026/dec.html'
+          result={'url':url,'observed_utc':datetime.now(timezone.utc).isoformat(),'source_only':True,'acquisition_proved':False}
+          try:
+              with build_opener(NoRedirect()).open(Request(url,headers={'User-Agent':'KyotoResearchCalendar/1.0','Accept':'text/html'}),timeout=12) as res:
+                  assert res.geturl()==url
+                  raw=res.read(2000001)
+                  assert len(raw)<=2000000
+                  charset=res.headers.get_content_charset() or 'utf-8'
+              result.update(sha256=hashlib.sha256(raw).hexdigest(),bytes=len(raw),charset=charset)
+              text=raw.decode(charset)
+              class Shape(HTMLParser):
+                  def __init__(self):
+                      super().__init__();self.tables=[];self.scripts=[];self.days=[];self.counts={}
+                  def handle_starttag(self,tag,attrs):
+                      a=dict(attrs)
+                      self.counts[tag]=self.counts.get(tag,0)+1
+                      if tag=='table':
+                          self.tables.append({k:a[k] for k in ('id','class') if k in a})
+                      if tag=='script' and a.get('src'):
+                          self.scripts.append(a['src'][:200])
+                      href=a.get('href','')
+                      if re.search(r'/2026/12/[0-9]{4}\.html',href):
+                          self.days.append(href[:200])
+              p=Shape();p.feed(text)
+              result.update(state='SOURCE_SHAPE_OBSERVED',table_count=len(p.tables),table_attributes=p.tables[:30],script_sources=p.scripts[:40],programme_links=sorted(set(p.days))[:31],tag_counts={k:p.counts.get(k,0) for k in ('table','tr','th','td','script','iframe')})
+          except HTTPError as exc:
+              result.update(state='SOURCE_HTTP_NOT_OBSERVED',http_status=exc.code)
+              if exc.headers and exc.headers.get('Retry-After'):result['retry_after']=exc.headers['Retry-After']
+          except Exception as exc:
+              result.update(state='SOURCE_NOT_OBSERVED',error_class=type(exc).__name__)
+          print(json.dumps(result,ensure_ascii=False,sort_keys=True))
+          PY
