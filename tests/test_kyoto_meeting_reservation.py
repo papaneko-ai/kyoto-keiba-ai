@@ -76,6 +76,65 @@ class CalendarResilienceTests(unittest.TestCase):
         self.assertEqual(rows[1]["state"],"DISPATCH_ACCEPTED_NOT_RUN_PROOF")
         self.assertEqual(calls[0][0],r.SALE_REPORT)
 
+
+class CalendarFailureBoundaryTests(unittest.TestCase):
+    def test_malformed_state_does_not_break_independent_opportunities(self):
+        for state in ({}, [], 123, None):
+            with self.subTest(state=state):
+                rows=r.route_opportunities(r.reservation("20261203","daytime","utc-0015"),
+                    repo=REPO,calendar=lambda _:{"state":state},list_runs=lambda _:[],
+                    dispatch=lambda *_:self.fail("unverified state must not dispatch"))
+                self.assertEqual(len(rows),2)
+                self.assertTrue(all(x["state"]=="CALENDAR_UNRESOLVED" and x["acquisition_expected"] is None for x in rows))
+
+    def test_mixed_date_headers_are_not_authoritative(self):
+        raw=programme()+b"<h1>"+ "2027年1月5日（火曜）競馬番組".encode()+b"</h1>"
+        self.assertEqual(r.parse_programme(raw,"20270104")["state"],"UNKNOWN_MEETING_IDENTITY")
+
+    def test_unrecognized_partial_cancellation_does_not_cancel_meeting(self):
+        for line in ("京都競馬は第4レースのため中止。","京都競馬は第4レースから第6レースを中止。"):
+            raw=programme()+f"<p>{line}</p>".encode()
+            self.assertEqual(r.parse_programme(raw,"20270104")["state"],"UNKNOWN_PROGRAMME_CONFLICT")
+
+    def test_heading_only_does_not_prove_programme(self):
+        raw="<h1>2027年1月4日（月曜）競馬番組</h1><h2>1回京都1日</h2>".encode()
+        self.assertEqual(r.parse_programme(raw,"20270104")["state"],"UNKNOWN_PROGRAMME_STRUCTURE")
+
+    def test_original_preservation_replay_and_storage_failure(self):
+        import tempfile, hashlib
+        from pathlib import Path
+        from email.message import Message
+        from unittest.mock import Mock
+        day="20270104"
+        raw=programme(day)
+        response=Mock()
+        response.geturl.return_value=r.calendar_url(day)
+        response.read.return_value=raw
+        response.headers=Message()
+        response.headers["Content-Type"]="text/html; charset=utf-8"
+        opener=Mock()
+        from contextlib import nullcontext
+        opener.open.side_effect=lambda *a,**k:nullcontext(response)
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            first=r.observe_calendar(day,opener=opener,evidence_dir=root)
+            second=r.observe_calendar(day,opener=opener,evidence_dir=root)
+            self.assertTrue(first["original_preserved"])
+            self.assertEqual(first["original_file"],second["original_file"])
+            saved=root/first["original_file"]
+            self.assertEqual(saved.read_bytes(),raw)
+            self.assertEqual(hashlib.sha256(saved.read_bytes()).hexdigest(),first["sha256"])
+            self.assertEqual(len(list(root.iterdir())),1)
+            saved.write_bytes(b"corrupt")
+            self.assertTrue(r.observe_calendar(day,opener=opener,evidence_dir=root)["original_preserved"])
+            self.assertEqual(saved.read_bytes(),raw)
+            blocked=root/"blocked"
+            blocked.write_bytes(b"not a directory")
+            failure=r.observe_calendar(day,opener=opener,evidence_dir=blocked)
+            self.assertFalse(failure["original_preserved"])
+            self.assertEqual(failure["state"],"KYOTO_PLANNED")
+            self.assertIn("original_error_class",failure)
+
 class ReservationTests(unittest.TestCase):
     def test_official_shape_date_and_venue_not_navigation(self):
         self.assertEqual(r.parse_programme(programme(),"20270104")["state"],"KYOTO_PLANNED")
