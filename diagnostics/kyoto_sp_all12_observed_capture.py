@@ -148,9 +148,11 @@ def capture_all(root, *, day, opener, pacer, deadline_monotonic=None, monotonic=
             outcomes[str(number)] = {"state": "NO_UNIQUE_SAVED_OFFICIAL_SP_ANCHOR", "candidate_count": len(urls), "racecard_fetched": False, "network_requests_started": 0}
             continue
         staging = root / f"sp_stage_{number:02d}"
-        staging.mkdir(exist_ok=False)
         before=transport.requests_started if transport is not None else None
+        stage_created=False
         try:
+            staging.mkdir(exist_ok=False)
+            stage_created=True
             exact_url=next(iter(urls))
             if number==1 and exact_url in verified_reusable:
                 raw, archived = verified_reusable[exact_url]
@@ -183,14 +185,24 @@ def capture_all(root, *, day, opener, pacer, deadline_monotonic=None, monotonic=
         except Exception as exc:
             outcomes[str(number)] = {"state": "SP_RACE_EXCEPTION", "error_class": type(exc).__name__, "racecard_fetched": False}
         finally:
-            for item in sorted(staging.iterdir()):
-                if not item.is_file() or item.is_symlink():
-                    raise ValueError("unsafe_sp_stage_entry")
-                target = root / f"r{number:02d}_{item.name}"
-                if target.exists() or target.is_symlink():
-                    raise ValueError("sp_race_archive_collision")
-                item.rename(target)
-            staging.rmdir()
+            # A local publication failure is scoped to this race. Keep its
+            # original staging bytes for the existing independent seal/recovery
+            # path; never overwrite a collision or open an unsafe entry.
+            if stage_created:
+                try:
+                    members=sorted(staging.iterdir())
+                    for item in members:
+                        target=root/f"r{number:02d}_{item.name}"
+                        if not item.is_file() or item.is_symlink():
+                            raise ValueError("unsafe_sp_stage_entry")
+                        if target.exists() or target.is_symlink():
+                            raise ValueError("sp_race_archive_collision")
+                    for item in members:
+                        item.rename(root/f"r{number:02d}_{item.name}")
+                    staging.rmdir()
+                except Exception as exc:
+                    outcomes[str(number)]["publication_state"]="STAGE_RETAINED_UNCONFIRMED"
+                    outcomes[str(number)]["publication_error_class"]=type(exc).__name__
             if transport is not None:
                 # Receipt counters may include attempts blocked by the shared
                 # boundary. The batch total counts actual opener calls only.
