@@ -49,6 +49,20 @@ def inspect(environ=None,*,transport=None,clock=time.monotonic):
         ("claim",f"SELECT owner,generation,expires_at,state,receipt_sha256 FROM {CLAIM_TABLE} WHERE claim_key=? LIMIT 1","claim_schema_readable"),
         ("original",f"SELECT object_id,part_no FROM {ORIGINAL_TABLE} WHERE checkpoint_id=? LIMIT 1","original_schema_readable")):
         report[flag]=read(label,sql,"__kyoto_readonly_schema_probe__") is not None
+    # Distinguish a confirmed absent table from a failed schema read.
+    # Query only the two expected names; do not enumerate unrelated tables.
+    for label,table,flag in (("claim",CLAIM_TABLE,"claim_schema_readable"),
+                             ("original",ORIGINAL_TABLE,"original_schema_readable")):
+        rows=read(label+"_catalog","SELECT name FROM sqlite_master WHERE type='table' AND name=?",table)
+        if rows==[[table]] or rows==[(table,)]:
+            state="PRESENT_READABLE" if report[flag] else "PRESENT_READ_UNCONFIRMED"
+        elif rows==[] and not report[flag]:
+            state="ABSENT_FROM_READABLE_CATALOG"
+        elif rows==[] and report[flag]:
+            state="CATALOG_READ_CONFLICT"
+        else:
+            state="CATALOG_UNCONFIRMED"
+        report[label+"_schema_state"]=state
     pages=read("page_count","PRAGMA page_count")
     size=read("page_size","PRAGMA page_size")
     try:
