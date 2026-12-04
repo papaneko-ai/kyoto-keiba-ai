@@ -147,6 +147,10 @@ def parse_programme(raw, day, *, charset=None):
     # Preserve the scope of each meeting heading. A generic disclaimer or
     # a different course's cancellation must never cancel Kyoto.
     headings=[(i,m.group(1)) for i,line in enumerate(lines) if (m:=venue.fullmatch(line))]
+    meeting_ids=[]
+    for i,v in headings:
+        m=re.fullmatch(rf"([0-9]+)\s*回\s*({VENUES})\s*([0-9]+)\s*日",lines[i])
+        if v=="京都":meeting_ids.append(f"{d.year}:KYOTO:{int(m.group(1))}:{int(m.group(3))}")
     venues=sorted({v for _,v in headings})
     explicit_no_meeting=any(re.fullmatch(r"(?:本日|当日|この日)(?:は|の)?(?:JRA|中央競馬)の開催(?:はありません|はございません|なし)[。]?",line) for line in lines)
     if not venues:
@@ -191,12 +195,12 @@ def parse_programme(raw, day, *, charset=None):
                     if target>d:replacements.append(target.strftime("%Y%m%d"))
                 except ValueError:pass
         return {"state":"KYOTO_CANCELLED","venues":venues,"kyoto_change_scope":"WHOLE_MEETING",
-                "replacement_days":sorted(set(replacements))}
+                "replacement_days":sorted(set(replacements)),"meeting_id":meeting_ids[0]}
     if not race_rows and not races:
         return {"state":"UNKNOWN_PROGRAMME_STRUCTURE","venues":venues}
     return {"state":"KYOTO_PLANNED","venues":venues,
             "kyoto_change_scope":"RACE_ONLY" if races else "NO_CONFIRMED_WHOLE_MEETING_CANCELLATION",
-            "cancelled_races":races}
+            "cancelled_races":races,"meeting_id":meeting_ids[0]}
 
 
 def cancellation_notice_urls(raw, day):
@@ -239,7 +243,23 @@ def parse_cancellation_notice(raw, day):
     if (f"{d.year}年{d.month}月{d.day}日" not in lines or not any(title.fullmatch(x) for x in lines)
         or not any(body.fullmatch(x) for x in lines)):
         return {"state":"UNKNOWN_NOTICE_SCOPE"}
-    return {"state":"KYOTO_CANCELLED","kyoto_change_scope":"WHOLE_MEETING","notice_day":day}
+    # The cancellation article can also identify the original meeting and
+    # a replacement date; never infer that the replacement actually occurred.
+    ids={f"{d.year}:KYOTO:{int(m.group(1))}:{int(m.group(2))}" for line in lines
+         for m in re.finditer(r"第([0-9]+)回京都競馬第([0-9]+)日(?:\(代替競馬\))?",line)}
+    replacements=set()
+    replacement=re.compile(r"本日の京都競馬の代替競馬は[、]?([0-9]{1,2})月([0-9]{1,2})日\([^)]*\)に(?:出馬投票をやり直さずに)?開催します[。]?")
+    for line in lines:
+        m=replacement.match(line)
+        if m:
+            try:
+                target=d.replace(month=int(m.group(1)),day=int(m.group(2)))
+                if target<=d and d.month==12 and target.month==1:target=target.replace(year=d.year+1)
+                if target>d:replacements.add(target.strftime("%Y%m%d"))
+            except ValueError:pass
+    return {"state":"KYOTO_CANCELLED","kyoto_change_scope":"WHOLE_MEETING","notice_day":day,
+            "meeting_id":next(iter(ids)) if len(ids)==1 else None,
+            "replacement_days":sorted(replacements),"replacement_is_plan_only":True}
 
 def resolve_official_calendar(programme, notice):
     """An authenticated same-day cancellation overrides a planning-only table.
@@ -251,8 +271,16 @@ def resolve_official_calendar(programme, notice):
     result={**programme,"change_notice":notice}
     if (notice.get("state")=="KYOTO_CANCELLED" and notice.get("notice_day")==programme.get("race_day")
         and isinstance(notice.get("sha256"),str) and re.fullmatch(r"[0-9a-f]{64}",notice["sha256"])):
+        p_id=programme.get("meeting_id");n_id=notice.get("meeting_id")
+        if p_id and n_id and p_id!=n_id:
+            result.update(state="UNKNOWN_PROGRAMME_CONFLICT",kyoto_change_scope="MEETING_ID_CONFLICT")
+            return result
+        p_days=programme.get("replacement_days") or []
+        n_days=notice.get("replacement_days") or []
         result.update(state="KYOTO_CANCELLED",kyoto_change_scope="WHOLE_MEETING",
-                      programme_before_notice=programme.get("state"))
+                      programme_before_notice=programme.get("state"),meeting_id=n_id or p_id,
+                      replacement_days=n_days or p_days,replacement_is_plan_only=True,
+                      replacement_plan_conflict=bool(p_days and n_days and p_days!=n_days))
     return result
 
 class NoRedirect(HTTPRedirectHandler):
