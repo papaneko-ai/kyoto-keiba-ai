@@ -135,6 +135,71 @@ class CalendarFailureBoundaryTests(unittest.TestCase):
             self.assertEqual(failure["state"],"KYOTO_PLANNED")
             self.assertIn("original_error_class",failure)
 
+
+class OfficialNoticeReconciliation(unittest.TestCase):
+    def notice(self,day="20260209",venues="京都競馬"):
+        d=datetime.strptime(day,"%Y%m%d")
+        label=f"{d.month}月{d.day}日（月曜）"
+        return (f"<p>{d.year}年{d.month}月{d.day}日</p>"
+                f"<h1>本日〖{label}〗の{venues}は開催を中止します</h1>"
+                f"<p>本日〖{label}〗の{venues}は、積雪のため、開催を中止します。</p>").encode()
+    def index(self,day="20260209",venues="京都競馬"):
+        d=datetime.strptime(day,"%Y%m%d")
+        return (f"<a href='{d:%m%d}04.html'><span>馬券関連</span> 〖！〗本日〖{d.month}月{d.day}日（月曜）〗の{venues}は開催を中止します</a>").encode()
+    def test_positive_notice_scope_and_official_link(self):
+        for day,venues in (("20260208","東京競馬および京都競馬"),("20260209","京都競馬")):
+            d=datetime.strptime(day,"%Y%m%d")
+            self.assertEqual(r.cancellation_notice_urls(self.index(day,venues),day),
+                [f"https://www.jra.go.jp/news/{d:%Y%m}/{d:%m%d}04.html"])
+            self.assertEqual(r.parse_cancellation_notice(self.notice(day,venues),day)["state"],"KYOTO_CANCELLED")
+        self.assertEqual(r.cancellation_notice_urls(self.index(venues="東京競馬"),"20260209"),[])
+        self.assertEqual(r.cancellation_notice_urls(self.index().replace(b"020904.html",b"https://example.com/news/202602/020904.html"),"20260209"),[])
+        self.assertEqual(r.parse_cancellation_notice(self.notice(),"20260208")["state"],"UNKNOWN_NOTICE_SCOPE")
+        self.assertEqual(r.parse_cancellation_notice(self.notice(venues="東京競馬"),"20260209")["state"],"UNKNOWN_NOTICE_SCOPE")
+    def test_partial_cancel_not_whole_and_absence_not_nonmeeting(self):
+        partial=self.index().decode().replace("開催を中止します","第4レースを取りやめます").encode()
+        self.assertEqual(r.cancellation_notice_urls(partial,"20260209"),[])
+        plan={"race_day":"20260209","state":"KYOTO_PLANNED"}
+        unknown={"race_day":"20260209","state":"UNKNOWN_HTTP","http_status":404}
+        for x in (plan,unknown):
+            for n in (None,{"state":"NO_MATCHING_NOTICE_OBSERVED"},{"state":"UNKNOWN_NOTICE_HTTP","http_status":429},
+                {"state":"KYOTO_CANCELLED","notice_day":"20260208","sha256":"a"*64}):
+                self.assertEqual(r.resolve_official_calendar(x,n)["state"],x["state"])
+        confirmed={"state":"KYOTO_CANCELLED","notice_day":"20260209","sha256":"a"*64}
+        self.assertEqual(r.resolve_official_calendar(plan,confirmed)["state"],"KYOTO_CANCELLED")
+    def test_supplemental_check_is_bounded_and_refusal_not_bypassed(self):
+        from unittest.mock import Mock
+        from contextlib import nullcontext
+        from email.message import Message
+        from urllib.error import HTTPError
+        import tempfile
+        from pathlib import Path
+        day="20260209"
+        urls=[r.calendar_url(day),"https://www.jra.go.jp/news/202602/","https://www.jra.go.jp/news/202602/020904.html"]
+        bodies=[programme(day),self.index(),self.notice()]
+        calls=[]
+        def read(req,**kwargs):
+            url=req.full_url;calls.append(url)
+            response=Mock();response.geturl.return_value=url
+            response.read.return_value=bodies[urls.index(url)]
+            response.headers=Message();response.headers["Content-Type"]="text/html; charset=utf-8"
+            return nullcontext(response)
+        opener=Mock();opener.open.side_effect=read
+        with tempfile.TemporaryDirectory() as tmp:
+            result=r.observe_official_calendar(day,opener=opener,evidence_dir=tmp)
+            self.assertEqual(calls,urls)
+            self.assertEqual(result["state"],"KYOTO_CANCELLED")
+            self.assertEqual(len(list(Path(tmp).iterdir())),3)
+            self.assertEqual(result["programme_before_notice"],"KYOTO_PLANNED")
+        for status in (403,429,302):
+            calls.clear()
+            def refuse(req,**kwargs):
+                calls.append(req.full_url)
+                raise HTTPError(req.full_url,status,"refused",Message(),None)
+            opener.open.side_effect=refuse
+            self.assertEqual(r.observe_official_calendar(day,opener=opener)["http_status"],status)
+            self.assertEqual(calls,urls[:1])
+
 class ReservationTests(unittest.TestCase):
     def test_official_shape_date_and_venue_not_navigation(self):
         self.assertEqual(r.parse_programme(programme(),"20270104")["state"],"KYOTO_PLANNED")
