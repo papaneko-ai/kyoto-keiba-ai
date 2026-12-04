@@ -77,6 +77,7 @@ def targets(observed,starts,now,*,horizon_minutes=75):
 
 def collect(root,*,day,starts,fetch,clock,public_form_navigation=False):
     root=Path(root);root.mkdir()
+    from diagnostics.kyoto_durable_raw_journal import preserve_saved_original
     report={"schema":"kyoto_impl30_auxiliary_refresh.v1","day":day,"source_only":True,
             "prediction_ready":False,"target_races":[],"verified_races":[]}
     try:
@@ -86,6 +87,7 @@ def collect(root,*,day,starts,fetch,clock,public_form_navigation=False):
             (root/"official_pc_navigation_home.html").write_bytes(home)
             report["navigation_home_sha256"]=sha256(home).hexdigest()
             report["navigation_home_captured_at_utc"]=clock()
+            preserve_saved_original(root/"official_pc_navigation_home.html",home,{"sha256":report["navigation_home_sha256"],"bytes":len(home),"captured_at_utc":report["navigation_home_captured_at_utc"],"source_url":PC_HOME})
             repairs=[]
             token,_=observed_action(home,day,"entry",repair_evidence=repairs)
             if repairs:report["adaptive_navigation_repairs"]=repairs
@@ -94,6 +96,7 @@ def collect(root,*,day,starts,fetch,clock,public_form_navigation=False):
             (root/"official_selection.html").write_bytes(selection)
             report["selection_sha256"]=sha256(selection).hexdigest()
             report["selection_captured_at_utc"]=clock()
+            preserve_saved_original(root/"official_selection.html",selection,{"sha256":report["selection_sha256"],"bytes":len(selection),"captured_at_utc":report["selection_captured_at_utc"],"source_url":PC_ENTRY})
             token,_=observed_action(selection,day,"meeting",repair_evidence=repairs)
             if repairs:report["adaptive_navigation_repairs"]=repairs
             report["meeting_action"]=token
@@ -211,34 +214,44 @@ def main():
         client=LeasedSourceOpener(client,lease,deadline=lambda:start+180,allowed=within)
     fetch,state=bounded_auxiliary_fetch(client,within,pacer=pacer,public_form_navigation=True)
     with tempfile.TemporaryDirectory(prefix="kyoto_aux_refresh_") as d:
-        root=Path(d)/"raw";report=collect(root,day=day,starts=starts,fetch=fetch,clock=lambda:now().isoformat(),public_form_navigation=True)
-        if recovery_enabled:
-            import shutil
-            candidate=Path(d)/"recovery"
-            # A later optional-stage failure leaves an already authenticated
-            # initial archive, even if the recovery process is interrupted.
-            encrypt_evidence(root,a.out,key_hex=key,repo=repo,run_id=rid)
-            recovered=a.out.with_name(a.out.name+".recovered")
-            backup=a.out.with_name(a.out.name+".base")
-            try:
-                shutil.copytree(root,candidate)
-                transport=RecoveryTransport(client,within,pacer,state,start=start)
-                report["gap_recovery"]=repair(candidate,day=day,prior=prior,transport=transport,clock=lambda:now().isoformat())
-                (candidate/"receipt.json").write_text(json.dumps(report,ensure_ascii=False,sort_keys=True,indent=2)+"\n",encoding="utf8")
-                encrypt_evidence(candidate,recovered,key_hex=key,repo=repo,run_id=rid)
-                a.out.rename(backup)
-                try:recovered.rename(a.out)
+        from diagnostics.kyoto_weekend_remote_claim_runtime import active_original_journal
+        from diagnostics.kyoto_durable_raw_journal import journal_scope
+        journal=None;setup_error=None
+        try:journal=active_original_journal(day,Path(d),"auxiliary",deadline=start+180)
+        except Exception as exc:setup_error=type(exc).__name__
+        with journal_scope(journal):
+            root=Path(d)/"raw";report=collect(root,day=day,starts=starts,fetch=fetch,clock=lambda:now().isoformat(),public_form_navigation=True)
+            if journal is not None:report["raw_journal"]=journal.report()
+            if setup_error is not None:report["raw_journal_setup_error_class"]=setup_error
+            (root/"receipt.json").write_text(json.dumps(report,ensure_ascii=False,sort_keys=True,indent=2)+"\n",encoding="utf8")
+            if recovery_enabled:
+                import shutil
+                candidate=Path(d)/"recovery"
+                # A later optional-stage failure leaves an already authenticated
+                # initial archive, even if the recovery process is interrupted.
+                encrypt_evidence(root,a.out,key_hex=key,repo=repo,run_id=rid)
+                recovered=a.out.with_name(a.out.name+".recovered")
+                backup=a.out.with_name(a.out.name+".base")
+                try:
+                    shutil.copytree(root,candidate)
+                    transport=RecoveryTransport(client,within,pacer,state,start=start)
+                    report["gap_recovery"]=repair(candidate,day=day,prior=prior,transport=transport,clock=lambda:now().isoformat())
+                    if journal is not None:report["raw_journal"]=journal.report()
+                    (candidate/"receipt.json").write_text(json.dumps(report,ensure_ascii=False,sort_keys=True,indent=2)+"\n",encoding="utf8")
+                    encrypt_evidence(candidate,recovered,key_hex=key,repo=repo,run_id=rid)
+                    a.out.rename(backup)
+                    try:recovered.rename(a.out)
+                    finally:
+                        if not a.out.exists() and backup.exists():backup.rename(a.out)
+                except Exception as exc:
+                    if not a.out.exists():raise
+                    print("RECOVERY_SEAL_FAILED_BASE_REFRESH_RETAINED="+type(exc).__name__)
                 finally:
-                    if not a.out.exists() and backup.exists():backup.rename(a.out)
-            except Exception as exc:
-                if not a.out.exists():raise
-                print("RECOVERY_SEAL_FAILED_BASE_REFRESH_RETAINED="+type(exc).__name__)
-            finally:
-                # Backup/recovered are ciphertext-only; never upload plaintext.
-                for pth in (backup,recovered):
-                    if pth.exists():shutil.rmtree(pth)
-        else:
-            encrypt_evidence(root,a.out,key_hex=key,repo=repo,run_id=rid)
+                    # Backup/recovered are ciphertext-only; never upload plaintext.
+                    for pth in (backup,recovered):
+                        if pth.exists():shutil.rmtree(pth)
+            else:
+                encrypt_evidence(root,a.out,key_hex=key,repo=repo,run_id=rid)
     print(json.dumps({"verified_races":report["verified_races"],"observed_field_values":report.get("observed_field_values",0),"http_requests":state["requests"],"source_only":True},sort_keys=True))
 
 def saved_slots(day,repo,key):
