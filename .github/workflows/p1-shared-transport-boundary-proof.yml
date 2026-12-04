@@ -1,7 +1,7 @@
 name: P1 shared transport and sealing reserve proof
 on:
   push:
-    branches: ['candidate/p1-production-connection']
+    branches: ['research/p1-durable-recovery-resilience']
 permissions:
   contents: read
 jobs:
