@@ -121,3 +121,28 @@ def active_transport_for_meeting(day,*,environ=None,transport=None):
         raise ReservationError("shared_transport_runtime_scope_invalid")
     return SharedTransportLease(_validated_claim_client(env,transport),
         "github_"+run+"_"+job+"_"+attempt)
+
+
+def active_original_journal(day,root,lane,*,environ=None,transport=None,deadline=None):
+    """Reuse the approved coordinator only in the exact source job.
+    No schema creation or provider activation; a failure is recorded by caller.
+    """
+    env=os.environ if environ is None else environ
+    if env.get("KYOTO_DURABLE_ORIGINAL_ACTIVATE")!="YES":return None
+    from diagnostics.kyoto_acquisition_context import valid_meeting_day
+    from diagnostics.kyoto_durable_original_checkpoint import DurableOriginalCheckpoint
+    from diagnostics.kyoto_durable_raw_journal import RawOriginalJournal
+    repo="papaneko-ai/kyoto-keiba-ai"
+    run=env.get("GITHUB_RUN_ID","");attempt=env.get("GITHUB_RUN_ATTEMPT","")
+    if (lane not in ("sp","auxiliary") or env.get("GITHUB_JOB")!=lane
+        or env.get("GITHUB_REPOSITORY")!=repo or env.get("GITHUB_REF")!="refs/heads/main"
+        or env.get("GITHUB_EVENT_NAME")!="workflow_dispatch"
+        or env.get("GITHUB_WORKFLOW_REF")!=repo+"/.github/workflows/kyoto-meeting-source.yml@refs/heads/main"
+        or env.get("KYOTO_TARGET_DAY")!=day or not valid_meeting_day(day)
+        or env.get("KYOTO_SHARED_CLAIM_TARGET")!="PRODUCTION"
+        or not re.fullmatch(r"[1-9][0-9]*",run) or not re.fullmatch(r"[1-9][0-9]*",attempt)):
+        raise ReservationError("raw_journal_runtime_scope_invalid")
+    permission={"sp":"KYOTO_WEEKEND_HTTP_APPROVED","auxiliary":"KYOTO_AUX_HTTP_APPROVED"}[lane]
+    if env.get(permission)!="YES":raise ReservationError("raw_journal_source_permission_missing")
+    checkpoint=DurableOriginalCheckpoint(_validated_claim_client(env,transport),env.get("ARCHIVE_KEY",""))
+    return RawOriginalJournal(checkpoint,root,f"raw/{day}/{run}/{attempt}/{lane}",deadline=deadline)
