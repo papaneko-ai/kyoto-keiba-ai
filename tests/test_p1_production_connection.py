@@ -270,3 +270,31 @@ class SPDURABLEConnectionTests(unittest.TestCase):
             for change in ({"GITHUB_JOB":"pc"},{"GITHUB_REF":"refs/heads/research"},{"KYOTO_WEEKEND_HTTP_APPROVED":"NO"}):
                 with self.assertRaises(ValueError):
                     active_original_journal("20261205",stage,"sp",environ={**e,**change},transport=object())
+
+    def test_auxiliary_track_original_uses_same_journal(self):
+        from diagnostics.kyoto_weekend_remote_claim_runtime import active_original_journal
+        from diagnostics.kyoto_durable_original_checkpoint import DurableOriginalCheckpoint
+        from diagnostics.kyoto_durable_raw_journal import journal_scope
+        from diagnostics.kyoto_g05_official_track import capture_kyoto_track
+        from diagnostics.kyoto_turso_capture_claims import TursoCaptureClaims
+        from tests.test_kyoto_turso_capture_claims import FakeRemote,URL,TOKEN
+        from tests.test_p1_generic_shared_claim import env
+        from tests.test_kyoto_g05_official_track import html,DAY
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);rawroot=root/"aux";rawroot.mkdir()
+            db=FakeRemote(root/"remote.sqlite")
+            DurableOriginalCheckpoint(TursoCaptureClaims(url=URL,token=TOKEN,transport=db),"ab"*32).prepare_schema()
+            e={**env(),"GITHUB_JOB":"auxiliary","GITHUB_RUN_ID":"123","GITHUB_RUN_ATTEMPT":"1",
+               "KYOTO_TARGET_DAY":DAY,"KYOTO_AUX_HTTP_APPROVED":"YES","KYOTO_WEEKEND_HTTP_APPROVED":"NO",
+               "KYOTO_DURABLE_ORIGINAL_ACTIVATE":"YES","ARCHIVE_KEY":"ab"*32}
+            journal=active_original_journal(DAY,rawroot,"auxiliary",environ=e,transport=db)
+            journal.operation_seconds=None
+            raw=html()
+            with journal_scope(journal):
+                result=capture_kyoto_track(rawroot,DAY,lambda _:raw,lambda:"2026-11-21T01:01:00Z",allowed=True)
+            self.assertEqual(result["weather"],"晴")
+            self.assertEqual(journal.report()["confirmed"],1)
+            recovered=journal.recover(root/"restored")
+            self.assertEqual(recovered["restored"],1)
+            self.assertEqual((root/"restored"/"g05_official_kyoto_track.html").read_bytes(),raw)
+            self.assertFalse(recovered["prediction_ready"])
