@@ -92,9 +92,17 @@ class CalendarFailureBoundaryTests(unittest.TestCase):
         self.assertEqual(r.parse_programme(raw,"20270104")["state"],"UNKNOWN_MEETING_IDENTITY")
 
     def test_unrecognized_partial_cancellation_does_not_cancel_meeting(self):
-        for line in ("京都競馬は第4レースのため中止。","京都競馬は第4レースから第6レースを中止。"):
+        for line in ("京都競馬は第4レースのため中止。","京都競馬は第6レースから第4レースを中止。"):
             raw=programme()+f"<p>{line}</p>".encode()
             self.assertEqual(r.parse_programme(raw,"20270104")["state"],"UNKNOWN_PROGRAMME_CONFLICT")
+
+    def test_range_and_later_race_cancellation_preserve_other_races(self):
+        for line,expected in (("京都競馬は第4レースから第6レースを中止。",[4,5,6]),
+                              ("京都競馬は第8レース以降を取りやめといたします",list(range(8,13)))):
+            raw=programme()+f"<p>{line}</p>".encode()
+            result=r.parse_programme(raw,"20270104")
+            self.assertEqual(result["state"],"KYOTO_PLANNED")
+            self.assertEqual(result["cancelled_races"],expected)
 
     def test_heading_only_does_not_prove_programme(self):
         raw="<h1>2027年1月4日（月曜）競馬番組</h1><h2>1回京都1日</h2>".encode()
