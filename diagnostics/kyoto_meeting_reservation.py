@@ -191,6 +191,63 @@ def parse_programme(raw, day, *, charset=None):
             "kyoto_change_scope":"RACE_ONLY" if races else "NO_CONFIRMED_WHOLE_MEETING_CANCELLATION",
             "cancelled_races":races}
 
+
+def cancellation_notice_urls(raw, day):
+    """Positive discovery only. No link or unknown index is not proof of absence."""
+    d=datetime.strptime(meeting_day(day),"%Y%m%d")
+    date=rf"{d.month}月{d.day}日\([^)]*\)"
+    # JRA monthly news titles observed 2026-02-08 and 2026-02-09.
+    title=re.compile(rf"(?:\[!\])?本日\[{date}\]の(?:東京競馬および)?京都競馬は開催を中止します[。]?")
+    prefix=f"/news/{d:%Y%m}/"
+    filename=rf"{d:%m%d}[0-9]{{2}}\.html"
+    from urllib.parse import urljoin, urlsplit
+    class Links(HTMLParser):
+        def __init__(self):
+            super().__init__(convert_charrefs=True);self.href=None;self.parts=[];self.urls=set()
+        def handle_starttag(self,tag,attrs):
+            if tag=="a":self.href=dict(attrs).get("href");self.parts=[]
+        def handle_data(self,data):
+            if self.href is not None:self.parts.append(data)
+        def handle_endtag(self,tag):
+            if tag!="a" or self.href is None:return
+            text=" ".join(unicodedata.normalize("NFKC","".join(self.parts)).split())
+            text=re.sub(r"^(?:馬券関連|レース関連)\s*","",text).replace("【","[").replace("】","]")
+            url=urljoin(f"https://www.jra.go.jp{prefix}",self.href)
+            parts=urlsplit(url)
+            if (parts.scheme=="https" and parts.netloc=="www.jra.go.jp" and not parts.query and not parts.fragment
+                and re.fullmatch(re.escape(prefix)+filename,parts.path) and title.fullmatch(text)):
+                self.urls.add(url)
+            self.href=None
+    parser=Links()
+    # Never accept a partial decode or a guessed link.
+    parser.feed(raw.decode("utf-8-sig"))
+    return sorted(parser.urls)
+
+def parse_cancellation_notice(raw, day):
+    d=datetime.strptime(meeting_day(day),"%Y%m%d")
+    parser=ProgrammeText();parser.feed(raw.decode("utf-8-sig"));lines=[x.replace("【","[").replace("】","]") for x in parser.lines()]
+    date=rf"{d.month}月{d.day}日\([^)]*\)"
+    title=re.compile(rf"(?:\[!\])?本日\[{date}\]の(?:東京競馬および)?京都競馬は開催を中止します[。]?")
+    body=re.compile(rf"本日\[{date}\]の(?:東京競馬および)?京都競馬は[、]?(?:(?:雪|積雪|降雪|悪天候|台風|強風|大雨|馬場状態|地震)(?:の影響)?のため[、]?)?開催を中止します[。]?")
+    if (f"{d.year}年{d.month}月{d.day}日" not in lines or not any(title.fullmatch(x) for x in lines)
+        or not any(body.fullmatch(x) for x in lines)):
+        return {"state":"UNKNOWN_NOTICE_SCOPE"}
+    return {"state":"KYOTO_CANCELLED","kyoto_change_scope":"WHOLE_MEETING","notice_day":day}
+
+def resolve_official_calendar(programme, notice):
+    """An authenticated same-day cancellation overrides a planning-only table.
+    Unknown or failed supplemental evidence never vetoes a valid programme.
+    Neither notice absence nor a failed read proves non-meeting.
+    """
+    if not isinstance(programme,dict):programme={"state":"UNKNOWN_CALENDAR_ERROR"}
+    if not isinstance(notice,dict):notice={"state":"UNKNOWN_NOTICE_SCOPE"}
+    result={**programme,"change_notice":notice}
+    if (notice.get("state")=="KYOTO_CANCELLED" and notice.get("notice_day")==programme.get("race_day")
+        and isinstance(notice.get("sha256"),str) and re.fullmatch(r"[0-9a-f]{64}",notice["sha256"])):
+        result.update(state="KYOTO_CANCELLED",kyoto_change_scope="WHOLE_MEETING",
+                      programme_before_notice=programme.get("state"))
+    return result
+
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self,*args,**kwargs):return None
 
