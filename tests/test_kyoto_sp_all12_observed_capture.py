@@ -80,6 +80,27 @@ class SPAll12(unittest.TestCase):
         self.assertEqual(result["races"]["2"]["state"],"SP_RACE_EXCEPTION")
         self.assertTrue((self.root/"r03_official_sp_racecard.html").is_file())
 
+    def test_stage_creation_and_publication_failure_do_not_stop_other_races(self):
+        self.prepare([1,2,3,4])
+        (self.root/"sp_stage_01").mkdir()
+        (self.root/"sp_stage_01"/"official_sp_racecard.html").write_bytes(b"existing interrupted bytes")
+        (self.root/"r02_official_sp_racecard.html").write_bytes(b"existing published bytes")
+        called=[]
+        def fake(out,*,race_number,**kw):
+            called.append(race_number)
+            (Path(out)/"official_sp_racecard.html").write_bytes(f"new_{race_number}".encode())
+            return {"state":"CAPTURED","racecard_fetched":True}
+        with patch("diagnostics.kyoto_sp_all12_observed_capture.capture_verified_sp_seed",side_effect=fake):
+            report=capture_all(self.root,day=DAY,opener=object(),pacer=Mock())
+        self.assertEqual(called,[2,3,4])
+        self.assertEqual(report["races"]["1"]["state"],"SP_RACE_EXCEPTION")
+        self.assertEqual(report["races"]["2"]["publication_state"],"STAGE_RETAINED_UNCONFIRMED")
+        self.assertEqual((self.root/"sp_stage_01"/"official_sp_racecard.html").read_bytes(),b"existing interrupted bytes")
+        self.assertEqual((self.root/"sp_stage_02"/"official_sp_racecard.html").read_bytes(),b"new_2")
+        self.assertEqual((self.root/"r02_official_sp_racecard.html").read_bytes(),b"existing published bytes")
+        self.assertEqual((self.root/"r04_official_sp_racecard.html").read_bytes(),b"new_4")
+        self.assertFalse(report["all_twelve_races_verified"])
+
     def test_tampering_stops_all_requests(self):
         self.prepare(tamper=True)
         with patch("diagnostics.kyoto_sp_all12_observed_capture.capture_verified_sp_seed") as fetch:
