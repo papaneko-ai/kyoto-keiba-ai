@@ -233,3 +233,40 @@ class DurableRecoveryIsolationTests(unittest.TestCase):
             after=inspect(e,transport=transport)
             self.assertEqual(after["original_schema_state"],"PRESENT_READABLE")
             self.assertFalse(after["provider_quota_verified"])
+
+class SPDURABLEConnectionTests(unittest.TestCase):
+    def test_sp_scope_and_actual_source_original_recovered(self):
+        from diagnostics.kyoto_weekend_remote_claim_runtime import active_original_journal
+        from diagnostics.kyoto_durable_original_checkpoint import DurableOriginalCheckpoint
+        from diagnostics.kyoto_durable_raw_journal import journal_scope
+        from diagnostics.kyoto_sp_observed_source import capture_verified_sp_seed
+        from diagnostics.kyoto_turso_capture_claims import TursoCaptureClaims
+        from tests.test_kyoto_turso_capture_claims import FakeRemote,URL,TOKEN
+        from tests.test_p1_generic_shared_claim import env
+        from hashlib import sha256
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);stage=root/"sp";stage.mkdir()
+            db=FakeRemote(root/"remote.sqlite")
+            DurableOriginalCheckpoint(TursoCaptureClaims(url=URL,token=TOKEN,transport=db),"ab"*32).prepare_schema()
+            e={**env(),"GITHUB_JOB":"sp","GITHUB_RUN_ID":"123","GITHUB_RUN_ATTEMPT":"1",
+               "KYOTO_TARGET_DAY":"20261205","KYOTO_WEEKEND_HTTP_APPROVED":"YES",
+               "KYOTO_DURABLE_ORIGINAL_ACTIVATE":"YES","ARCHIVE_KEY":"ab"*32}
+            journal=active_original_journal("20261205",stage,"sp",environ=e,transport=db)
+            journal.operation_seconds=None
+            raw=b"exact observed SP HTML"
+            page={"raw":raw,"sha256":sha256(raw).hexdigest(),"bytes":len(raw),
+                  "captured_at_utc":"2026-12-05T00:00:00Z"}
+            with journal_scope(journal),patch("diagnostics.kyoto_sp_observed_source.http_fetch",return_value=page):
+                result=capture_verified_sp_seed(stage,race_day="20261205",race_number=1,
+                    source_url="https://sp.jra.jp/JRADB/accessD.html?CNAME=sw01race0120261205%2FAA",
+                    opener=object())
+            self.assertTrue(result["racecard_fetched"])
+            self.assertEqual(journal.report()["confirmed"],1)
+            recovered=journal.recover(root/"restored")
+            self.assertEqual(recovered["restored"],1)
+            self.assertEqual((root/"restored"/"official_sp_racecard.html").read_bytes(),raw)
+            self.assertIsNone(active_original_journal("20261205",stage,"sp",
+                environ={**e,"KYOTO_DURABLE_ORIGINAL_ACTIVATE":"NO"},transport=object()))
+            for change in ({"GITHUB_JOB":"pc"},{"GITHUB_REF":"refs/heads/research"},{"KYOTO_WEEKEND_HTTP_APPROVED":"NO"}):
+                with self.assertRaises(ValueError):
+                    active_original_journal("20261205",stage,"sp",environ={**e,**change},transport=object())
