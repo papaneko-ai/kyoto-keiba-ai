@@ -184,6 +184,8 @@ def iter_acquire_all(*,day,root,meeting_raw,meeting_url,fetch,captured_at_utc,al
         raise CoverageRejected("fresh_output_directory_required")
     root.mkdir()
     (root/"official_meeting.html").write_bytes(meeting_raw)
+    from diagnostics.kyoto_durable_raw_journal import preserve_saved_original
+    preserve_saved_original(root/"official_meeting.html",meeting_raw,{"sha256":hashlib.sha256(meeting_raw).hexdigest(),"bytes":len(meeting_raw),"source_url":meeting_url})
     link_rejections={}
     found=links(meeting_raw,meeting_url,day,rejections=link_rejections)
     order_error=None
@@ -222,6 +224,7 @@ def iter_acquire_all(*,day,root,meeting_raw,meeting_url,fetch,captured_at_utc,al
             (root/filename).write_bytes(raw)
             saved={"original_file":filename,"source_url":found[race],"original_sha256":hashlib.sha256(raw).hexdigest(),"original_bytes":len(raw)}
             saved["captured_at_utc"]=captured_at_utc()
+            preserve_saved_original(root/filename,raw,{"sha256":saved["original_sha256"],"bytes":saved["original_bytes"],"source_url":saved["source_url"],"captured_at_utc":saved["captured_at_utc"]})
             # Persist identity and original timestamp *before* parser work.
             report["races"][str(race)]={"state":"ORIGINAL_SAVED_PENDING_PARSE",**saved}
             checkpoint()
