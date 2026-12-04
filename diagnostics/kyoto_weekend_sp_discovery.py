@@ -182,10 +182,12 @@ def discover(root, *, day, opener=None, pacer=None):
             stop_followup=not transient
             break
         name=f"official_sp_discovery_{step+1}.html"
-        (root/name).write_bytes(raw)
         digest=hashlib.sha256(raw).hexdigest()
-        log.append({"url":action[0] if action else url,"captured_at_utc":datetime.now(timezone.utc).isoformat(),
-                    "sha256":digest,"bytes":len(raw),"file":name,**({"request_method":"POST","observed_action_path":action[0],"observed_action_token":action[2]} if action else {})})
+        observed={"url":action[0] if action else url,"captured_at_utc":datetime.now(timezone.utc).isoformat(),
+                    "sha256":digest,"bytes":len(raw),"file":name,**({"request_method":"POST","observed_action_path":action[0],"observed_action_token":action[2]} if action else {})}
+        from diagnostics.jra_one_shot_market_capture import persist_original_once
+        persist_original_once(root,name,raw,observed)
+        log.append(observed)
         anchors=official_sp_anchors(raw,url,day)
         # Nov28 authenticated homepage contains a POST form and literal
         # doAction('/JRADB/accessD.html','sw01dli00/80'). Follow only the
