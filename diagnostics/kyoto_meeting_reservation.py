@@ -141,7 +141,8 @@ def parse_programme(raw, day, *, charset=None):
     parser=ProgrammeText();parser.feed(decoded);lines=parser.lines()
     date=re.compile(rf"{d.year}年\s*{d.month}月\s*{d.day}日(?:\s*\([^)]*\))?\s*競馬番組")
     venue=re.compile(rf"[0-9]+\s*回\s*({VENUES})\s*[0-9]+\s*日")
-    if not any(date.fullmatch(x) for x in lines):
+    all_dates=[x for x in lines if re.fullmatch(r"[0-9]{4}年\s*[0-9]{1,2}月\s*[0-9]{1,2}日(?:\s*\([^)]*\))?\s*競馬番組",x)]
+    if len(all_dates)!=1 or not date.fullmatch(all_dates[0]):
         return {"state":"UNKNOWN_MEETING_IDENTITY","venues":[]}
     # Preserve the scope of each meeting heading. A generic disclaimer or
     # a different course's cancellation must never cancel Kyoto.
@@ -162,13 +163,16 @@ def parse_programme(raw, day, *, charset=None):
     section=sections[0]
     # Exact full-meeting statements are distinct from race-level cancellations.
     # Observed JRA Feb 8/9 wording: Kyoto meeting cancelled due to snow.
-    whole=re.compile(r"京都競馬は[、]?(?:[^。]{1,60}のため[、]?)?(?:開催を)?中止(?:します|となりました|いたします|です)?[。]?")
+    whole=re.compile(r"京都競馬は[、]?(?:(?:雪|積雪|降雪|悪天候|台風|強風|大雨|馬場状態|地震)(?:の影響)?のため[、]?)?(?:開催を)?中止(?:します|となりました|いたします|です)?[。]?")
     race_cancel=re.compile(r"京都競馬は第([1-9]|1[0-2])レースを(?:取りやめ|中止)(?:ます|します|とします)?[。]?")
     cancelled=[line for line in section if whole.fullmatch(line)]
     races=sorted({int(m.group(1)) for line in section if (m:=race_cancel.fullmatch(line))})
     race_rows={int(m.group(1)) for line in section if (m:=re.fullmatch(r"([1-9]|1[0-2])レース",line))}
+    ambiguous=[line for line in section if line.startswith("京都競馬は") and ("中止" in line or "取りやめ" in line) and not whole.fullmatch(line) and not race_cancel.fullmatch(line)]
+    if ambiguous:
+        return {"state":"UNKNOWN_PROGRAMME_CONFLICT","venues":venues,"kyoto_change_scope":"UNRECOGNIZED_CHANGE"}
     if cancelled:
-        if race_rows:
+        if race_rows or races:
             return {"state":"UNKNOWN_PROGRAMME_CONFLICT","venues":venues,"kyoto_change_scope":"CONFLICT"}
         replacements=[]
         for line in section:
@@ -181,6 +185,8 @@ def parse_programme(raw, day, *, charset=None):
                 except ValueError:pass
         return {"state":"KYOTO_CANCELLED","venues":venues,"kyoto_change_scope":"WHOLE_MEETING",
                 "replacement_days":sorted(set(replacements))}
+    if not race_rows and not races:
+        return {"state":"UNKNOWN_PROGRAMME_STRUCTURE","venues":venues}
     return {"state":"KYOTO_PLANNED","venues":venues,
             "kyoto_change_scope":"RACE_ONLY" if races else "NO_CONFIRMED_WHOLE_MEETING_CANCELLATION",
             "cancelled_races":races}
@@ -188,7 +194,7 @@ def parse_programme(raw, day, *, charset=None):
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self,*args,**kwargs):return None
 
-def observe_calendar(day, *, opener=None):
+def observe_calendar(day, *, opener=None, evidence_dir=None):
     url=calendar_url(day)
     result={"url":url,"race_day":day,"observed_at_utc":datetime.now(timezone.utc).isoformat(),
             "state":"UNKNOWN_TRANSPORT","venues":[],"planned_not_live_verified":True}
@@ -202,6 +208,21 @@ def observe_calendar(day, *, opener=None):
             raw=response.read(2_000_001)
             if len(raw)>2_000_000:raise ValueError("programme response exceeds read budget")
             result.update(sha256=hashlib.sha256(raw).hexdigest(),bytes=len(raw))
+            if evidence_dir is not None:
+                try:
+                    evidence=Path(evidence_dir);evidence.mkdir(parents=True,exist_ok=True)
+                    destination=evidence/(day+"-"+result["sha256"]+".html")
+                    if not destination.exists() or hashlib.sha256(destination.read_bytes()).hexdigest()!=result["sha256"]:
+                        with tempfile.NamedTemporaryFile(dir=evidence,prefix=".programme-",delete=False) as f:
+                            tmp=Path(f.name)
+                            try:
+                                f.write(raw);f.flush();os.fsync(f.fileno())
+                                f.close();tmp.replace(destination)
+                            finally:tmp.unlink(missing_ok=True)
+                    result["original_file"]=destination.name
+                    result["original_preserved"]=True
+                except Exception as exc:
+                    result.update(original_preserved=False,original_error_class=type(exc).__name__)
             result.update(parse_programme(raw,day,charset=response.headers.get_content_charset()))
     except HTTPError as exc:
         result.update(state="UNKNOWN_HTTP",http_status=exc.code)
@@ -342,6 +363,10 @@ def route(request, *, repo, calendar, list_runs, dispatch, from_source_completio
             observed={"state":"UNKNOWN_CALENDAR_ERROR","error_class":"InvalidCalendarResult"}
         receipt["calendar"]=observed
         state=observed.get("state")
+        if not isinstance(state,str):
+            state="UNKNOWN_CALENDAR_ERROR"
+            observed={**observed,"state":state,"error_class":"InvalidCalendarState"}
+            receipt["calendar"]=observed
         # A cancelled meeting may still need return/correction/archive work.
         # Do not authorize a new pre-start acquisition on a cancelled meeting.
         cancelled_followup=state=="KYOTO_CANCELLED" and request["phase"] in ("postrace","handoff","sale-report","final-odds")
@@ -358,8 +383,7 @@ def route(request, *, repo, calendar, list_runs, dispatch, from_source_completio
                 receipt["state"]={"OTHER_VENUE_ONLY":"NO_KYOTO_PLANNED",
                     "NO_CENTRAL_MEETING_CONFIRMED":"NO_CENTRAL_MEETING_PLANNED",
                     "KYOTO_CANCELLED":"KYOTO_MEETING_CANCELLED"}.get(state,"CALENDAR_UNRESOLVED")
-                receipt["acquisition_expected"]=receipt["state"]=="CALENDAR_UNRESOLVED" and None or False
-                if receipt["state"]=="CALENDAR_UNRESOLVED":receipt["acquisition_expected"]=None
+                receipt["acquisition_expected"]=None if receipt["state"]=="CALENDAR_UNRESOLVED" else False
                 receipt["source_failure"]=False
                 receipt["calendar_decision_unresolved"]=receipt["state"]=="CALENDAR_UNRESOLVED"
                 return receipt
@@ -514,7 +538,7 @@ def main():
     if request is None:
         receipt={"state":"NO_POSTRACE_HANDOFF_EVENT","acquisition_proved":False,"dispatch_attempted":False}
     else:
-        receipts=route_opportunities(request,repo=repo,calendar=observe_calendar,
+        receipts=route_opportunities(request,repo=repo,calendar=lambda day:observe_calendar(day,evidence_dir=out/"calendar-originals"),
             list_runs=lambda f:gh_api(f"repos/{repo}/actions/workflows/{f}/runs?branch=main&per_page=100")["workflow_runs"],
             dispatch=lambda f,i:gh_api(f"repos/{repo}/actions/workflows/{f}/dispatches",payload={"ref":"main","inputs":i}),
             from_source_completion=event_name=="workflow_run",prior_meeting=lambda day:historical_postrace_hint(day,repo,gh_api),
