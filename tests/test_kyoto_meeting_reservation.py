@@ -9,6 +9,238 @@ def programme(day="20270104",venue="京都"):
             f"<div>1回<span>{venue}</span>1日</div><table><tr><td>1レース</td></tr></table>"
             "<a>京都競馬場</a>").encode()
 
+class CalendarResilienceTests(unittest.TestCase):
+    # Minimal synthetic HTML reflecting independently observed official
+    # programme headings and cancellation wording, not archived source bytes.
+    def page(self,day,sections):
+        d=datetime.strptime(day,"%Y%m%d")
+        return (f"<h1>{d.year}年{d.month}月{d.day}日（月曜） 競馬番組</h1>"+sections).encode()
+    def test_observed_url_month_shape(self):
+        for day,month,filename in (("20260104","1","0104.html"),("20260209","2","0209.html"),("20261205","12","1205.html"),("20270104","1","0104.html")):
+            self.assertEqual(r.calendar_url(day),f"https://www.jra.go.jp/keiba/calendar{day[:4]}/{day[:4]}/{month}/{filename}")
+    def test_repeated_substitute_meeting_and_original_identity(self):
+        for day,month_date,next_day in (("20260208","2月9日","20260209"),("20260209","2月10日","20260210")):
+            raw=self.page(day,f"<h2>2回京都4日</h2><p>京都競馬は雪のため中止。</p><p>代替競馬は{month_date}（月曜）に実施。</p>")
+            result=r.parse_programme(raw,day)
+            self.assertEqual(result["state"],"KYOTO_CANCELLED")
+            self.assertEqual(result["replacement_days"],[next_day])
+        self.assertEqual(r.parse_programme(self.page("20260210","<h2>2回京都4日</h2><td>1レース</td>"),"20260210")["state"],"KYOTO_PLANNED")
+    def test_other_venue_cancellation_never_cancels_kyoto(self):
+        raw=self.page("20260208","<h2>2回京都4日</h2><td>1レース</td><h2>1回東京4日</h2><p>東京競馬は雪のため中止。</p>")
+        self.assertEqual(r.parse_programme(raw,"20260208")["state"],"KYOTO_PLANNED")
+    def test_race_only_keeps_other_races(self):
+        raw=self.page("20260208","<h2>2回京都4日</h2><td>1レース</td><p>京都競馬は第4レースを取りやめ。</p><td>5レース</td>")
+        result=r.parse_programme(raw,"20260208")
+        self.assertEqual(result["state"],"KYOTO_PLANNED")
+        self.assertEqual(result["cancelled_races"],[4])
+    def test_generic_disclaimer_is_not_cancellation(self):
+        raw=self.page("20260208","<p>レースの中止・延期といった変更情報が発生する場合があります。</p><h2>2回京都4日</h2><td>1レース</td>")
+        self.assertEqual(r.parse_programme(raw,"20260208")["state"],"KYOTO_PLANNED")
+    def test_full_cancellation_with_race_rows_is_not_normal_skip(self):
+        raw=self.page("20260208","<h2>2回京都4日</h2><p>京都競馬は雪のため中止。</p><td>1レース</td>")
+        self.assertEqual(r.parse_programme(raw,"20260208")["state"],"UNKNOWN_PROGRAMME_CONFLICT")
+    def test_no_meeting_requires_dated_positive_evidence(self):
+        day="20261203"
+        raw=self.page(day,"<p>本日は中央競馬の開催はありません。</p>")
+        self.assertEqual(r.parse_programme(raw,day)["state"],"NO_CENTRAL_MEETING_CONFIRMED")
+        self.assertEqual(r.parse_programme(raw,"20261204")["state"],"UNKNOWN_MEETING_IDENTITY")
+        self.assertEqual(r.parse_programme(self.page(day,"<p>空欄</p>"),day)["state"],"UNKNOWN_PROGRAMME_STRUCTURE")
+        self.assertEqual(r.parse_programme(self.page(day,"<p>本日は中央競馬の開催はありません。</p><h2>2回京都4日</h2>"),day)["state"],"UNKNOWN_PROGRAMME_CONFLICT")
+    def test_no_collection_error_for_known_nonmeeting_or_cancellation(self):
+        req=r.reservation("20261203","daytime","utc-0015")
+        for state,expected in (("NO_CENTRAL_MEETING_CONFIRMED","NO_CENTRAL_MEETING_PLANNED"),("KYOTO_CANCELLED","KYOTO_MEETING_CANCELLED"),("OTHER_VENUE_ONLY","NO_KYOTO_PLANNED")):
+            with self.subTest(state=state):
+                rows=r.route_opportunities(req,repo=REPO,calendar=lambda _:{"state":state},
+                    list_runs=lambda _:self.fail("no run lookup"),dispatch=lambda *_:self.fail("no dispatch"))
+                self.assertEqual([row["state"] for row in rows],[expected,expected])
+                self.assertTrue(all(row["acquisition_expected"] is False and not row["source_failure"] for row in rows))
+    def test_unknown_calendar_cannot_turn_into_normal_skip(self):
+        req=r.reservation("20261203","daytime","utc-0015")
+        for obs in (None,[],{"state":"UNKNOWN_HTTP","http_status":404},{"state":"UNKNOWN_HTTP","http_status":403},{"state":"UNKNOWN_HTTP","http_status":429},{"state":"UNKNOWN_PROGRAMME_FORMAT"}):
+            rows=r.route_opportunities(req,repo=REPO,calendar=lambda _:obs,list_runs=lambda _:[],dispatch=lambda *_:self.fail("no dispatch"))
+            self.assertTrue(all(x["state"]=="CALENDAR_UNRESOLVED" and x["acquisition_expected"] is None and x["calendar_decision_unresolved"] for x in rows))
+    def test_cancelled_meeting_followup_independent(self):
+        calls=[]
+        req=r.reservation("20260208","postrace","utc-1000")
+        out=r.route(req,repo=REPO,calendar=lambda _:{"state":"KYOTO_CANCELLED"},list_runs=lambda _:[],dispatch=lambda f,i:calls.append((f,i)))
+        self.assertEqual(out["state"],"DISPATCH_ACCEPTED_NOT_RUN_PROOF")
+        self.assertTrue(out["cancelled_meeting_followup"])
+        self.assertFalse(out["acquisition_proved"])
+        self.assertEqual(len(calls),1)
+    def test_nonmeeting_does_not_suppress_next_day_report(self):
+        calls=[]
+        rows=r.route_opportunities(r.reservation("20260210","handoff","utc-1200"),repo=REPO,
+            calendar=lambda day:{"state":"NO_CENTRAL_MEETING_CONFIRMED" if day=="20260210" else "KYOTO_CANCELLED"},
+            list_runs=lambda _:[],dispatch=lambda f,i:calls.append((f,i)))
+        self.assertEqual(rows[0]["state"],"NO_CENTRAL_MEETING_PLANNED")
+        self.assertEqual(rows[1]["state"],"DISPATCH_ACCEPTED_NOT_RUN_PROOF")
+        self.assertEqual(calls[0][0],r.SALE_REPORT)
+
+
+class CalendarFailureBoundaryTests(unittest.TestCase):
+    def test_malformed_state_does_not_break_independent_opportunities(self):
+        for state in ({}, [], 123, None):
+            with self.subTest(state=state):
+                rows=r.route_opportunities(r.reservation("20261203","daytime","utc-0015"),
+                    repo=REPO,calendar=lambda _:{"state":state},list_runs=lambda _:[],
+                    dispatch=lambda *_:self.fail("unverified state must not dispatch"))
+                self.assertEqual(len(rows),2)
+                self.assertTrue(all(x["state"]=="CALENDAR_UNRESOLVED" and x["acquisition_expected"] is None for x in rows))
+
+    def test_mixed_date_headers_are_not_authoritative(self):
+        raw=programme()+b"<h1>"+ "2027年1月5日（火曜）競馬番組".encode()+b"</h1>"
+        self.assertEqual(r.parse_programme(raw,"20270104")["state"],"UNKNOWN_MEETING_IDENTITY")
+
+    def test_unrecognized_partial_cancellation_does_not_cancel_meeting(self):
+        for line in ("京都競馬は第4レースのため中止。","京都競馬は第6レースから第4レースを中止。"):
+            raw=programme()+f"<p>{line}</p>".encode()
+            self.assertEqual(r.parse_programme(raw,"20270104")["state"],"UNKNOWN_PROGRAMME_CONFLICT")
+
+    def test_range_and_later_race_cancellation_preserve_other_races(self):
+        for line,expected in (("京都競馬は第4レースから第6レースを中止。",[4,5,6]),
+                              ("京都競馬は第8レース以降を取りやめといたします",list(range(8,13)))):
+            raw=programme()+f"<p>{line}</p>".encode()
+            result=r.parse_programme(raw,"20270104")
+            self.assertEqual(result["state"],"KYOTO_PLANNED")
+            self.assertEqual(result["cancelled_races"],expected)
+
+    def test_heading_only_does_not_prove_programme(self):
+        raw="<h1>2027年1月4日（月曜）競馬番組</h1><h2>1回京都1日</h2>".encode()
+        self.assertEqual(r.parse_programme(raw,"20270104")["state"],"UNKNOWN_PROGRAMME_STRUCTURE")
+
+    def test_original_preservation_replay_and_storage_failure(self):
+        import tempfile, hashlib
+        from pathlib import Path
+        from email.message import Message
+        from unittest.mock import Mock
+        day="20270104"
+        raw=programme(day)
+        response=Mock()
+        response.geturl.return_value=r.calendar_url(day)
+        response.read.return_value=raw
+        response.headers=Message()
+        response.headers["Content-Type"]="text/html; charset=utf-8"
+        opener=Mock()
+        from contextlib import nullcontext
+        opener.open.side_effect=lambda *a,**k:nullcontext(response)
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            first=r.observe_calendar(day,opener=opener,evidence_dir=root)
+            second=r.observe_calendar(day,opener=opener,evidence_dir=root)
+            self.assertTrue(first["original_preserved"])
+            self.assertEqual(first["original_file"],second["original_file"])
+            saved=root/first["original_file"]
+            self.assertEqual(saved.read_bytes(),raw)
+            self.assertEqual(hashlib.sha256(saved.read_bytes()).hexdigest(),first["sha256"])
+            self.assertEqual(len(list(root.iterdir())),1)
+            saved.write_bytes(b"corrupt")
+            self.assertTrue(r.observe_calendar(day,opener=opener,evidence_dir=root)["original_preserved"])
+            self.assertEqual(saved.read_bytes(),raw)
+            blocked=root/"blocked"
+            blocked.write_bytes(b"not a directory")
+            failure=r.observe_calendar(day,opener=opener,evidence_dir=blocked)
+            self.assertFalse(failure["original_preserved"])
+            self.assertEqual(failure["state"],"KYOTO_PLANNED")
+            self.assertIn("original_error_class",failure)
+
+
+class OfficialNoticeReconciliation(unittest.TestCase):
+    def notice(self,day="20260209",venues="京都競馬"):
+        d=datetime.strptime(day,"%Y%m%d")
+        label=f"{d.month}月{d.day}日（月曜）"
+        return (f"<p>{d.year}年{d.month}月{d.day}日</p>"
+                f"<h1>本日〖{label}〗の{venues}は開催を中止します</h1>"
+                f"<p>本日〖{label}〗の{venues}は、積雪のため、開催を中止します。</p>").encode()
+    def index(self,day="20260209",venues="京都競馬"):
+        d=datetime.strptime(day,"%Y%m%d")
+        return (f"<a href='{d:%m%d}04.html'><span>馬券関連</span> 〖！〗本日〖{d.month}月{d.day}日（月曜）〗の{venues}は開催を中止します</a>").encode()
+    def test_positive_notice_scope_and_official_link(self):
+        for day,venues in (("20260208","東京競馬および京都競馬"),("20260209","京都競馬")):
+            d=datetime.strptime(day,"%Y%m%d")
+            self.assertEqual(r.cancellation_notice_urls(self.index(day,venues),day),
+                [f"https://www.jra.go.jp/news/{d:%Y%m}/{d:%m%d}04.html"])
+            self.assertEqual(r.parse_cancellation_notice(self.notice(day,venues),day)["state"],"KYOTO_CANCELLED")
+        self.assertEqual(r.cancellation_notice_urls(self.index(venues="東京競馬"),"20260209"),[])
+        self.assertEqual(r.cancellation_notice_urls(self.index().replace(b"020904.html",b"https://example.com/news/202602/020904.html"),"20260209"),[])
+        self.assertEqual(r.parse_cancellation_notice(self.notice(),"20260208")["state"],"UNKNOWN_NOTICE_SCOPE")
+        self.assertEqual(r.parse_cancellation_notice(self.notice(venues="東京競馬"),"20260209")["state"],"UNKNOWN_NOTICE_SCOPE")
+    def test_partial_cancel_not_whole_and_absence_not_nonmeeting(self):
+        partial=self.index().decode().replace("開催を中止します","第4レースを取りやめます").encode()
+        self.assertEqual(r.cancellation_notice_urls(partial,"20260209"),[])
+        plan={"race_day":"20260209","state":"KYOTO_PLANNED"}
+        unknown={"race_day":"20260209","state":"UNKNOWN_HTTP","http_status":404}
+        for x in (plan,unknown):
+            for n in (None,{"state":"NO_MATCHING_NOTICE_OBSERVED"},{"state":"UNKNOWN_NOTICE_HTTP","http_status":429},
+                {"state":"KYOTO_CANCELLED","notice_day":"20260208","sha256":"a"*64}):
+                self.assertEqual(r.resolve_official_calendar(x,n)["state"],x["state"])
+        confirmed={"state":"KYOTO_CANCELLED","notice_day":"20260209","sha256":"a"*64}
+        self.assertEqual(r.resolve_official_calendar(plan,confirmed)["state"],"KYOTO_CANCELLED")
+    def test_supplemental_check_is_bounded_and_refusal_not_bypassed(self):
+        from unittest.mock import Mock
+        from contextlib import nullcontext
+        from email.message import Message
+        from urllib.error import HTTPError
+        import tempfile
+        from pathlib import Path
+        day="20260209"
+        urls=[r.calendar_url(day),"https://www.jra.go.jp/news/202602/","https://www.jra.go.jp/news/202602/020904.html"]
+        bodies=[programme(day),self.index(),self.notice()]
+        calls=[]
+        def read(req,**kwargs):
+            url=req.full_url;calls.append(url)
+            response=Mock();response.geturl.return_value=url
+            response.read.return_value=bodies[urls.index(url)]
+            response.headers=Message();response.headers["Content-Type"]="text/html; charset=utf-8"
+            return nullcontext(response)
+        opener=Mock();opener.open.side_effect=read
+        with tempfile.TemporaryDirectory() as tmp:
+            result=r.observe_official_calendar(day,opener=opener,evidence_dir=tmp)
+            self.assertEqual(calls,urls)
+            self.assertEqual(result["state"],"KYOTO_CANCELLED")
+            self.assertEqual(len(list(Path(tmp).iterdir())),3)
+            self.assertEqual(result["programme_before_notice"],"KYOTO_PLANNED")
+        for status in (403,429,302):
+            calls.clear()
+            def refuse(req,**kwargs):
+                calls.append(req.full_url)
+                raise HTTPError(req.full_url,status,"refused",Message(),None)
+            opener.open.side_effect=refuse
+            self.assertEqual(r.observe_official_calendar(day,opener=opener)["http_status"],status)
+            self.assertEqual(calls,urls[:1])
+
+
+    def test_rescheduled_meeting_identity_is_stable_across_three_days(self):
+        d=["20260208","20260209","20260210"]
+        rows=[]
+        for i,day in enumerate(d):
+            x=datetime.strptime(day,"%Y%m%d")
+            section="<h2>2回京都4日</h2>"
+            if i<2:
+                section+="<p>京都競馬は雪のため中止。</p>"+f"<p>代替競馬は2月{9+i}日（月曜）に実施。</p>"
+            else:
+                section+="<td>1レース</td>"
+            raw=(f"<h1>{x.year}年{x.month}月{x.day}日（月曜）競馬番組</h1>"+section).encode()
+            rows.append(r.parse_programme(raw,day))
+        self.assertEqual([x["meeting_id"] for x in rows],["2026:KYOTO:2:4"]*3)
+        self.assertEqual([x["replacement_days"] for x in rows[:2]],[[d[1]],[d[2]]])
+        self.assertEqual([x["state"] for x in rows],["KYOTO_CANCELLED","KYOTO_CANCELLED","KYOTO_PLANNED"])
+
+    def test_notice_replacement_scope_and_identity_conflict(self):
+        raw=self.notice()+("<p>第2回京都競馬第4日（代替競馬）　第1レースから第12レース</p>"
+             "<p>本日の京都競馬の代替競馬は、2月10日（火曜）に出馬投票をやり直さずに開催します。</p>").encode()
+        notice=r.parse_cancellation_notice(raw,"20260209")
+        self.assertEqual(notice["meeting_id"],"2026:KYOTO:2:4")
+        self.assertEqual(notice["replacement_days"],["20260210"])
+        self.assertTrue(notice["replacement_is_plan_only"])
+        notice["sha256"]="a"*64
+        plan={"race_day":"20260209","state":"KYOTO_PLANNED","meeting_id":"2026:KYOTO:2:4"}
+        result=r.resolve_official_calendar(plan,notice)
+        self.assertEqual(result["state"],"KYOTO_CANCELLED")
+        self.assertEqual(result["replacement_days"],["20260210"])
+        self.assertTrue(result["replacement_is_plan_only"])
+        plan["meeting_id"]="2026:KYOTO:3:4"
+        self.assertEqual(r.resolve_official_calendar(plan,notice)["state"],"UNKNOWN_PROGRAMME_CONFLICT")
+
 class ReservationTests(unittest.TestCase):
     def test_official_shape_date_and_venue_not_navigation(self):
         self.assertEqual(r.parse_programme(programme(),"20270104")["state"],"KYOTO_PLANNED")
@@ -16,7 +248,7 @@ class ReservationTests(unittest.TestCase):
         self.assertEqual(r.parse_programme(programme(),"20270105")["state"],"UNKNOWN_MEETING_IDENTITY")
         self.assertEqual(r.parse_programme(b"<h1>error</h1>","20270104")["state"],"UNKNOWN_PROGRAMME_FORMAT")
     def test_arbitrary_future_holiday_and_year_rollover(self):
-        self.assertEqual(r.calendar_url("20280101"),"https://www.jra.go.jp/keiba/calendar2028/2028/01/0101.html")
+        self.assertEqual(r.calendar_url("20280101"),"https://www.jra.go.jp/keiba/calendar2028/2028/1/0101.html")
         self.assertEqual(r.parse_programme(programme("20281231"),"20281231")["state"],"KYOTO_PLANNED")
         with self.assertRaises(ValueError):r.reservation("20270230","daytime","utc-0015")
     def test_late_native_slot_keeps_intended_day(self):
