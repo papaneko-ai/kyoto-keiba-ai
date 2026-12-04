@@ -146,6 +146,8 @@ def capture_kyoto_track(root,day,fetch,clock,*,allowed=False):
         if type(raw) is not bytes or not 0<len(raw)<=MAX_HTML:
             raise G05TrackRejected("invalid_http_original")
         (root/"g05_official_kyoto_track.html").write_bytes(raw)
+        from diagnostics.kyoto_durable_raw_journal import preserve_saved_original
+        preserve_saved_original(root/"g05_official_kyoto_track.html",raw,{"sha256":hashlib.sha256(raw).hexdigest(),"bytes":len(raw),"source_url":KYOTO_TRACK_PAGE,"captured_at_utc":stamp.isoformat()})
         phase="PARSE"
         report=parse_kyoto_track(raw,day,KYOTO_TRACK_PAGE,stamp.isoformat())
     except Exception as exc:
